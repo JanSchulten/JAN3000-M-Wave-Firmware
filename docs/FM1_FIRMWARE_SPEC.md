@@ -103,12 +103,16 @@ commit record written last.
 - **Audio out:**
   - Format: I²S, 44.1 kHz, stereo, half buffers of 128 frames (2.9 ms).
   - Rendering: blocks of 32 frames (`CTL`).
-  - Outputs: headphone/line jack and speaker.
+  - Converter: a Cirrus Logic CS4344 DAC (U9) on PC0 MCLK, PC1 BCLK, PC2 LRCK, PC6 data; no control interface, so
+    every level is digital.
+  - Outputs: headphone/line jack (likely through U5) and a mono speaker (SL5316D amplifier with AGC) that gives
+    next to nothing below ~250 Hz.
 - **No audio input:** no mic or line-in is usable.
 - **USB:** class-compliant MIDI, USB audio *to the host* (the master output, 44.1 or 48 kHz), and an optional CDC
   serial console. M-Vave-OP1: MENU > USB DISK presents another device while it is up, a read-only USB drive
   (mass storage, bulk-only, SCSI) with the projects as files (`usbdisk.c`, `msc.c`, `vdisk.c`).
-- **MIDI:** the TRS jack is **MIDI IN only** (UART1, PH8); there is no DIN/TRS MIDI out.
+- **MIDI:** the TRS jack is **MIDI IN only** (UART1, PH8, through an optocoupler); there is no known DIN/TRS MIDI
+  out, and MIDI OUT goes over USB. Whether a SoC pin reaches the jack is not yet traced (developers' wiki, Q14).
 - **Clock and sync:**
   - Out: USB MIDI clock, or a Pocket Operator–style sync pulse on the left audio channel (M-Vave-OP1 "SYNC OUT PO").
   - In: USB MIDI clock, or MIDI clock on the TRS input.

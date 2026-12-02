@@ -87,6 +87,9 @@ package needs. Linux x86-64 runs the JieLi toolchain natively; macOS needs Docke
   failed boots; from there FM-1 Transporter with a Seeed XIAO RP2040 on the FM-1's USB lines reads and writes the
   flash. Back the flash up first, then write the official `FM-1.fwsc`.
 - Without that recovery hardware, treat every install as possibly final: emulator and host tests first.
+- Opening the unit does not help: the flash is inside the SoC's package and the board has no debug or test pads
+  (hardware.md, "Board"). The USB boot mode is the only way in, which is why the loader and the boot guard stay
+  untouched.
 
 ## Reporting back
 

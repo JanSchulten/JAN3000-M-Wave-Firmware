@@ -1,6 +1,7 @@
 # FM-1 hardware, as the firmware sees it
 
-Sources: Felucca's HAL (`firmware/hal/*.h`), `firmware/app.ld`, `firmware/hal/fm1_flash.h`, `firmware/src/storage.c`,
+Sources: the FM-1 Firmware Developers' Wiki (https://fm1-dev.github.io/wiki/, its Teardown and Audio Output pages,
+read 2026-12-02), Felucca's HAL (`firmware/hal/*.h`), `firmware/app.ld`, `firmware/hal/fm1_flash.h`, `firmware/src/storage.c`,
 AL-255/FM-1-RE (reverse engineering of the stock firmware), measurements from builds in this repository.
 
 ## Chip and memory
@@ -86,6 +87,10 @@ Two parts are in the field, the same size and the same commands: JEDEC `0x856014
 `0xB36014` (Felucca 1.8.2). `flash_part_known()` (project.c) accepts both at boot; with any other id the firmware
 stays RAM-only and starts no update (`flash_ok`). The emulator and the host tests simulate the first part only.
 
+The flash is not a chip of its own: the board has no SOIC-8 or other 8-pin part anywhere, so it sits inside the SoC's
+package (wiki Teardown, one Puya `0x856014` unit opened 2026-11-28; an owner reports the same for newer boards, no
+photo yet). Nothing can be clipped onto it from outside: the chip's USB boot mode is the only way to read or write it.
+
 | Range | What |
 | --- | --- |
 | 0x00000 .. ~0x96FFF | boot code, app image |
@@ -124,11 +129,34 @@ too. Flash is erased and written only while the transport is stopped: an erase s
 - **Display:** ST7789-class 240 × 240 RGB565 on SPI1 at 12 MHz with DMA (PC9 CLK, PC10 DO, PC7 CS, PC8 D/C,
   backlight PA2 active low, which is also the key matrix's /OE). A full 240 × 122 panel blit is ~53 KB, ~36 ms:
   redraw only what changed.
-- **Audio:** I²S at 44.1 kHz, half buffers of 128 frames (2.9 ms), rendered in blocks of 32 (`CTL`).
+- **Audio:** I²S at 44.1 kHz nominal (the wiki measures ~44 118 Hz, derived from the 24 MHz crystal: ~0.7 cent,
+  harmless), half buffers of 128 frames (2.9 ms), rendered in blocks of 32 (`CTL`). ALNK0 drives PC0 MCLK, PC1 BCLK,
+  PC2 LRCK, PC6 data (`fm1_audio.h`; PC6 is the data line, not a codec reset) into **U9, a Cirrus Logic CS4344**
+  (MSOP-10 marked 344C, 24-bit stereo DAC; identified from the board photo, the marking not yet checked against the
+  datasheet). The CS4344 has no control interface: no register to set up, no hardware volume; every level is digital.
+- **Analog out:** U5 (16-pin QFN, unidentified) is most likely the headphone / line amplifier after the DAC; U4, an
+  SL5316D (ChipSourceTek, built-in boost and automatic gain control), drives the speaker. A dead headphone output
+  while the speaker and USB audio work, with U5 running hot, is a hardware fault, not the firmware.
+- **Speaker:** mono, ~28 mm, in the back panel; next to nothing below ~250 Hz (an owner's measurement). Bass lines and
+  kicks (ACID, VDRUM) are barely audible on it, and the amplifier's AGC can pump on loud low content: judge the low
+  end on headphones or USB audio.
 - **USB:** MIDI, USB audio *to the host* (the master output, 44.1 / 48 kHz), CDC serial console (optional).
-- **MIDI:** TRS MIDI IN on UART1 (PH8).
+- **MIDI:** TRS MIDI IN on UART1 (PH8), through an optocoupler by the jacks (the MIDI-in stage). M-Vave-OP1's MIDI
+  OUT goes over USB only (`midi_out.c`). A TRS out would need no extra chip (a SoC pin and resistors light the
+  receiver's optocoupler), but whether any pin reaches the jack is open (wiki Open Questions Q14): nobody has followed
+  the traces yet. Do not build a TRS out until someone has.
 - **No audio input** is used by any known firmware: no mic, line-in or radio sampling as on the OP-1.
-- **Battery:** ADC channel 3 through a divider.
+- **Radio:** Bluetooth and WiFi are inside the SoC; the antenna is a wire on the board. No known JAN3000 use (fm1-base
+  has BLE MIDI and WiFi).
+- **Battery:** ADC channel 3 through a divider. The cell is a 2000 mAh Li-polymer pouch on a three-pin plug (+, −,
+  NTC): replaceable without soldering.
+
+## Board (wiki Teardown, one unit, 2026-11-28)
+
+Main board `DX7 MB V07`. The SoC is most likely a QFN-48 (the marking reads like a lot code, not the part name), with
+a 24 MHz crystal. No UART, debug or test pads were found: the unexplained through-hole pads are the electrolytic
+capacitors' leads. So **opening an FM-1 does not help to recover it**, and the power switch's lever (J6) breaks off
+easily while the unit is apart (two owners so far). The back panel has six screws, one under the sticker.
 
 ## Packages and identity
 

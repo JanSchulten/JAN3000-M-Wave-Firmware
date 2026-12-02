@@ -29,7 +29,9 @@
 #define FM1_IOMAP_CON5 (*(volatile uint32_t *)0x51030u)
 #define FM1_AUDIO_HALF 0x80u      /* CON2 pending: a half buffer is free */
 
-static void fm1__pc_out(uint32_t bit, int v)   /* codec control lines on PC0/1/2/6 */
+/* the I2S lines PC0 MCLK, PC1 BCLK, PC2 LRCK, PC6 data (not a codec reset), to the board's CS4344 DAC (U9),
+ * which has no control interface (as felucca-bsp names them since e7a22e3; FM-1 developers' wiki, Teardown) */
+static void fm1__pc_out(uint32_t bit, int v)
 {
     uint32_t m = 1u << bit;
     FM1_PR(FM1_PC, FM1_DIE) |= m;
