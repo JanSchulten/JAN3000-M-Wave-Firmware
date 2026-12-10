@@ -51,17 +51,17 @@ FM1_FPU __attribute__((noinline)) static void wtb_model(const track_t *t, voice_
 
 static void wtb_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const vmod_t *m)
 {
-    wtb_mem_t *M = (wtb_mem_t *)ENG_MEM((uint32_t)(t - trk));
+    wtb_mem_t *M = (wtb_mem_t *)ENG_MEM(trk_index(t));
     if (n > CTL)
         n = CTL;
-    wtb_model(t, v, &M->v[(uint32_t)(v - t->v) % NVOICE], &M->c, n, m);
+    wtb_model(t, v, &M->v[voice_index(t, v)], &M->c, n, m);
     plv_post(t, v, out, n, m);
 }
 
 /* after the part's voices: the cache's clock (a wave read this block is not the stalest) */
 static int wtb_post(track_t *t, int32_t *out, uint32_t n, int32_t fade)
 {
-    const uint32_t part = (uint32_t)(t - trk);
+    const uint32_t part = trk_index(t);
     (void)out;
     (void)n;
     (void)fade;

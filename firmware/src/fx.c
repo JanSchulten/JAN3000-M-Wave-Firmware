@@ -83,11 +83,24 @@ typedef struct {
     int32_t gld, grd;                    /* SPREAD's side pair, Q12 << GL_SH (0 without) */
     int32_t c, d, r, sh;                 /* the sends CHO DLY REV SHIM, Q15 << GL_SH */
     int32_t dlvl;                        /* LEVEL's step this block (shimmer_send ramps with it after the mix's loop) */
+    int32_t xm_d, xm_lim;                /* the sends' clamp of the block (mix_xmax) and the divisor it was made for (odd:
+                                          * 0 is none yet; the audio plan's Phase 2.2: the divide once a change) */
+    int32_t sh_d, sh_lim;                /* .. the SHIMMER send's (shimmer_send) */
     uint8_t set;                         /* the state is this part's sound (0: snap to the values before the block) */
 } mixg_t;
 static mixg_t mixg[NTRK] __attribute__((section(".pool")));
 /* the step a sample that brings *g (<< GL_SH) towards t, at most s a block */
 static inline int32_t gl_step(const int32_t *g, int32_t t, int32_t s) { return clamp(t - (*g >> GL_SH), -s, s); }
+/* a send's clamp 0x7FFFFFFF / m (m odd, the loudest of the block's sends: mix_xmax, shimmer_send), made again only
+ * when m is not the one *d holds (M-Vave-OP1, the audio plan, Phase 2.2: a part a block took the divide, two with the
+ * SHIMMER; cached in the part's own mixg_t, keyed on the divisor, so the value is the divide's in every block: a send
+ * turned or gliding misses, one that holds hits; out of line, so the divide is not in the ISR's loop budget) */
+static __attribute__((noinline)) int32_t send_lim(int32_t *d, int32_t *lim, int32_t m)
+{
+    *d = m;
+    *lim = 0x7FFFFFFF / m;
+    return *lim;
+}
 /* the pan gains of pan p (Q12): the far side down, the near one as it is */
 #define PAN_GL(p) (4096 - ((p) > 0 ? (p) * 64 : 0))
 #define PAN_GR(p) (4096 + ((p) < 0 ? (p) * 64 : 0))
@@ -372,14 +385,50 @@ static inline void master_out(int32_t *l, int32_t *r)
 /* length of one division (N_DIV order) in samples at the song tempo */
 static const uint8_t DIV_DEN[6] = {1, 2, 4, 8, 3, 6};    /* original IDs stay fixed; slow rates append */
 static uint32_t midi_beat_samples;                    /* zero until an external clock has a measured tempo */
+/* M-Vave-OP1 (the audio plan, Phase 2.2): the quarter's divide, FS x 60 / BPM, once a tempo change. The audio ISR asked
+ * it a dozen times a block (seq_tick a track, the arp a part, the click, the KEY, the lanes, ENV SYNC, LFO 2 SYNC, the
+ * beat's LED), each a hardware divide (tests/target_budget.py weighs one as nine instructions), and div_samples divided
+ * again by the note value's denominator. tempo_c holds the quotient and the BPM it was made for; tempo_block refreshes
+ * it at the block's start on this core (events_block, before the parts render: a render only reads it, the second
+ * core's rule), and a BPM that differs from its key (the main loop turned it since the block began; a host test before
+ * its first block) is divided as before, so the value is the divide's in every case. At boot both are 0: BPM 0 (never
+ * a project's: 40 .. 240) reads 0 where it divided by zero */
+static struct { uint32_t bpm, beat; } tempo_c;
 static uint32_t beat_samples(void)
 {
-    return song.g[G_CLOCK] && midi_beat_samples ? midi_beat_samples : (uint32_t)FS * 60u / (uint32_t)song.g[G_BPM];
+    uint32_t bpm = (uint32_t)song.g[G_BPM];
+    if (song.g[G_CLOCK] && midi_beat_samples)
+        return midi_beat_samples;
+    return bpm == tempo_c.bpm ? tempo_c.beat : (uint32_t)FS * 60u / bpm;
+}
+static __attribute__((noinline)) void tempo_refresh(uint32_t bpm)   /* (out of line: the divide off the ISR's loop budget) */
+{
+    tempo_c.beat = (uint32_t)FS * 60u / bpm;
+    tempo_c.bpm = bpm;
+}
+static inline void tempo_block(void)                     /* (seq.c events_block, first thing) */
+{
+    uint32_t bpm = (uint32_t)song.g[G_BPM];
+    if (bpm != tempo_c.bpm)
+        tempo_refresh(bpm);
+}
+/* q / DIV_DEN[k] (k 0 .. 5) without the divide: 1 2 4 8 are shifts; a third is (q x 0xAAAAAAAB) >> 33 for every 32-bit
+ * q (0xAAAAAAAB = (2^33 + 1) / 3: q x that / 2^33 = q / 3 + q / (3 x 2^33), the second term under 1/6 and q / 3's fraction
+ * at most 2/3, so the floor is q / 3's; Hacker's Delight 10-9), a sixth that halved (floor(floor(q / 3) / 2) =
+ * floor(q / 6)); tests/divcache_test.c checks the six against the divide over the range and random words */
+static inline uint32_t div_den(uint32_t q, uint32_t k)
+{
+    uint32_t third = (uint32_t)(((uint64_t)q * 0xAAAAAAABu) >> 33);
+    return k < 4u ? q >> k : k == 4u ? third : third >> 1;
 }
 static uint32_t div_samples(uint32_t div)
 {
     uint32_t quarter = beat_samples();
-    return div < 6u ? quarter / DIV_DEN[div] : div < 10u ? quarter << (div - 5u) : quarter / DIV_DEN[div % 6u];
+    if (div < 6u)
+        return div_den(quarter, div);
+    if (div < 10u)
+        return quarter << (div - 5u);
+    return div_den(quarter, div % 6u);                  /* (past N_DIV's ten: as it always read) */
 }
 
 #include "perform.c"                                 /* the FX hold layer's effects (the master) */
@@ -1044,7 +1093,7 @@ static __attribute__((noinline)) void ins_drive(ins_t *s, const track_t *t, int3
 /* the DRIVE at rest at once (mix_part: TYPE turned OFF while the part was silent, its fade never ran) */
 static __attribute__((noinline)) void ins_rest(track_t *t)
 {
-    memset(&ins[(uint32_t)(t - trk) % NTRK], 0, sizeof(ins_t));
+    memset(&ins[trk_index(t) % NTRK], 0, sizeof(ins_t));
     t->ins_run = 0;
 }
 
@@ -1052,7 +1101,7 @@ static __attribute__((noinline)) void ins_rest(track_t *t)
  * faded */
 static __attribute__((noinline)) void track_insert(track_t *t, int32_t *b, uint32_t n)
 {
-    ins_t *s = &ins[(uint32_t)(t - trk) % NTRK];
+    ins_t *s = &ins[trk_index(t) % NTRK];
     int32_t ty = (uint32_t)t->p[P_ITYPE] < IT_N ? t->p[P_ITYPE] : IT_OFF, tw;
     if (s->type != ty && !s->w)                         /* faded out: the new type from rest */
         s->type = (uint8_t)ty;
@@ -1085,14 +1134,15 @@ static uint8_t shim_live, shim_quiet;
 static void mixg_snap(const track_t *t, mixg_t *g);   /* (below) */
 static __attribute__((noinline)) void shimmer_send(const track_t *t, const int32_t *b, uint32_t n SM_DECL)
 {
-    mixg_t *mg = &mixg[(uint32_t)(t - trk) % NTRK];
+    mixg_t *mg = &mixg[trk_index(t) % NTRK];
     uint32_t i;
     int32_t tg, vg, dg, dl, vl, lim;
     if (!mg->set)
         mixg_snap(t, mg);                               /* (mix_part did: a test calling this alone gets the values at once) */
     tg = t->p[P_SHIM] * 258, vg = mg->sh, dg = gl_step(&mg->sh, tg, GL_SEND);   /* the send glides (GL_SEND) */
     dl = mg->dlvl, vl = mg->lvl - (int32_t)n * dl;      /* LEVEL's ramp again (mix_part's loop ran it to its end) */
-    lim = 0x7FFFFFFF / (((vg >> GL_SH) > tg ? vg >> GL_SH : tg) | 1);
+    lim = ((vg >> GL_SH) > tg ? vg >> GL_SH : tg) | 1;  /* the clamp: 0x7FFFFFFF / the loudest of start and value */
+    lim = lim == mg->sh_d ? mg->sh_lim : send_lim(&mg->sh_d, &mg->sh_lim, lim);
     SM(shl) = 1;                                        /* (two cores: the sums' flag, shim_live after the parts) */
     for (i = 0; i < n; i++) {
         int32_t x = ((b[i] >> 2) * ((vl += dl) >> GL_SH)) >> 10;
@@ -1201,32 +1251,34 @@ static __attribute__((noinline)) void mixg_snap(const track_t *t, mixg_t *g)
     g->dlvl = 0;
     g->set = 1;
 }
-/* the sends' clamp of the block: the loudest of a send's start and its value (a ramp stays between them) */
-static inline int32_t mix_xmax(const mixg_t *g, const mixv_t *v)
+/* the sends' clamp of the block: the loudest of a send's start and its value (a ramp stays between them); the divide
+ * only when that loudest moved (send_lim) */
+static inline int32_t mix_xmax(mixg_t *g, const mixv_t *v)
 {
     int32_t m = g->c >> GL_SH, k;
     k = g->d >> GL_SH, m = k > m ? k : m;
     k = g->r >> GL_SH, m = k > m ? k : m;
     m = v->c > m ? v->c : m, m = v->d > m ? v->d : m, m = v->r > m ? v->r : m;
-    return 0x7FFFFFFF / (m | 1);
+    m |= 1;
+    return m == g->xm_d ? g->xm_lim : send_lim(&g->xm_d, &g->xm_lim, m);
 }
 
 static __attribute__((noinline)) void mix_spread(track_t *t, int32_t *b, uint32_t n SM_DECL)
 {
     int32_t *d = SPREAD_BUF(t);
-    mixg_t *g = &mixg[(uint32_t)(t - trk) % NTRK];
+    uint32_t i, k = trk_index(t);
+    mixg_t *g = &mixg[k % NTRK];
     mixv_t v;
-    uint32_t i;
     int32_t il, igl, igr, igld, igrd, ic, id, ir, vl, vgl, vgr, vgld, vgrd, vc, vd, vr, xmax, pk = t->peak;
     for (i = 0; i < n; i++)
         d[i] = d[i] * 2 - b[i];                      /* left - right */
     slicer_track_sd(t, b, d, n);                        /* (M-Vave-OP1: the SLICER first, then the DRIVE) */
     if (t->p[P_ITYPE] | t->ins_run)
         track_insert(t, b, n);                          /* (the mono sum) */
-    if (eqa.run[t - trk] | eqx.req[t - trk])
+    if (eqa.run[k] | eqx.req[k])
         track_eq(t, b, d, n);                           /* (M-Vave-OP1: the EQ, the side too) */
-    if ((pf.mute >> (t - trk)) & 1u)
-        perf_mute_sd((uint32_t)(t - trk), b, d, n);
+    if ((pf.mute >> k) & 1u)
+        perf_mute_sd(k, b, d, n);
     mix_values(t, &v);                                  /* the gains glide to the values (mixg_t: GL_LVL, GL_PAN, GL_SEND) */
     xmax = mix_xmax(g, &v);
     il = gl_step(&g->lvl, v.lvl, GL_LVL), vl = g->lvl;
@@ -1295,7 +1347,7 @@ static const uint16_t ENG_VCOST[NENGINES] = {
 static void mix_part(track_t *t, uint32_t n SM_DECL)
 {
     int32_t *b = SM(b);
-    uint32_t i, k = (uint32_t)(t - trk), nr;
+    uint32_t i, k = trk_index(t), nr;
     mixg_t *g = &mixg[k % NTRK];
     mod_begin(t);                                       /* the matrix's per-block values into t->p (mod.c) */
     T_SPREAD(t) = t->p[P_SPRD] > 0 && (trk_vmode(t) == V_POLY || trk_vmode(t) == V_UNISON);   /* (SPREAD, mix_spread) */

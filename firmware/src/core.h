@@ -32,7 +32,7 @@
                                             * the second core (mod.c's matrix, voice.c's SPREAD buffer): one each with
                                             * two cores, one for all with one */
 #ifndef C1_PI
-#define C1_PI(t) ((uint32_t)((t) - trk) % C1_NP)   /* a part's copy (tests/dualcore_test.c DUALCORE_BREAK: one for all) */
+#define C1_PI(t) (trk_index(t) % C1_NP)   /* a part's copy (tests/dualcore_test.c DUALCORE_BREAK: one for all; trk_index: below) */
 #endif
 #define NENGINES 23u             /* .. SLICE 13, ANALOG2 14, VDRUM 15, DBOX 16, WSHAPE 17, HRMNC 18, PRTCL 19, WTABLE 20,
                                   * SWARM 21, ACID 22 (M-Vave-OP1): appended, the others keep
@@ -505,6 +505,26 @@ typedef struct {
 } song_t;
 
 static track_t trk[NTRK];        /* the instrument: four parts */
+/* M-Vave-OP1 (the audio plan, Phase 2.2): a track's index from its pointer (t - trk), a voice's from its (v - t->v),
+ * without the divide. The target's compiler keeps a pointer difference as a hardware divide by the element's size
+ * (track_t 1 840, voice_t 84 bytes; tests/target_budget.py weighs one as nine instructions), and the audio ISR took one
+ * in every per-part function of a block (mix_part, mix_spread, shimmer_send, the DRIVE, the EQ, the matrix, an engine's
+ * memory) and one a voice in the engines that index their voice state. A size 2^s x o with o odd: the byte difference
+ * >> s is a multiple of o, and a multiple of o times o's inverse mod 2^32 is the exact quotient (x o o' = x mod 2^32,
+ * o o' = 1). The inverse at compile time by Newton's iteration (o is its own inverse mod 8, each step doubles the
+ * bits: five steps pass 32); the asserts below hold the shift and the inverse to the sizes as they are */
+#define CTZ8(x) ((x) & 1u ? 0 : (x) & 2u ? 1 : (x) & 4u ? 2 : (x) & 8u ? 3 : (x) & 16u ? 4 : (x) & 32u ? 5 : (x) & 64u ? 6 : 7)
+#define ODD_INV_STEP(o, i) ((uint32_t)(i) * (2u - (uint32_t)(o) * (uint32_t)(i)))
+#define ODD_INV(o) ODD_INV_STEP(o, ODD_INV_STEP(o, ODD_INV_STEP(o, ODD_INV_STEP(o, ODD_INV_STEP(o, o)))))
+#define IDX_SH(T) CTZ8(sizeof(T))
+#define IDX_ODD(T) ((uint32_t)(sizeof(T) >> IDX_SH(T)))
+#define IDX_OF(p, base, T) (((uint32_t)((uintptr_t)(p) - (uintptr_t)(base)) >> IDX_SH(T)) * ODD_INV(IDX_ODD(T)))
+_Static_assert((uint32_t)(IDX_ODD(track_t) * ODD_INV(IDX_ODD(track_t))) == 1u, "trk_index: the inverse of track_t's odd part");
+_Static_assert((uint32_t)(IDX_ODD(voice_t) * ODD_INV(IDX_ODD(voice_t))) == 1u, "voice_index: the inverse of voice_t's odd part");
+_Static_assert((sizeof(track_t) >> IDX_SH(track_t)) % 2u == 1u && (sizeof(voice_t) >> IDX_SH(voice_t)) % 2u == 1u,
+               "trk_index / voice_index: the sizes as 2^s x odd (CTZ8 reads up to 7 low zero bits)");
+static inline uint32_t trk_index(const track_t *t) { return IDX_OF(t, trk, track_t); }
+static inline uint32_t voice_index(const track_t *t, const voice_t *v) { return IDX_OF(v, t->v, voice_t); }
 /* M-Vave-OP1: MENU > MIDI > T1..T4 OUT, where each track's notes go: BOTH the FM-1's sound and MIDI OUT (USB), MIDI
  * OUT only (LOCAL OFF: the FM-1 plays an outside instrument with this track, its own voices silent: voice.c
  * trk_note_on), or the FM-1 only (nothing of the track's sent: notes, CCs; midi_out.c). Kept with the project (opstore.c
@@ -530,11 +550,29 @@ static inline int16_t swing_fold(int32_t own, int32_t global)
     int32_t sw = (own < 0 ? 0 : own) + (global < 0 ? 0 : global);
     return (int16_t)(sw > SWING_MAX ? SWING_MAX : sw);
 }
-/* the length of step idx of a straight length `base`, swung: even steps longer, odd ones shorter */
-static inline uint32_t swing_step_len(const track_t *t, uint32_t base, uint32_t idx)
+/* x / 250 without the divide (M-Vave-OP1, the audio plan, Phase 2.2: the target's compiler keeps a divide by a constant
+ * as a hardware divide, and swing_step_len runs it a track a block in the audio ISR, SWG 0 or not): x / 250 =
+ * (x / 2) / 125, and n / 125 = (n x 0x10624DD3) >> 35 for every 32-bit n (Hacker's Delight 10-9: 0x10624DD3 =
+ * ceil(2^35 / 125), off by 0.056 / 2^35 a unit, so n x that is under 0.0071, and n / 125's fraction is at most 124 / 125:
+ * the floor never moves; tests/divcache_test.c runs the identity over the range and random words) */
+static inline uint32_t div250(uint32_t x) { return (uint32_t)(((uint64_t)(x >> 1) * 0x10624DD3u) >> 35); }
+/* the length of step idx of a straight length `base`, swung: even steps longer, odd ones shorter (out of line since
+ * Phase 2.2: the multiply's constant is longer than the divide's, and a dozen places time steps with it) */
+static __attribute__((noinline)) uint32_t swing_step_len(const track_t *t, uint32_t base, uint32_t idx)
 {
-    int32_t sw = track_swing(t) * (int32_t)base / 250;
+    int32_t sw = (int32_t)div250((uint32_t)(track_swing(t) * (int32_t)base));   /* (0 .. 100 x base: never negative) */
     return base + (uint32_t)((idx & 1u) ? -sw : sw);
+}
+/* the step after idx in a pattern of len steps: (idx + 1) % len (seq.c seq_tick, its NUDGE and ratchet paths, key.c's
+ * bar clock). idx is below len unless LEN was just shortened under it (the main loop writes P_SLEN as a knob turns; a
+ * scene or a song's row swaps the steps), so the wrap is a compare, and the modulo's divide (M-Vave-OP1, the audio
+ * plan, Phase 2.2: on the target a hardware one, once a step) only when LEN shrank to less than half of where the track
+ * was. Out of line (the divide off the ISR's loop budget, the compare smaller than the modulo at its six places). Every
+ * input gives (idx + 1) % len */
+static __attribute__((noinline)) uint32_t seq_next(uint32_t idx, uint32_t len)
+{
+    uint32_t nx = idx + 1u;
+    return nx < len ? nx : nx - len < len ? nx - len : nx % len;
 }
 
 /* ----------------------------------------------------------- system --- */

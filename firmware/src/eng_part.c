@@ -57,10 +57,10 @@ FM1_FPU __attribute__((noinline)) static void prt_model(const track_t *t, voice_
 
 static void prt_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const vmod_t *m)
 {
-    prt_mem_t *M = (prt_mem_t *)ENG_MEM((uint32_t)(t - trk));
+    prt_mem_t *M = (prt_mem_t *)ENG_MEM(trk_index(t));
     if (n > CTL)
         n = CTL;
-    prt_model(t, v, &M->v[(uint32_t)(v - t->v) % NVOICE], &M->rng, n, m);
+    prt_model(t, v, &M->v[voice_index(t, v)], &M->rng, n, m);
     plv_post(t, v, out, n, m);
 }
 
@@ -69,7 +69,7 @@ static void prt_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const v
 FM1_FPU __attribute__((noinline)) static int prt_post(track_t *t, int32_t *out, uint32_t n, int32_t fade)
 {
     float io[CTL];                                 /* (on the stack: each core its own, docs/DUALCORE_PLAN.md) */
-    const uint32_t part = (uint32_t)(t - trk);
+    const uint32_t part = trk_index(t);
     prt_mem_t *M;
     const float mo = (float)t->p[P_E2] * (1.0f / 127.0f), rd = 2.0f * pws_abs(mo - 0.5f);
     const float diff = mo < 0.5f ? rd * rd : 0.0f;

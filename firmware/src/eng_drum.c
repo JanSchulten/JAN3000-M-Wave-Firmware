@@ -209,14 +209,14 @@ static const char *drum_lane_abbr(const track_t *t, uint32_t l)
 
 static drum_lane_t *drum_kit_of(const track_t *t)
 {
-    return t >= &trk[0] && t < &trk[NPART] ? (drum_lane_t *)ENG_MEM(t - trk) : 0;
+    return t >= &trk[0] && t < &trk[NPART] ? (drum_lane_t *)ENG_MEM(trk_index(t)) : 0;
 }
 
 /* the lane voice v plays, 0 when it plays none (any more) */
 static drum_lane_t *drum_lane_of(track_t *t, const voice_t *v)
 {
     drum_lane_t *K = drum_kit_of(t), *L;
-    uint32_t i = (uint32_t)(v - t->v);
+    uint32_t i = voice_index(t, v);
     if (!K || i >= NVOICE)
         return 0;
     L = &K[(uint32_t)v->s[0] & (DV_NLANE - 1u)];
@@ -238,7 +238,7 @@ static voice_t *drum_reuse(track_t *t, uint32_t note)
 static void drum_note_on(track_t *t, voice_t *v)
 {
     drum_lane_t *K = drum_kit_of(t), *L;
-    uint32_t i = (uint32_t)(v - t->v), role, lane;
+    uint32_t i = voice_index(t, v), role, lane;
     int32_t st;
     if (!K || i >= NVOICE)
         return;
@@ -264,7 +264,7 @@ static void drum_note_on(track_t *t, voice_t *v)
     dv_trigger(&L->v);
     for (i = 0; i < NLANE; i++)                          /* (M-Vave-OP1: the grid's lane, for its key's LED) */
         if (DRUM_LANE_NOTE[i] == v->note) {
-            drum_lit[(uint32_t)(t - trk) % NTRK] |= (uint8_t)(1u << i);
+            drum_lit[trk_index(t) % NTRK] |= (uint8_t)(1u << i);
             break;
         }
     if (lane == DV_HATC && K[DV_HATO].v.live)            /* a closed hat chokes the open one */
@@ -331,7 +331,7 @@ static void drum_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const 
     if (dv_uses_metal(L->c.type) && (L->v.live || L->v.trig))
         dv_metal_run(&L->mb, mb, n);
     dv_run(&L->c, &L->v, mb, y, n);
-    if ((drum_mute[(uint32_t)(t - trk) % NPART] >> ((uint32_t)v->s[0] & (DV_NLANE - 1u))) & 1u)
+    if ((drum_mute[trk_index(t) % NPART] >> ((uint32_t)v->s[0] & (DV_NLANE - 1u))) & 1u)
         return;                                          /* (a muted lane rings on unheard) */
     if (drv > 0) {                                       /* DRV: x1..x4 into the soft clip, the level kept (Q12) */
         g = 4096 + drv * 3 * 4096 / 127;

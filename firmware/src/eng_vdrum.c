@@ -168,7 +168,7 @@ static volatile uint8_t vd_pick[NTRK];         /* the part struck last by hand (
 /* the kit track t plays: a factory one (KIT F1..F8) or its own; 0 for a track without a kit */
 static const uint8_t *vd_kit_of(const track_t *t)
 {
-    uint32_t tr = (uint32_t)(t - trk), k = (uint32_t)t->p[P_E4];
+    uint32_t tr = trk_index(t), k = (uint32_t)t->p[P_E4];
     if (tr >= NTRK)
         return 0;
     if (k < VD_NFAC)
@@ -228,7 +228,7 @@ static uint32_t vd_part_note(uint32_t note, int32_t *st16)
 
 static vd_mem_t *vd_mem_of(const track_t *t)
 {
-    return t >= &trk[0] && t < &trk[NPART] ? (vd_mem_t *)ENG_MEM(t - trk) : 0;
+    return t >= &trk[0] && t < &trk[NPART] ? (vd_mem_t *)ENG_MEM(trk_index(t)) : 0;
 }
 
 /* the part voice v plays, 0 when it plays none (any more) */
@@ -236,7 +236,7 @@ static vd_part_t *vd_part_of(track_t *t, const voice_t *v)
 {
     vd_mem_t *M = vd_mem_of(t);
     vd_part_t *P;
-    uint32_t i = (uint32_t)(v - t->v);
+    uint32_t i = voice_index(t, v);
     if (!M || i >= NVOICE)
         return 0;
     P = &M->part[(uint32_t)v->s[0] % VD_NP];
@@ -261,7 +261,7 @@ static void vd_note_on(track_t *t, voice_t *v)
     vd_mem_t *M = vd_mem_of(t);
     const uint8_t *K = vd_kit_of(t), *B;
     vd_part_t *P;
-    uint32_t i = (uint32_t)(v - t->v), k, l, j, chok;
+    uint32_t i = voice_index(t, v), k, l, j, chok;
     int32_t st;
     if (!M || !K || i >= NVOICE)
         return;
@@ -292,7 +292,7 @@ static void vd_note_on(track_t *t, voice_t *v)
     v->s[0] = (int32_t)k;
     v->env_out = v->vel * 258;                       /* the hit starts at its level (no ramp from 0) */
     v->env = 1 << 24;                                /* the ADSR held at full (drum_note_on says why) */
-    drum_lit[(uint32_t)(t - trk) % NTRK] |= (uint8_t)(1u << k);   /* (the grid's lane k: its key's LED, kitlane.c) */
+    drum_lit[trk_index(t) % NTRK] |= (uint8_t)(1u << k);   /* (the grid's lane k: its key's LED, kitlane.c) */
     chok = K[VK_PART(k) + VK_PCHOK] & 3u;
     if (chok)
         for (j = 0; j < VD_NP; j++)
@@ -455,7 +455,7 @@ static void vd_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const vm
     }
     if (!live)
         return;
-    if ((drum_mute[(uint32_t)(t - trk) % NPART] >> k) & 1u)
+    if ((drum_mute[trk_index(t) % NPART] >> k) & 1u)
         return;                                      /* (a muted part, the EDIT layer's lane mute: rings on unheard, no
                                                       * send either; ui_layer.c EQA) */
     sh = (B[VK_PBIT] & 127) * 12 / 127;              /* BIT: bits dropped */

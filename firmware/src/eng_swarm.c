@@ -47,10 +47,10 @@ FM1_FPU __attribute__((noinline)) static void swm_model(const track_t *t, voice_
 
 static void swm_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const vmod_t *m)
 {
-    swm_mem_t *M = (swm_mem_t *)ENG_MEM((uint32_t)(t - trk));
+    swm_mem_t *M = (swm_mem_t *)ENG_MEM(trk_index(t));
     if (n > CTL)
         n = CTL;
-    swm_model(t, v, &M->v[(uint32_t)(v - t->v) % NVOICE], &M->rng, n, m);
+    swm_model(t, v, &M->v[voice_index(t, v)], &M->rng, n, m);
     plv_post(t, v, out, n, m);
 }
 

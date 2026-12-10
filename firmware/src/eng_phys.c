@@ -97,8 +97,8 @@ static phys_slot_t *phys_slot_of(track_t *t, voice_t *v)
     uint32_t i;
     if (t < &trk[0] || t >= &trk[NPART])
         return 0;
-    i = (uint32_t)(v - t->v);
-    return i < PHYS_POLY ? (phys_slot_t *)ENG_MEM(t - trk) + i : 0;
+    i = voice_index(t, v);
+    return i < PHYS_POLY ? (phys_slot_t *)ENG_MEM(trk_index(t)) + i : 0;
 }
 
 /* a model change under a sounding note (phys_render) seeds the new model's noise from the part's own generator with the

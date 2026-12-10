@@ -60,6 +60,11 @@
 #                   its complement, guard bytes untouched, the forward overlap as memmove; memcmp's order.
 # ENGINE MEMORY (tests/union_test.c, 1.5): engine switches on a part (every pair and A -> B -> A of the engines that
 #                   share the part's state region, with others), hashed against 1.4's (tests/union_golden.txt).
+# DIVIDES (tests/divcache_test.c, M-Vave-OP1 audio plan phase 2.2): the audio ISR's per-block divides cached (the
+#                   tempo's quarter, TUNE's terms, the sends' clamps a part) or replaced by identities (a note value's
+#                   denominator, SWG's / 250, the bend's terms, a fade's / 4, a step's successor, a track's and a voice's
+#                   index): scenes that move every input under a render hashed against the sources before the caches
+#                   (tests/divcache_golden.txt), and the identities against the divides over their ranges.
 # UI renders (tests/ui_render.c): every screen in every palette from the real drawing code: the layout lint (no text
 #                   off the screen, cut, hidden, overlapping or spilling out of its cell / card; only free text
 #                   ellipsised), GREY gray, MONO neutral, the draw cost, the text audit (build/ui_new/text_audit.tsv);
@@ -664,6 +669,9 @@ if [ -f build/gen/felucca_tables.h ]; then
     $CC -O2 -w -Ibuild/gen -Ifirmware/src -o "$OUT/union_test" tests/union_test.c -lm
     run "engine memory (1.5): every switch between the engines with per-part state sounds as in 1.4 (720 sequences)" \
         "$OUT/union_test" tests/union_golden.txt
+    $CC -O2 -w -Ibuild/gen -Ifirmware/src -Itests -o "$OUT/divcache_test" tests/divcache_test.c -lm
+    run "M-Vave-OP1 (audio plan 2.2): the ISR's divides cached or replaced: the tempo, the sends' clamps, TUNE, the bend, a fade, LEN under a step move under a render, bit for bit the divides' (tests/divcache_golden.txt from the sources before); the identities over their ranges" \
+        "$OUT/divcache_test" tests/divcache_golden.txt
     $CC -w -Ibuild/gen -Ifirmware/src -o "$OUT/descdump" tests/descdump.c -lm
     echo "== parameter and engine tables as JSON (for the editor mock test)"
     "$OUT/descdump" > "$OUT/desc.json" || fail=1
