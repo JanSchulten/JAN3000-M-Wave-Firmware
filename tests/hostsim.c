@@ -35,9 +35,14 @@ static uint64_t host_irq_ns, host_irq_max_ns, host_irq_t0;
 static uint32_t host_irq_sections;      /* outermost sections so far */
 static uint64_t host_irq_now(void)
 {
+#ifdef __EMSCRIPTEN__
+    return 0;                               /* (the browser emulator: no timing; clock_gettime would import a WASI clock
+                                             * its loaders (web/emu/worklet.js, emu_test.mjs) do not provide) */
+#else
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec;
+#endif
 }
 static uint32_t fm1_irq_save(void)
 {
