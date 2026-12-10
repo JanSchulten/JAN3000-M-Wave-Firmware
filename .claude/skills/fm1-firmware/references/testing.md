@@ -65,6 +65,16 @@ and confirm it goes red.
 - **Worst case** (`tests/worstcase_test.c`, M-Vave-OP1): the heaviest scene the unit can be asked for, every FX
   on, punch-ins, the health checks of regress.c, the cost per sample, and bit for bit with the second core.
   `WC_NOCLOUD`, `WC_NOHALL`, `WC_NODYN`, `WC_NOSHIM`, `WC_FDBK=n` take a stage out to find a culprit.
+- **Zipper noise** (`tests/zipper_test.c`, M-Vave-OP1): every engine holds a chord (kits: hits) while one parameter at
+  a time is swept in knob-sized steps every 2.9 ms (a detent, then a flick of 8): LEVEL, PAN, the sends, ATK DEC REL,
+  E0..E7, the DRIVE's MIX A B C TYPE, the chain's globals on ANALOG. At each step a fork keeps the old value; the
+  difference of the two renders jumps at a block boundary when the value steps and not when it glides (flagged over
+  1.5 × its own motion, 1 % of the peak, 8 units; the sends at their bus's input). It prints a table per engine and
+  parameter with the worst jump of each sweep and where; a kind FAILs only if it glides today (the DRIVE's MIX,
+  `SL_SLOPE`), the rest are `note` lines: the work list for the glides (LEVEL, PAN and the sends step today, `fx.c`
+  `mix_part` reads them once a block). `ZIPPER_ENGINE=NAME`, `ZIPPER_PARAM=LABEL`, `VERBOSE=1` (every flagged step),
+  `JOBS=n`. ~10 s on 4 cores. To prove it bites: drop the `SL_SLOPE` clamp on `s->w` in `fx.c track_insert` and the
+  `mix` kind goes red.
 - **UBSan over the render path** (`UBSAN_DSP=1 sh tests/run_tests.sh`): regress, worst case and dual core with
   every UBSan check on. Opt-in while the Rote Liste of the audio plan is open; then the default.
 - **Register lint** (`tools/reg_lint.py build/felucca.s`, M-Vave-OP1): the ISR wrappers in `firmware/hal/fm1_isr.S`
