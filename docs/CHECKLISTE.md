@@ -48,6 +48,9 @@ MENU > SYSTEM > INFO > CPU, **8 Töne gehalten** auf einer Spur, sonst nichts. B
 | WTABLE WAVE SCAN | 0 | ~65 % | |
 | SWARM SAW CLOUD | 0 | ~60 % | |
 
+Mit der Mess-Firmware (docs/MESSLAUF_1.md) dazu je Zeile die `prof`-Ausgabe der Konsole: sie sagt, welche Stufe die
+Zeit braucht, nicht nur wie viel.
+
 - [ ] Über 85 % nimmt die Firmware Stimmen weg statt zu knacken: einmal mit 8 Tönen HRMNC AIR PAD + Drums auf einer
       zweiten Spur probieren. Knackt es? Fallen Töne hörbar weg?
 - [ ] Wenn eine Engine deutlich über 85 % liegt: mir die Zahl schicken, dann bekommt sie eine Stimmengrenze (wie FM6 6).
