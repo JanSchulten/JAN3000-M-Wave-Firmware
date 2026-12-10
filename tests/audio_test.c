@@ -268,12 +268,33 @@ static void boot_keys(void)
           ref > 100.0 && fabs(quiet - ref) < 1e-9 && silent == 0.0);
 }
 
+/* M-Vave-OP1: the ISR's profile (fx.c aprof.c): a half's stages go into the totals at its end, the console's reset
+ * request is taken there (the host has no timer: AP_TICKS 0, the ticks stay 0; the counting is what is checked) */
+static void profile(void)
+{
+    uint32_t i, zero;
+    fresh();
+    ap.reset = 1;
+    for (i = 0; i < 5u; i++)
+        fm1_alnk0_irq();
+    check("profile: a half rendered counts as one (5 halves, 5 counted)", ap.halves == 5u && !ap.reset);
+    ap.half[AP_EV] = 240u;                            /* as if a stage had cost ticks this half */
+    fm1_alnk0_irq();
+    check("profile: a half's ticks go into its stage's sum and worst half", ap.sum[AP_EV] == 240u && ap.max[AP_EV] == 240u && ap.half[AP_EV] == 0u);
+    ap.reset = 1;
+    fm1_alnk0_irq();
+    for (i = 0, zero = 1; i < AP_N; i++)
+        zero &= ap.sum[i] == 0u && ap.max[i] == 0u;
+    check("profile: the console's reset starts a fresh count at the next half's end", ap.halves == 1u && zero && !ap.reset);
+    check("profile: no second core, no second core's load", c1_cpu_q8 == 0u);
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
     usb_level();
     boot_keys();
-    overload(); dma();
+    overload(); dma(); profile();
     printf(bad ? "audio: %d FAILED\n" : "audio: all passed\n", bad);
     return bad != 0;
 }

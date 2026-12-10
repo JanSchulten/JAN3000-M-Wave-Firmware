@@ -1263,6 +1263,8 @@ static __attribute__((noinline)) void perf_master(int32_t *out, uint32_t n)
     master_block(out, n, ~0);
 }
 
+#include "aprof.c"                                   /* M-Vave-OP1: where the ISR's time goes (console `prof`) */
+
 /* ---- the second core (docs/DUALCORE_PLAN.md; after Felucca 1.6.1 and Jangada, github.com/zednaked/jangada, GPL-3.0)
  * renders some of the parts of each block into its own sums (mx[1]) while this core renders the others; then this core
  * adds them in and goes on (the LFOs' blocks, the FX layer, the chain, the master) as with one core. The sums are
@@ -1297,7 +1299,7 @@ static void c1_parts(uint32_t arg)                      /* arg: the parts (bit k
         sm->l[i] = sm->r[i] = sm->c[i] = sm->d[i] = sm->v[i] = sm->sh[i] = 0;
     for (i = 0; i < NPART; i++)
         if (arg >> i & 1u)
-            mix_part(&trk[i], n, sm);
+            AP_PART(ap_part_c1[i], mix_part(&trk[i], n, sm));
 }
 
 /* the parts that compute on the FPU: the Plaits engines and ACID (ENGINES[] 17..22, core.h FM1_FPU) and a part whose
@@ -1360,12 +1362,17 @@ static __attribute__((noinline)) void mix_parts2(uint32_t n)
     c1_blocks += m != 0;
     for (i = 0; i < NPART; i++)
         if (!(m >> i & 1u))
-            mix_part(&trk[i], n, &mx[0]);
+            AP_PART(ap_part_c0[i], mix_part(&trk[i], n, &mx[0]));
     if (m) {
-        if (C1_WAIT())                                  /* it stopped answering (held from now on): its parts here */
+        AP_MARK(AP_PARTS);
+        if (C1_WAIT()) {                                /* it stopped answering (held from now on): its parts here */
+            AP_MARK(AP_WAIT);
             c1_parts(m | n << 8);
+        } else
+            AP_MARK(AP_WAIT);
         c1_add(n);
     }
+    ap_parts_done(m);
 }
 
 /* after the parts, on this core: what they share (the LFOs' S&H from the shared generator, part by part as one core
@@ -1386,22 +1393,28 @@ static void mix_block(int32_t *out, uint32_t n)
 {
     uint32_t i;
     int perf;
+    AP_BEGIN();
     for (i = 0; i < n; i++)
         send_c[i] = send_d[i] = send_r[i] = send_sh[i] = shim_wet[i] = mix_l[i] = mix_r[i] = 0;
     events_block(n);
     perf = perf_begin(n);                               /* the FX hold layer at work (perform.c) */
+    AP_MARK(AP_EV);
 #if FELUCCA_CPU2
     if (C1_ON())
         mix_parts2(n);
     else
 #endif
+    {
         for (i = 0; i < NPART; i++) {
-            mix_part(&trk[i], n SM_ARG(&mx[0]));
+            AP_PART(ap_part_c0[i], mix_part(&trk[i], n SM_ARG(&mx[0])));
 #ifdef FX_PART_TAP
             FX_PART_TAP(i, n);                          /* (M-Vave-OP1, web/bounce: each part's share of mix_l / mix_r;
                                                          * one core) */
 #endif
         }
+        ap_parts_done(0);
+    }
+    AP_MARK(AP_PARTS);
 #if FELUCCA_CPU2
     mix_parts_end();
 #endif
@@ -1421,16 +1434,19 @@ static void mix_block(int32_t *out, uint32_t n)
     if (shim_live) shimmer_return(n);
     if (scope_mix)
         scope_take_mix(n);
+    AP_MARK(AP_FX);
     if (perf) {
         perf_master(out, n);
 #ifdef FX_MIX_TAP
         FX_MIX_TAP(out, n, 1);                          /* (web/bounce: the master as USB audio has it; mix_l / mix_r
                                                          * what went into master_out, the buses and the layer in it) */
 #endif
+        AP_MARK(AP_MASTER);
         return;
     }
     master_block(out, n, ~3);
 #ifdef FX_MIX_TAP
     FX_MIX_TAP(out, n, 0);                              /* (mix_l / mix_r the parts', the HALL's side; wet the buses') */
 #endif
+    AP_MARK(AP_MASTER);
 }

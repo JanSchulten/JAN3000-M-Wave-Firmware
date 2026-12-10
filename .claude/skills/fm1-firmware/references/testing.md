@@ -59,6 +59,18 @@ and confirm it goes red.
   disassembly (`build/felucca.dis`), +10 % allowed. Run it alone after `./build.sh`.
 - **Regression renders** (`tests/regress.c`): golden hashes of every engine and preset, voice budget, routing.
 
+## Profiling on the unit (M-Vave-OP1)
+
+The audio ISR keeps a profile of its stages in TIMER4 ticks (`firmware/src/aprof.c`, always on, ~1 % of the ISR's
+budget): the events, this core's parts, the wait for the second core, the FX buses, the master, the rest of
+`audio_block`, and each part's render on whichever core it ran. Over the USB serial console (MENU > SYSTEM > USB
+SERIAL): `prof` prints a line a stage, the average half and the worst half in us and the worst as a share of a 2.9 ms
+half, then starts a fresh count. So: `prof`, play the scene, `prof` again. `status` has `cpu_pct` (this core, the wait
+included), `cpu2_pct` (the second core's parts), `audio_late` (halves the DMA overtook: a glitch each) and
+`cpu2_stack`. INFO's CPU row shows `61+38` with the second core on: this core's share + its share. The host harnesses
+have no timer (`AP_TICKS` 0 in hostsim.c), so the profile measures nothing there; `tests/audio_test.c` checks the
+counting.
+
 ## The browser emulator
 
 `sh web/emu/build.sh` (needs `emcc`) builds `build/emu/{index.html, worklet.js, felucca.wasm}`: the whole

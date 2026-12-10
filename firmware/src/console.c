@@ -241,7 +241,31 @@ static void con_status(void)
     con_kv("cpu2_fpu", c1_fpu_ok);                      /* its FPU gave the probe's results at its start (cpu2.c) */
     con_kv("cpu2_blocks", (int32_t)c1_blocks);          /* blocks it took parts of (fx.c mix_block) */
     con_kv("cpu2_stack", (int32_t)fm1_cpu1_stack_used());
+    con_kv("cpu2_pct", (int32_t)(c1_cpu_q8 * 100u / 256u));   /* its parts' share of a half (aprof.c, audio.c) */
 #endif
+}
+
+/* M-Vave-OP1: where the audio ISR's time goes (fx.c aprof.c): a line a stage, the average half and the worst half in
+ * us and the worst as a share of a half (2.9 ms); then a fresh count. `prof` twice, a scene between, measures it */
+static void con_prof(void)
+{
+    static const char *const NAMES[AP_N] = {"ev", "parts", "wait", "fx", "master", "out", "p1", "p2", "p3", "p4"};
+    uint32_t i, halves = ap.halves;
+    con_kv("prof_halves", (int32_t)halves);
+    con_kv("prof_half_us", (int32_t)(HALF_FRAMES * 1000000u / FS));
+    con_puts("stage avg_us max_us max_pct\r\n");
+    for (i = 0; i < AP_N; i++) {
+        uint32_t avg = halves ? (uint32_t)(ap.sum[i] / halves) / FM1_TICKS_PER_US : 0u, mx = ap.max[i];
+        con_puts(NAMES[i]);
+        con_putc(' ');
+        con_dec((int32_t)avg);
+        con_putc(' ');
+        con_dec((int32_t)(mx / FM1_TICKS_PER_US));
+        con_putc(' ');
+        con_dec((int32_t)(mx / (HALF_TICKS / 100u)));
+        con_puts("\r\n");
+    }
+    ap.reset = 1;
 }
 
 static void con_dbg(void)
@@ -353,9 +377,11 @@ static void con_params(void)
 static void con_exec(const char *p)
 {
     if (con_word(&p, "help") || con_word(&p, "?"))
-        con_puts("status  dbg  inp  crash  params  memr ADDR [LEN]  flr OFF [LEN]  uboot yes\r\n");
+        con_puts("status  prof  dbg  inp  crash  params  memr ADDR [LEN]  flr OFF [LEN]  uboot yes\r\n");
     else if (con_word(&p, "status"))
         con_status();
+    else if (con_word(&p, "prof"))
+        con_prof();
     else if (con_word(&p, "dbg"))
         con_dbg();
     else if (con_word(&p, "crash"))
