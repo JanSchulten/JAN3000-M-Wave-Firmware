@@ -65,6 +65,13 @@ and confirm it goes red.
 - **Worst case** (`tests/worstcase_test.c`, M-Vave-OP1): the heaviest scene the unit can be asked for, every FX
   on, punch-ins, the health checks of regress.c, the cost per sample, and bit for bit with the second core.
   `WC_NOCLOUD`, `WC_NOHALL`, `WC_NODYN`, `WC_NOSHIM`, `WC_FDBK=n` take a stage out to find a culprit.
+- **DAC bounds** (`tests/dac_bounds_test.c`, M-Vave-OP1): the proof that what the DAC gets never leaves its 24-bit
+  word, as a chain of bounds rather than a clamp at the end (the ISR pays for none): the master ends in the soft
+  clip (31588), MASTER and USB LEVEL FIXED only scale down, the click clamps to ±32767, PO's pulse is audio.c's
+  static assert, OUT_SHIFT fits, the scope's int16 copy is exact, and the master's own input stays within the
+  limiter's domain (|mix + wet| ≤ 2^20). The scene is the hardest the unit can be asked for; the master is also fed
+  ±2^20 directly. Anything new after the master in `audio_block` keeps the chain: clamp what it adds, or prove it
+  bounded here. The suite runs it under UBSan too.
 - **UBSan over the render path**: regress, worst case and dual core with every UBSan check on (signed overflow,
   negative shifts, bounds, float casts), part of the suite (`UBSAN_DSP=0` skips it). The render path has no
   undefined arithmetic: a signed value is scaled with `* (1 << n)`, never `<< n`; a product that can pass 2^31

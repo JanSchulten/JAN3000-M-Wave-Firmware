@@ -17,6 +17,12 @@
 #                   SHIMMER, CLOUD, HALL, CHORUS, MASTER COMP, FX TRACKS, punch-ins: the health checks (no clipping,
 #                   no DC, voices within the budget, silence after the stop), the cost per sample printed, and the
 #                   same bit for bit with a thread as the second core (DUALCORE_BREAK must differ).
+# DAC BOUNDS (tests/dac_bounds_test.c, M-Vave-OP1): what the DAC gets never leaves its 24-bit word, as a chain of bounds
+#                   the test drives at the hardest (4 parts of held chords through DRIVE, every send, HALL, the
+#                   compressor at +12 dB, BASS+, the click's downbeat on every block, PO, USB LEVEL FIXED): the master
+#                   ends in the soft clip (31588), the click clamps, PO's pulse is the static assert, OUT_SHIFT fits;
+#                   the master's input within the limiter's domain (2^20); the scope's int16 copy exact; the master
+#                   fed +-2^20 directly. Under UBSan too: a product that wraps on the way is a finding, not a clamp's job.
 # REGISTERS (tools/reg_lint.py on build/felucca.s, M-Vave-OP1): every function of the image saves what it writes
 #                   beyond r0..r3, so the ISR wrappers (hal/fm1_isr.S) that save only psr, rets, reti, r0..r3 are
 #                   sound; the special registers and any sti the ISRs reach are listed.
@@ -592,6 +598,9 @@ if [ -f build/gen/felucca_tables.h ]; then
     $CC -O2 $HW -Ibuild/gen -Ifirmware/src -Itests -pthread -DDUALCORE_BREAK -o "$OUT/worstcase_break" tests/worstcase_test.c -lm
     run "worst case: the parts' copies put back into one, the test sees it (the renders differ)" \
         sh -c '! "$1" > /dev/null 2>&1' sh "$OUT/worstcase_break"
+    $CC -O2 $HW -Ibuild/gen -Ifirmware/src -Itests -pthread -o "$OUT/dac_bounds_test" tests/dac_bounds_test.c -lm
+    run "DAC bounds: the full mix with the click, PO, USB LEVEL FIXED and the scope never leaves the word (the bounds chain)" \
+        "$OUT/dac_bounds_test"
     if [ "${UBSAN_DSP:-1}" != 0 ] && san_ok; then   # the render path with every UBSan check on (see the top); UBSAN_DSP=0 skips
         UB_CC="cc -O1 -g $HW -Ibuild/gen -Ifirmware/src -Itests -pthread -ffp-contract=off"
         UB_CC="$UB_CC -fsanitize=undefined -fsanitize=float-cast-overflow -fno-sanitize-recover=undefined"
@@ -601,6 +610,8 @@ if [ -f build/gen/felucca_tables.h ]; then
         run "UBSan over the render path: the worst case (every check on)" "$OUT/worstcase_ubsan"
         $UB_CC -o "$OUT/dualcore_ubsan" tests/dualcore_test.c -lm
         run "UBSan over the render path: the second core (every check on)" "$OUT/dualcore_ubsan"
+        $UB_CC -o "$OUT/dac_bounds_ubsan" tests/dac_bounds_test.c -lm
+        run "UBSan over the render path: the DAC bounds, the master at +-2^20 (every check on)" "$OUT/dac_bounds_ubsan"
     fi
     if [ -n "$TSAN" ]; then                     # TSAN=1: the same under ThreadSanitizer (~8 min): shared state
         TSAN_CC="cc -O1 -g -w -Ibuild/gen -Ifirmware/src -Itests -fsanitize=thread -pthread"

@@ -41,7 +41,9 @@ static void audio_block(int32_t *out, uint32_t n)       /* mix (fx.c), then Q15 
     click_render(out, n);                               /* the metronome (click.c): the DAC only, not USB */
     if (po_sync)
         po_render(out, n);                              /* M-Vave-OP1: SYNC OUT PO / PO INV, left the pulses, right mono */
-    for (i = 0; i < n; i++) {
+    for (i = 0; i < n; i++) {                           /* no clamp here, by proof (tests/dac_bounds_test.c): the master
+                                                         * ends in the soft clip (|out| <= 31588), the click clamps to
+                                                         * 32767, PO's pulse is the static assert above; x 128 fits */
         out[2u * i] *= 1 << OUT_SHIFT;
         out[2u * i + 1u] *= 1 << OUT_SHIFT;
     }
