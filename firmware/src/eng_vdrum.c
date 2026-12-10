@@ -200,15 +200,15 @@ static int vd_kit_ok(const uint8_t *b)
             return 0;
     return 1;
 }
-static void vd_unpack(uint32_t tr, const uint8_t *b)
+/* the kit a record b loads (vd_kit_load): itself, or the INIT kit for one that is not a kit of this format; vd_own_swap puts it in
+ * (what the ISR reads: a memcpy and the generation), so a project's restore does only that with the interrupts off */
+static const uint8_t *vd_kit_load(const uint8_t *b) { return vd_kit_ok(b) ? b : VD_FACTORY[0]; }
+static void vd_own_swap(uint32_t tr, const uint8_t *kit)
 {
-    if (vd_kit_ok(b)) {
-        memcpy(vd_own[tr % NTRK], b, VK_SIZE);
-        vd_kgen[tr % NTRK]++;
-    } else {
-        vd_own_reset(tr);
-    }
+    memcpy(vd_own[tr % NTRK], kit, VK_SIZE);
+    vd_kgen[tr % NTRK]++;
 }
+static void vd_unpack(uint32_t tr, const uint8_t *b) { vd_own_swap(tr, vd_kit_load(b)); }
 
 /* the GM note -> its part (0..5) and, for part 6, the note's pitch from the low tom (45) */
 static const uint8_t VD_PART_OF[47] = {

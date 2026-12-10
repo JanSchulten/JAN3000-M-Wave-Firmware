@@ -31,8 +31,10 @@ static void fm1_wdt_feed(void)
     fm1_ms++;
     if (host_progress && transport_req == 2u) { seq_stop(); transport_req = 0; }
 }
+#ifndef EDITOR_TEST_IRQ_STUBS                           /* (irq_test.c: its own, which count) */
 static void fm1_irq_off(void) {}
 static void fm1_irq_on(void) {}
+#endif
 static int32_t fm1_enc_take(uint32_t e) { (void)e; return 0; }
 static void lcd_sync(void) {}
 static void lcd_power(uint32_t s) { (void)s; }   /* (MENU > SCREEN OFF: lcd.c) */

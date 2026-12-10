@@ -22,6 +22,42 @@
 #define memset felucca_memset
 #define memcpy felucca_memcpy
 #define memcmp felucca_memcmp
+/* The HAL's nestable interrupt mask on the host (hal/fm1_irq.h fm1_irq_save / fm1_irq_restore): a count of the
+ * sections open (host_irq_depth: 0 = the interrupts on), which save returns and restore puts back, so an inner
+ * section's restore leaves the count up and the outer one's brings it to 0, as the mask on the unit. A test looks at
+ * the count (tests/irq_test.c), and at how long the outermost section stayed masked (host_irq_ns: its last length,
+ * host_irq_max_ns: the longest; the host's clock, against a half buffer's render for a relative figure). The plain
+ * fm1_irq_off / fm1_irq_on are each UI test's own stubs (they are not called here: a test that includes none of the
+ * UI has none) */
+#define HOST_IRQ_DEPTH 1
+static uint32_t host_irq_depth, host_irq_max_depth;   /* sections open now; the deepest nesting seen (a test resets it) */
+static uint64_t host_irq_ns, host_irq_max_ns, host_irq_t0;
+static uint32_t host_irq_sections;      /* outermost sections so far */
+static uint64_t host_irq_now(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec;
+}
+static uint32_t fm1_irq_save(void)
+{
+    if (!host_irq_depth)
+        host_irq_t0 = host_irq_now();
+    if (++host_irq_depth > host_irq_max_depth)
+        host_irq_max_depth = host_irq_depth;
+    return host_irq_depth - 1u;
+}
+static void fm1_irq_restore(uint32_t f)
+{
+    host_irq_depth = f;
+    if (!f) {
+        host_irq_ns = host_irq_now() - host_irq_t0;
+        if (host_irq_ns > host_irq_max_ns)
+            host_irq_max_ns = host_irq_ns;
+        host_irq_sections++;
+    }
+}
+
 #include "felucca_tables.h"
 #include "../firmware/src/libc.c"
 #undef memset

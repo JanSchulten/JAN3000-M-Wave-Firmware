@@ -1088,6 +1088,8 @@ static int project_erase(uint32_t slot)
 static int project_restore_runtime(const project_t *input)
 {
     project_t *p = &proj_scratch;
+    uint8_t fm6_stage[NTRK][FP_SIZE + 1u];           /* the four patches sanitized, for the swap (below) */
+    const uint8_t *kit[NTRK];                        /* a VDRUM track's kit (else 0) */
     uint32_t i, k;
     int32_t gsw;
     if (!proj_ok(input) || !proj_engines_ok(input)) return 1;
@@ -1101,51 +1103,71 @@ static int project_restore_runtime(const project_t *input)
     proj_retired(p);                                    /* .. or tracks of an engine retired since (M-Vave-OP1) */
     transport_req = 2;
     panic_req = (1u << NTRK) - 1u;
-    fm1_irq_off();                                      /* the audio ISR must not see half a project */
-    seq_stop();
-    transport_req = 0;
-    scene_reset();                                      /* (M-Vave-OP1: one scene, the project's; project_load and the
-                                                         * autosave bring its others) */
-    chain_config = p->chain;
-    motion = p->motion;
-    memset(motion_active, 0, sizeof motion_active);
-    motion_base_valid = 0;
-    ui.song_row = 0;
+    /* Two passes (M-Vave-OP1, audio plan 1.6). First, with the interrupts on, every value as the tracks will take it,
+     * in the scratch copy itself (p is proj_scratch: proj_bound already rewrites it the same way): the parameters
+     * fitted (param_fit) and the SWG folded, the steps inside their fields and a VDRUM track's lane notes as hits, the
+     * four FM6 patches unpacked and sanitized (fm6_patch_prepare), the SLOT each FM6 track shows (fm6_adopt_slot: the
+     * scan over the factory patches), a VDRUM track's kit chosen (vd_kit_load). Then the swap with the interrupts off:
+     * the audio ISR must not see half a project, but what it reads is a few memcpys and stores (the tracks' p[] and
+     * steps, the patches, the kits, the globals, the chain, the motion) and the transport's stop. Before, the
+     * fitting, the scans and the unpacks ran inside the mask: longer than the half buffer the DMA allows (2.9 ms) by
+     * the host's measure, a glitch heard on every load (felucca_dbg.late) */
     gsw = clamp(p->g[G_SWING], 0, SWING_MAX);           /* M-Vave-OP1: the global SWG into the tracks' (below) */
-    scn_swing_fold = (uint8_t)gsw;                      /* (.. and the stored scenes': scene_loaded) */
     for (i = 0; i < G_COUNT; i++)
-        if (i != G_SLOT && i != G_LOAD && i != G_SAVE)
-            song.g[i] = (int16_t)clamp(p->g[i], GP[i].min, GP[i].max);
+        p->g[i] = (int16_t)clamp(p->g[i], GP[i].min, GP[i].max);
     for (k = 0; k < NTRK; k++) {
-        track_t *t = &trk[k];
-        const proj_trk_t *s = &p->t[k];
+        proj_trk_t *s = &p->t[k];
         uint32_t e = s->engine;                         /* (< NENGINES: proj_engines_ok) */
-        t->eng_req = (uint8_t)e;
-        t->user = 0;                                    /* (no user preset slot is saved) */
         for (i = 0; i < P_COUNT; i++) {                 /* every value back inside its range (param_fit) */
             const param_desc_t *d = param_desc_of(e, i);
-            t->p[i] = (int16_t)param_fit(d, s->p[i]);
+            s->p[i] = (int16_t)param_fit(d, s->p[i]);
         }
-        t->p[P_SSWING] = swing_fold(t->p[P_SSWING], gsw);   /* (M-Vave-OP1: as own + global played, core.h) */
-        t->preset = (uint8_t)(ENGINES[e]->npresets ? (s->preset >= PROJ_DEF_KEEP ? 0u : s->preset) % ENGINES[e]->npresets : 0u);
-        memcpy(t->step, s->step, sizeof t->step);
-        proj_steps(t->step);
-        kit_steps_load(e, t->step);                     /* (M-Vave-OP1: a VDRUM track's lane notes as hits) */
+        s->p[P_SSWING] = swing_fold(s->p[P_SSWING], gsw);   /* (M-Vave-OP1: as own + global played, core.h) */
+        proj_steps(s->step);
+        kit_steps_load(e, s->step);                     /* (M-Vave-OP1: a VDRUM track's lane notes as hits) */
         {   /* the project's own FM6 patch, never reloaded from SLOT: F n if it is that factory patch, else OWN; a VDRUM
              * track's own kit (M-Vave-OP1: in the patch's place) and the init voice */
             uint8_t v[FP_SIZE + 1u];
-            if (e == ENGI_VDRUM) {
-                vd_unpack(k, p->fm6[k]);
-                fm6_unpack(FM6_INIT, v);
-            } else {
-                fm6_unpack(p->fm6[k], v);
-            }
-            fm6_set_patch(k, v);
-            fm6_adopt(k);
+            kit[k] = e == ENGI_VDRUM ? vd_kit_load(p->fm6[k]) : 0;
+            fm6_unpack(e == ENGI_VDRUM ? FM6_INIT : p->fm6[k], v);
+            fm6_patch_prepare(v, fm6_stage[k]);
+            if (e == ENGI_FM6)                          /* (fm6_adopt: the SLOT it shows, on the fitted value) */
+                s->p[P_E7] = (int16_t)fm6_adopt_slot(s->p[P_E7], fm6_stage[k]);
         }
     }
-    song.sel = (uint8_t)(p->sel < NTRK ? p->sel : 0u);
-    fm1_irq_on();
+    {
+        uint32_t f = fm1_irq_save();                    /* (nestable, fm1_irq.h: seq_stop reaches motion's guard) */
+        seq_stop();
+        transport_req = 0;
+        scene_reset();                                  /* (M-Vave-OP1: one scene, the project's; project_load and the
+                                                         * autosave bring its others) */
+        chain_config = p->chain;
+        motion = p->motion;
+        memset(motion_active, 0, sizeof motion_active);
+        motion_base_valid = 0;
+        ui.song_row = 0;
+        scn_swing_fold = (uint8_t)gsw;                  /* (.. and the stored scenes': scene_loaded) */
+        for (i = 0; i < G_COUNT; i++)
+            if (i != G_SLOT && i != G_LOAD && i != G_SAVE)
+                song.g[i] = p->g[i];
+        for (k = 0; k < NTRK; k++) {
+            track_t *t = &trk[k];
+            const proj_trk_t *s = &p->t[k];
+            uint32_t e = s->engine;
+            t->eng_req = (uint8_t)e;
+            t->user = 0;                                /* (no user preset slot is saved) */
+            memcpy(t->p, s->p, sizeof t->p);
+            t->preset = (uint8_t)(ENGINES[e]->npresets ? (s->preset >= PROJ_DEF_KEEP ? 0u : s->preset) % ENGINES[e]->npresets : 0u);
+            memcpy(t->step, s->step, sizeof t->step);
+            if (kit[k])
+                vd_own_swap(k, kit[k]);
+            fm6_patch_swap(k, fm6_stage[k]);
+            fm6_own_ok &= (uint8_t)~(1u << k);          /* (fm6_adopt: the track's own patch now, nothing reloads it) */
+            fm6_slot[k] = (uint8_t)s->p[P_E7];
+        }
+        song.sel = (uint8_t)(p->sel < NTRK ? p->sel : 0u);
+        fm1_irq_restore(f);
+    }
     proj_name_get(proj_name, (const uint8_t *)p->name);
     proj_cur = PROJ_NO_SLOT;                            /* (project_load: its slot) */
     pat_from_set(0);                                    /* (project_load: its slot; the header's letter) */
@@ -1158,13 +1180,14 @@ static int project_restore_runtime(const project_t *input)
             preset_load_to(t, TRK_DEF[k][1], 1);   /* with its sends, as saved then (ui.c preset_fx) */
             track_defaults_steps(t);
         } else if (p->t[k].preset == PROJ_DEF_KEEP) {   /* the steps, LEVEL PAN MUTE, LEN DIV SWING GATE kept */
+            uint32_t f;
             memcpy(keep, t->p, sizeof keep);
-            fm1_irq_off();                           /* publish the legacy sound as one bounded parameter batch */
+            f = fm1_irq_save();                      /* publish the legacy sound as one bounded parameter batch */
             proj_legacy_drums(t);                     /* (keeps the SLICER: param_kept) */
             t->p[P_REV] = keep[P_REV];                  /* and the drums' reverb send */
             for (i = P_AMODE; i <= P_TRANS; i++)        /* the drum part had no arp or scale */
                 t->p[i] = TP[i].def;
-            fm1_irq_on();
+            fm1_irq_restore(f);
         }
         pat_sig[k] = ~steps_sig(t);                     /* a project's steps are the user's */
     }

@@ -11,6 +11,8 @@
  *                         off (see below).
  *   fm1_irq_attach(n, h, prio)   h = asm wrapper (fm1_isr.S), prio 0..7
  *   fm1_irq_enable_all()  icfg bit 8 + sti, after every source is set up
+ *   fm1_irq_off / on      cli; csync + sti: a leaf section of the main loop (it calls nothing that masks)
+ *   fm1_irq_save / restore(mask)   the nestable pair (below): any section that calls into other code
  *
  * The application supplies fm1_fault(const fm1_crash_t *) which reports the
  * crash (LCD) and resets; the record survives in .noinit for the next boot.
@@ -43,6 +45,16 @@ static inline uint32_t fm1_icfg(void) { uint32_t v; __asm__ volatile("%0 = icfg"
 static inline void fm1_icfg_set(uint32_t v) { __asm__ volatile("icfg = %0" ::"r"(v) : "memory"); }
 static inline void fm1_irq_off(void) { __asm__ volatile("cli" ::: "memory"); }
 static inline void fm1_irq_on(void) { __asm__ volatile("csync\n\tsti" ::: "memory"); }
+/* The nestable pair (M-Vave-OP1, after motion.c's guard): save reads the mask (icfg; bit 8 is the global enable, which
+ * cli clears and sti sets) and masks, restore puts the mask back as it was. An inner section's restore then leaves the
+ * interrupts off while the outer one still runs, and the outer restore enables them; fm1_irq_on inside an outer
+ * section would enable them too early (an off / on pair is only for a section that calls nothing that masks). The csync
+ * before the restore is fm1_irq_on's: the section's stores are done before an interrupt can run. Use the pair in any
+ * section that calls into another subsystem (a preset load, a project's restore, the flash driver: fm1_flash.h) and in
+ * anything an ISR can reach (there the mask is already off and stays so: tools/reg_lint.py lists those).
+ * The host tests keep a depth count instead (tests/hostsim.c, tests/irq_test.c) */
+static inline uint32_t fm1_irq_save(void) { uint32_t f = fm1_icfg(); fm1_irq_off(); return f; }
+static inline void fm1_irq_restore(uint32_t f) { __asm__ volatile("csync" ::: "memory"); fm1_icfg_set(f); }
 static inline uint32_t fm1_cnum(void) { uint32_t v; __asm__ volatile("%0 = cnum" : "=r"(v)); return v; }   /* 0 / 1 */
 
 #define FM1_CRASH_MAGIC 0x43525348u          /* "CRSH" */

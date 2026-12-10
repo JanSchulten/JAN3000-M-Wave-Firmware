@@ -1698,7 +1698,9 @@ static void set_engine_of(track_t *t, uint32_t ei)
     }
 #endif
     load_begin(t, UNDO_SOUND);
-    f = motion_guard();
+    f = motion_guard();                              /* (the nestable mask: fm1_irq.h; the preset's own swap below is
+                                                      * guarded too, preset_load_to, so this section holds only the
+                                                      * engine and its eight defaults) */
     t->eng_req = (uint8_t)(ei % NENGINES);
     for (i = 0; i < 8u; i++)
         t->p[P_E0 + i] = e->edit[i].def;

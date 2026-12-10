@@ -47,7 +47,13 @@
 #                   EQ, SLICER, SPREAD, SHIMMER send, THROW, mutes, the matrix's S&H, ENV SYNC and a PHYS model change,
 #                   bit for bit on one core and on two at every split; the golden renders with the thread
 #                   (regress -DC1_HOST) and in a FELUCCA_CPU2=0 build; DUALCORE_BREAK (the parts' copies put back into
-#                   one) must differ. TSAN=1: the same under ThreadSanitizer (~8 min), no state two parts share.
+#                   one) must differ. The same under ThreadSanitizer (~8 min; TSAN=0 leaves it out), no state two
+#                   parts share.
+# INTERRUPT MASK (tests/irq_test.c, audio plan 1.6): the nestable pair (hal/fm1_irq.h fm1_irq_save / _restore, the
+#                   host's depth count in hostsim.c): an inner section's end leaves the mask on; a project load's and
+#                   an engine change's own nesting; the load's section with the interrupts off a fraction of a half
+#                   buffer's render (the fitting and the patch scans before the mask). Built with the plain pair
+#                   (-DIRQ_OLD_PAIR) the test must fail.
 # ENGINE MEMORY (tests/union_test.c, 1.5): engine switches on a part (every pair and A -> B -> A of the engines that
 #                   share the part's state region, with others), hashed against 1.4's (tests/union_golden.txt).
 # UI renders (tests/ui_render.c): every screen in every palette from the real drawing code: the layout lint (no text
@@ -563,6 +569,12 @@ if [ -f build/gen/felucca_tables.h ]; then
     $CC -w -Ibuild/gen -Ifirmware/src -o "$OUT/robust_test" tests/robust_test.c -lm
     run "robustness: crafted sample slots, engine numbers, retained old projects, preset patterns, malformed requests" \
         "$OUT/robust_test"
+    $CC -w -Ibuild/gen -Ifirmware/src -o "$OUT/irq_test" tests/irq_test.c -lm
+    run "interrupt mask (1.6): nested sections, a project load's and an engine change's own nesting, the load's section short" \
+        "$OUT/irq_test"
+    $CC -w -DIRQ_OLD_PAIR -Ibuild/gen -Ifirmware/src -o "$OUT/irq_break" tests/irq_test.c -lm
+    run "interrupt mask: with the plain off / on pair the inner section enables too early, the test sees it (fails)" \
+        sh -c '! "$1" > /dev/null 2>&1' sh "$OUT/irq_break"
     $CC -O2 -w -Ibuild/gen -Ifirmware/src -o "$OUT/mod_test" tests/mod_test.c -lm
     mkdir -p build/mod_demo
     run "modulation matrix: off = bit-identical, the math, MIDI CC1 / CC11 / aftertouch, cost, demos" "$OUT/mod_test" build/mod_demo
@@ -633,7 +645,8 @@ if [ -f build/gen/felucca_tables.h ]; then
         $UB_CC -o "$OUT/dac_bounds_ubsan" tests/dac_bounds_test.c -lm
         run "UBSan over the render path: the DAC bounds, the master at +-2^20 (every check on)" "$OUT/dac_bounds_ubsan"
     fi
-    if [ -n "$TSAN" ]; then                     # TSAN=1: the same under ThreadSanitizer (~8 min): shared state
+    if [ "${TSAN:-1}" != 0 ]; then              # the same under ThreadSanitizer (7.7 min measured, 4 cores): shared
+        # state between the parts. Part of the suite since the audio plan's 1.7; TSAN=0 leaves it out
         TSAN_CC="cc -O1 -g -w -Ibuild/gen -Ifirmware/src -Itests -fsanitize=thread -pthread"
         $TSAN_CC -o "$OUT/dualcore_tsan" tests/dualcore_test.c -lm
         run "second core under ThreadSanitizer: 4 parts of every preset, mixes" \
