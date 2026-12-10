@@ -72,7 +72,7 @@ dazu FX halten und Punch-ins drücken, KEY live wechseln, am Ende einen großen 
 
 ### 5. Danach
 
-- [ ] `crash` (die Konsole): muss „none“ oder den Stand von vorher zeigen.
+- [ ] `crash` (die Konsole): muss „no crash record“ zeigen, oder denselben Stand wie vor dem Lauf.
 - [ ] Die Werte aus Schritt 2 in die Tabelle in CHECKLISTE.md, Abschnitt 4, eintragen (Spalte „gemessen“).
 
 Was ich damit mache: die Zahlen je Stufe (`parts`, `fx`, `master`, `wait`) ordnen Phase 2 des Plans; `cpu2_stack`
