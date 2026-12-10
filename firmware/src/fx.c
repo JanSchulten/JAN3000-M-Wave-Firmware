@@ -54,7 +54,43 @@ static struct {
     uint32_t sp_ph;                      /* .. the output tap's wobble */
     uint32_t dl_cur, dl_new;             /* M-Vave-OP1: the delay's tap (0: none yet), the one fading in (dly_glide) */
     int32_t dxf;                         /* .. samples of that fade still to go (0: none) */
+    int32_t cd, dmix;                    /* M-Vave-OP1: the chorus's depth (samples) and the delay's MIX (Q15) gliding,
+                                          * << GL_SH (mixg_t below: the same ramp); cd_set, dm_set 0: snapped first */
+    uint8_t cd_set, dm_set;
 } fx;
+
+/* M-Vave-OP1 (the audio plan, Phase 1; tests/zipper_test.c): the mix's gains glide. LEVEL, PAN, the four sends, the
+ * DRIVE's LEVEL, the CHORUS's DEPTH and the DELAY's MIX were read once a block and stepped the signal at the block's
+ * first sample when turned (a detent 3 .. 15 % of the peak, a flick of 8 detents in one frame up to 68 %, DEPTH 64 %).
+ * Each is now a linear ramp a sample from the gain of the block before towards the parameter's value, at most GL_* of
+ * it a block (the order of the DRIVE's MIX, SL_SLOPE: the whole swing in a few blocks), one add and a shift a sample a
+ * gain. A ramp's state holds the gain << GL_SH: a block of CTL = 1 << GL_SH samples, each a step of d, brings it exactly
+ * to (gain + d) << GL_SH, so it lands on the value itself (LEVEL 0 is silence, PAN hard left nothing on the right) and
+ * a value that holds renders bit for bit as before. The parts' states are per part (mixg[], written by the part's own
+ * render only, as ins[]: the second core); set 0 (boot, a part from silence) snaps them to the values before the
+ * block, so a note starts at its LEVEL and the renders of tests/golden.txt stay */
+#define GL_SH 5
+_Static_assert(CTL == 1u << GL_SH, "a block of CTL samples lands a ramp on its value");
+#define GL_LVL 2048                      /* LEVEL (Q12) a block: 0 dB (4096) in 2 blocks, the top (9713) in 5 */
+#define GL_PAN 1024                      /* a pan gain (Q12) a block: hard left to the centre in 4 */
+#define GL_SEND 8192                     /* a send (Q15) a block: 0 to full in 4 (SL_SLOPE x CTL) */
+#define GL_CD 2                          /* the CHORUS's DEPTH (samples) a block: a CHORUS detent (6) in 3, the swing (762)
+                                          * in 0.28 s: the read moves 2 / 32 of a sample a sample at most, a wobble of a
+                                          * semitone while it turns, no click */
+typedef struct {
+    int32_t lvl;                         /* LEVEL, Q12 << GL_SH */
+    int32_t gl, gr;                      /* PAN's left and right gains, Q12 << GL_SH (with SPREAD the mid pair, mix_spread) */
+    int32_t gld, grd;                    /* SPREAD's side pair, Q12 << GL_SH (0 without) */
+    int32_t c, d, r, sh;                 /* the sends CHO DLY REV SHIM, Q15 << GL_SH */
+    int32_t dlvl;                        /* LEVEL's step this block (shimmer_send ramps with it after the mix's loop) */
+    uint8_t set;                         /* the state is this part's sound (0: snap to the values before the block) */
+} mixg_t;
+static mixg_t mixg[NTRK] __attribute__((section(".pool")));
+/* the step a sample that brings *g (<< GL_SH) towards t, at most s a block */
+static inline int32_t gl_step(const int32_t *g, int32_t t, int32_t s) { return clamp(t - (*g >> GL_SH), -s, s); }
+/* the pan gains of pan p (Q12): the far side down, the near one as it is */
+#define PAN_GL(p) (4096 - ((p) > 0 ? (p) * 64 : 0))
+#define PAN_GR(p) (4096 + ((p) < 0 ? (p) * 64 : 0))
 
 /* the chorus bus: a short line read through a sine, between samples, the read fed back (FDBK). By TYPE: CHORUS
  * Felucca's (M-Vave-OP1: read twice, stereo: cho_bus), 9.1 .. 26 ms (DEPTH 6 samples a step), feedback up to 0.49; FLANGER 0.5 .. 6.3 ms (2 a step: the comb
@@ -62,13 +98,19 @@ static struct {
  * swings (the bus is all wet: a track with its CHO send up and its LEVEL down is a vibrato alone). Its constants a
  * block (cho_setup), a sample (cho_tick: read first, the line's shortest read 22 samples back, so the order does not
  * change Felucca's) */
-typedef struct { int32_t base, cd, g; uint32_t inc; } cho_k_t;
+typedef struct { int32_t base, cd, g, dcd; uint32_t inc; } cho_k_t;   /* (cd: the depth this sample; dcd its step: fx.cd glides) */
 static inline void cho_setup(cho_k_t *k)
 {
     uint32_t ty = chos.type, fb = chos.fdbk > 100u ? 100u : chos.fdbk;
+    int32_t cd = song.g[G_CDEPTH] * (ty == CHO_FLANGER ? 2 : ty == CHO_VIBRATO ? 3 : 6);
     k->inc = LFO_INC[song.g[G_CRATE] & 127] / CTL;
     k->base = (ty == CHO_FLANGER ? 22 : ty == CHO_VIBRATO ? 44 : 400) << 8;
-    k->cd = song.g[G_CDEPTH] * (ty == CHO_FLANGER ? 2 : ty == CHO_VIBRATO ? 3 : 6);
+    if (!fx.cd_set) {                               /* (boot, a fresh fx: the depth as set, no ramp from 0) */
+        fx.cd = cd * (1 << GL_SH);
+        fx.cd_set = 1;
+    }
+    k->dcd = gl_step(&fx.cd, cd, GL_CD);
+    k->cd = fx.cd >> GL_SH;
     k->g = (int32_t)fb * (ty == CHO_FLANGER ? 285 : 160);   /* Q15 */
 }
 static inline int32_t cho_tick(const cho_k_t *k, int32_t in)
@@ -105,13 +147,19 @@ static __attribute__((noinline)) void cho_bus(const int32_t *in, uint32_t n)
     cho_k_t k;
     uint32_t i;
     int32_t g = chain_g(0), any = 0;
+    int32_t cd;
     cho_setup(&k);
+    cd = fx.cd;
     for (i = 0; i < n; i++) {
-        int32_t a = cho_tick(&k, g == 32768 ? in[i] : mulq16(in[i], (uint32_t)g << 1)), b = cho_tap(&k, fx.cho_ph + 0x40000000u);
+        int32_t a, b;
+        k.cd = (cd += k.dcd) >> GL_SH;                  /* (the depth glides: GL_CD) */
+        a = cho_tick(&k, g == 32768 ? in[i] : mulq16(in[i], (uint32_t)g << 1));
+        b = cho_tap(&k, fx.cho_ph + 0x40000000u);
         cho_wet[i] = (a + b) >> 1;
         cho_sd[i] = (a - b) >> 1;
         any |= a | b;
     }
+    fx.cd = cd;
     cho_on = any != 0;
 }
 
@@ -782,10 +830,22 @@ static __attribute__((noinline)) void rev_switch(const int32_t *rev_in, int32_t 
  * fx_buses' own loop, which stays as it was while the tap holds still (this one out of line) */
 #define DLY_XF_LOG2 10
 #define DLY_XF (1 << DLY_XF_LOG2)
+/* the DELAY's MIX (G_DMIX, Q15) this block: the ramp's start, its step a sample into *inc (GL_SEND a block; the loop
+ * that ran it puts the end into fx.dmix: one of the two a block, dly_glide or fx_buses' own) */
+static inline int32_t dly_mix(int32_t *inc)
+{
+    int32_t m = song.g[G_DMIX] * 258;
+    if (!fx.dm_set) {
+        fx.dmix = m * (1 << GL_SH);
+        fx.dm_set = 1;
+    }
+    *inc = gl_step(&fx.dmix, m, GL_SEND);
+    return fx.dmix;
+}
 static __attribute__((noinline)) void dly_glide(const int32_t *dly_in, int32_t *wet, uint32_t n, int32_t fb, uint32_t dl)
 {
     uint32_t i;
-    int32_t col = 2000 + song.g[G_DCOLOR] * 240, dmix = song.g[G_DMIX] * 258;
+    int32_t col = 2000 + song.g[G_DCOLOR] * 240, dmi, dm = dly_mix(&dmi);
     if (!fx.dl_cur)
         fx.dl_cur = dl;                                 /* (the first block: nothing to fade from) */
     if (!fx.dxf && dl != fx.dl_cur) {
@@ -804,9 +864,10 @@ static __attribute__((noinline)) void dly_glide(const int32_t *dly_in, int32_t *
         dly_buf[fx.dly_w & (DLY_LEN - 1u)] =
             (int16_t)clamp((dly_in[i] >> 1) + dly_fb(fx.dly_lp, fb), -32768, 32767);
         fx.dly_w++;
-        y += mulq15(x * 2, dmix);
+        y += mulq15(x * 2, (dm += dmi) >> GL_SH);
         wet[i] = y;
     }
+    fx.dmix = dm;
 }
 
 /* the REVERB's input in the chain: its sends, the SHIMMER's wet and out (the CHORUS's wet and the DELAY's echoes: fx_buses'
@@ -828,8 +889,7 @@ static void fx_buses(const int32_t *dly_in, const int32_t *rev_in, int32_t *wet,
 {
     uint32_t i, dl = delay_samples();
     int32_t fb = song.g[G_DFDBK] * 230, col = 2000 + song.g[G_DCOLOR] * 240;
-    int32_t dmix = song.g[G_DMIX] * 258;
-    int32_t rt;
+    int32_t dmi, dm, rt;
     if (pf.ew1 && fb < THR_FB)
         fb += mulq16(THR_FB - fb, (uint32_t)pf.ew1 << 1);   /* ECHO THROW (perform.c): more feedback while held, 0.7
                                                              * at most (the loop's gain below 1: it never runs away) */
@@ -837,17 +897,20 @@ static void fx_buses(const int32_t *dly_in, const int32_t *rev_in, int32_t *wet,
         fx1_block(dly_in, wet, n, fb);                  /* M-Vave-OP1: FX1 not the DELAY, or changing (fx1.c) */
     else if ((dl != fx.dl_cur) | fx.dxf)
         dly_glide(dly_in, wet, n, fb, dl);              /* M-Vave-OP1: TIME changed, the taps crossfade */
-    else
-    for (i = 0; i < n; i++) {
-        int32_t y = cho_wet[i], x;                      /* the chorus's (cho_bus) */
-        /* delay with a low-passed feedback */
-        x = dly_buf[(fx.dly_w - dl) & (DLY_LEN - 1u)];
-        fx.dly_lp += mulq15(x - fx.dly_lp, col);
-        dly_buf[fx.dly_w & (DLY_LEN - 1u)] =
-            (int16_t)clamp((dly_in[i] >> 1) + dly_fb(fx.dly_lp, fb), -32768, 32767);
-        fx.dly_w++;
-        y += mulq15(x * 2, dmix);
-        wet[i] = y;
+    else {
+        dm = dly_mix(&dmi);                             /* (M-Vave-OP1: MIX glides, GL_SEND) */
+        for (i = 0; i < n; i++) {
+            int32_t y = cho_wet[i], x;                  /* the chorus's (cho_bus) */
+            /* delay with a low-passed feedback */
+            x = dly_buf[(fx.dly_w - dl) & (DLY_LEN - 1u)];
+            fx.dly_lp += mulq15(x - fx.dly_lp, col);
+            dly_buf[fx.dly_w & (DLY_LEN - 1u)] =
+                (int16_t)clamp((dly_in[i] >> 1) + dly_fb(fx.dly_lp, fb), -32768, 32767);
+            fx.dly_w++;
+            y += mulq15(x * 2, (dm += dmi) >> GL_SH);
+            wet[i] = y;
+        }
+        fx.dmix = dm;
     }
     rev_in = chain_reverb(rev_in, wet, n);
     rt = song.g[G_RTYPE];
@@ -902,6 +965,7 @@ typedef struct {
     uint8_t type;                       /* the type running */
     uint8_t cnt;                        /* CRUSH: samples left of the held one */
     int32_t hp, lp1, lp2, dc, hold;     /* low cut (Q8), the two low-passes, DC blocker (Q8), CRUSH's held sample */
+    int32_t lvl;                        /* LEVEL (P_IC) gliding, Q12 << GL_SH (mixg_t; snapped as the DRIVE starts) */
 } ins_t;
 static ins_t ins[NTRK] __attribute__((section(".pool")));
 
@@ -942,9 +1006,10 @@ static __attribute__((noinline)) void ins_drive(ins_t *s, const track_t *t, int3
     uint32_t i, ty = s->type, crush = ty == IT_CRUSH, sh = ins_bits_sh(t->p[P_IA]);
     uint32_t hold = INS_HOLD[clamp(t->p[P_IB], 0, 127) >> 3];
     int32_t a = t->p[P_IA], g = 4096 + a * a * 3;       /* DRIVE, Q12: 1x .. 12.8x, gentle at first */
-    int32_t k = ins_lpk(crush ? t->p[P_IC] : t->p[P_IB]), lvl = crush ? 4096 : LEVEL_Q12[t->p[P_IC] & 127];
+    int32_t k = ins_lpk(crush ? t->p[P_IC] : t->p[P_IB]), tl = crush ? 4096 : LEVEL_Q12[t->p[P_IC] & 127];
+    int32_t vl = s->lvl, dl = gl_step(&s->lvl, tl, GL_LVL);   /* LEVEL glides (GL_LVL a block) */
     for (i = 0; i < n; i++) {
-        int32_t x = b[i], y, v;
+        int32_t x = b[i], y, v, lvl = (vl += dl) >> GL_SH;
         s->w += clamp(tw - s->w, -SL_SLOPE, SL_SLOPE);
         if (crush) {
             if (!s->cnt) {
@@ -973,6 +1038,7 @@ static __attribute__((noinline)) void ins_drive(ins_t *s, const track_t *t, int3
         }
         b[i] = pf_mix(x, y, s->w);
     }
+    s->lvl = vl;
 }
 
 /* the DRIVE at rest at once (mix_part: TYPE turned OFF while the part was silent, its fade never ran) */
@@ -998,6 +1064,7 @@ static __attribute__((noinline)) void track_insert(track_t *t, int32_t *b, uint3
         }
         memset(s, 0, sizeof *s);                        /* starting: no stale filter */
         s->type = (uint8_t)ty;
+        s->lvl = (ty == IT_CRUSH ? 4096 : LEVEL_Q12[t->p[P_IC] & 127]) * (1 << GL_SH);   /* (LEVEL as set: no ramp from 0) */
     }
     ins_drive(s, t, b, n, tw);
     t->ins_run = s->w != 0;                             /* (mix_part calls again while it fades) */
@@ -1015,16 +1082,23 @@ static int32_t send_c[CTL], send_d[CTL], send_r[CTL], send_sh[CTL], wet[CTL], mi
 /* Silent buses sleep only after 256 zero-output blocks and empty delay/filter states. A low-pass can retain
  * an inaudible +/-1 rounding residue, and its fractional remainder alone cannot produce output. */
 static uint8_t shim_live, shim_quiet;
+static void mixg_snap(const track_t *t, mixg_t *g);   /* (below) */
 static __attribute__((noinline)) void shimmer_send(const track_t *t, const int32_t *b, uint32_t n SM_DECL)
 {
+    mixg_t *mg = &mixg[(uint32_t)(t - trk) % NTRK];
     uint32_t i;
-    int32_t g = t->p[P_SHIM] * 258, lvl = LEVEL_Q12[t->p[P_LEVEL] & 127];
-    int32_t lim = 0x7FFFFFFF / (g | 1);
+    int32_t tg, vg, dg, dl, vl, lim;
+    if (!mg->set)
+        mixg_snap(t, mg);                               /* (mix_part did: a test calling this alone gets the values at once) */
+    tg = t->p[P_SHIM] * 258, vg = mg->sh, dg = gl_step(&mg->sh, tg, GL_SEND);   /* the send glides (GL_SEND) */
+    dl = mg->dlvl, vl = mg->lvl - (int32_t)n * dl;      /* LEVEL's ramp again (mix_part's loop ran it to its end) */
+    lim = 0x7FFFFFFF / (((vg >> GL_SH) > tg ? vg >> GL_SH : tg) | 1);
     SM(shl) = 1;                                        /* (two cores: the sums' flag, shim_live after the parts) */
     for (i = 0; i < n; i++) {
-        int32_t x = ((b[i] >> 2) * lvl) >> 10;
-        SM(sh)[i] += mulq15(clamp(x, -lim, lim), g);
+        int32_t x = ((b[i] >> 2) * ((vl += dl) >> GL_SH)) >> 10;
+        SM(sh)[i] += mulq15(clamp(x, -lim, lim), (vg += dg) >> GL_SH);
     }
+    mg->sh = vg;
 }
 
 /* a stage's input at its level g (Q15, below 1: MIX 2; as Q16: several loud tracks' sends would wrap a Q15 multiply) */
@@ -1098,18 +1172,52 @@ static __attribute__((noinline)) void shimmer_return(uint32_t n)
  * perf_mute_sd) and passes the DRIVE by (the spread of a distorted chord is its voices' clean difference). The sends
  * take b, mono, as before. SPRD 0, MONO or LEGATO: mix_part's own loop, bit for bit as before. The cost: a block's
  * clear and sum of spread_buf, the side and a wider mix loop, per part; per voice none (it picks its buffer) */
+/* the mix's values of this block (the targets its gains glide to): LEVEL, the pan gains (SPREAD's two pairs, else the
+ * one pair and 0), the sends CHO DLY REV, as mix_part and mix_spread read them; mixg_snap puts them in the state */
+typedef struct { int32_t lvl, gl, gr, gld, grd, c, d, r; } mixv_t;
+static __attribute__((noinline)) void mix_values(const track_t *t, mixv_t *v)   /* (once a part a block: out of line) */
+{
+    int32_t pan = t->p[P_PAN];
+    v->lvl = LEVEL_Q12[t->p[P_LEVEL] & 127];
+    if (T_SPREAD(t)) {
+        int32_t s = (t->p[P_SPRD] + 1) >> 1, pa = clamp(pan - s, -64, 63), pb = clamp(pan + s, -64, 63);
+        int32_t gla = PAN_GL(pa), gra = PAN_GR(pa), glb = PAN_GL(pb), grb = PAN_GR(pb);
+        v->gl = (gla + glb) >> 1, v->gr = (gra + grb) >> 1, v->gld = (gla - glb) >> 1, v->grd = (gra - grb) >> 1;
+    } else {
+        v->gl = PAN_GL(pan), v->gr = PAN_GR(pan);
+        v->gld = v->grd = 0;
+    }
+    v->c = t->p[P_CHOR] * 258, v->d = t->p[P_DLY] * 258, v->r = t->p[P_REV] * 258;
+}
+/* a part's gains at their values at once: boot, or the part from silence (its last block went through mix_part's
+ * silent path: set 0), so a note starts at its LEVEL; the SHIMMER send too */
+static __attribute__((noinline)) void mixg_snap(const track_t *t, mixg_t *g)
+{
+    mixv_t v;                                           /* (declared above shimmer_send) */
+    mix_values(t, &v);
+    g->lvl = v.lvl * (1 << GL_SH), g->gl = v.gl * (1 << GL_SH), g->gr = v.gr * (1 << GL_SH);   /* (* not <<: the side */
+    g->gld = v.gld * (1 << GL_SH), g->grd = v.grd * (1 << GL_SH);                                /* pair can be negative) */
+    g->c = v.c * (1 << GL_SH), g->d = v.d * (1 << GL_SH), g->r = v.r * (1 << GL_SH), g->sh = t->p[P_SHIM] * 258 * (1 << GL_SH);
+    g->dlvl = 0;
+    g->set = 1;
+}
+/* the sends' clamp of the block: the loudest of a send's start and its value (a ramp stays between them) */
+static inline int32_t mix_xmax(const mixg_t *g, const mixv_t *v)
+{
+    int32_t m = g->c >> GL_SH, k;
+    k = g->d >> GL_SH, m = k > m ? k : m;
+    k = g->r >> GL_SH, m = k > m ? k : m;
+    m = v->c > m ? v->c : m, m = v->d > m ? v->d : m, m = v->r > m ? v->r : m;
+    return 0x7FFFFFFF / (m | 1);
+}
+
 static __attribute__((noinline)) void mix_spread(track_t *t, int32_t *b, uint32_t n SM_DECL)
 {
     int32_t *d = SPREAD_BUF(t);
+    mixg_t *g = &mixg[(uint32_t)(t - trk) % NTRK];
+    mixv_t v;
     uint32_t i;
-    int32_t lvl = LEVEL_Q12[t->p[P_LEVEL] & 127], pan = t->p[P_PAN], s = (t->p[P_SPRD] + 1) >> 1;
-    int32_t pa = clamp(pan - s, -64, 63), pb = clamp(pan + s, -64, 63);
-    int32_t gla = 4096 - (pa > 0 ? pa * 64 : 0), gra = 4096 + (pa < 0 ? pa * 64 : 0);
-    int32_t glb = 4096 - (pb > 0 ? pb * 64 : 0), grb = 4096 + (pb < 0 ? pb * 64 : 0);
-    int32_t glm = (gla + glb) >> 1, grm = (gra + grb) >> 1, gld = (gla - glb) >> 1, grd = (gra - grb) >> 1;
-    int32_t c = t->p[P_CHOR] * 258, dl = t->p[P_DLY] * 258, r = t->p[P_REV] * 258, pk = t->peak;
-    int32_t xmax = c > dl ? c : dl;
-    xmax = 0x7FFFFFFF / ((xmax > r ? xmax : r) | 1);
+    int32_t il, igl, igr, igld, igrd, ic, id, ir, vl, vgl, vgr, vgld, vgrd, vc, vd, vr, xmax, pk = t->peak;
     for (i = 0; i < n; i++)
         d[i] = d[i] * 2 - b[i];                      /* left - right */
     slicer_track_sd(t, b, d, n);                        /* (M-Vave-OP1: the SLICER first, then the DRIVE) */
@@ -1119,7 +1227,18 @@ static __attribute__((noinline)) void mix_spread(track_t *t, int32_t *b, uint32_
         track_eq(t, b, d, n);                           /* (M-Vave-OP1: the EQ, the side too) */
     if ((pf.mute >> (t - trk)) & 1u)
         perf_mute_sd((uint32_t)(t - trk), b, d, n);
+    mix_values(t, &v);                                  /* the gains glide to the values (mixg_t: GL_LVL, GL_PAN, GL_SEND) */
+    xmax = mix_xmax(g, &v);
+    il = gl_step(&g->lvl, v.lvl, GL_LVL), vl = g->lvl;
+    igl = gl_step(&g->gl, v.gl, GL_PAN), vgl = g->gl;
+    igr = gl_step(&g->gr, v.gr, GL_PAN), vgr = g->gr;
+    igld = gl_step(&g->gld, v.gld, GL_PAN), vgld = g->gld;
+    igrd = gl_step(&g->grd, v.grd, GL_PAN), vgrd = g->grd;
+    ic = gl_step(&g->c, v.c, GL_SEND), vc = g->c;
+    id = gl_step(&g->d, v.d, GL_SEND), vd = g->d;
+    ir = gl_step(&g->r, v.r, GL_SEND), vr = g->r;
     for (i = 0; i < n; i++) {
+        int32_t lvl = (vl += il) >> GL_SH, c = (vc += ic) >> GL_SH, dl = (vd += id) >> GL_SH, r = (vr += ir) >> GL_SH;
         int32_t x = ((b[i] >> 2) * lvl) >> 10, a = x < 0 ? -x : x, y = ((d[i] >> 2) * lvl) >> 10;
         int32_t xs = clamp(x, -xmax, xmax);
         if (a > pk)
@@ -1130,9 +1249,11 @@ static __attribute__((noinline)) void mix_spread(track_t *t, int32_t *b, uint32_
             SM(d)[i] += mulq15(xs, dl);
         if (r)
             SM(v)[i] += mulq15(xs, r);
-        SM(l)[i] += ((x * glm) >> 12) + ((y * gld) >> 12);
-        SM(r)[i] += ((x * grm) >> 12) + ((y * grd) >> 12);
+        SM(l)[i] += ((x * ((vgl += igl) >> GL_SH)) >> 12) + ((y * ((vgld += igld) >> GL_SH)) >> 12);
+        SM(r)[i] += ((x * ((vgr += igr) >> GL_SH)) >> 12) + ((y * ((vgrd += igrd) >> GL_SH)) >> 12);
     }
+    g->lvl = vl, g->gl = vgl, g->gr = vgr, g->gld = vgld, g->grd = vgrd, g->c = vc, g->d = vd, g->r = vr;
+    g->dlvl = il;
     t->peak = pk;
 }
 
@@ -1175,6 +1296,7 @@ static void mix_part(track_t *t, uint32_t n SM_DECL)
 {
     int32_t *b = SM(b);
     uint32_t i, k = (uint32_t)(t - trk), nr;
+    mixg_t *g = &mixg[k % NTRK];
     mod_begin(t);                                       /* the matrix's per-block values into t->p (mod.c) */
     T_SPREAD(t) = t->p[P_SPRD] > 0 && (trk_vmode(t) == V_POLY || trk_vmode(t) == V_UNISON);   /* (SPREAD, mix_spread) */
     nr = track_render(t, b, n);
@@ -1191,8 +1313,11 @@ static void mix_part(track_t *t, uint32_t n SM_DECL)
             ins_rest(t);                                /* TYPE OFF while silent: no fade-out left for the next note */
         if (MOD(t).on)
             mod_end(t);
+        g->set = 0;                                     /* (the mix's gains snap to the values at the next note) */
         return;
     }
+    if (!g->set)
+        mixg_snap(t, g);                                /* from silence: the gains at their values, no ramp */
     if (T_SPREAD(t))
         mix_spread(t, b, n SM_ARG(sm));
     else {
@@ -1204,14 +1329,22 @@ static void mix_part(track_t *t, uint32_t n SM_DECL)
         if ((pf.mute >> k) & 1u)
             perf_mute(k, b, n);                         /* perform.c: a black key in the FX layer */
     }
-    if (!T_SPREAD(t)) {                                 /* (the mix's values read after the calls: none is held over
-                                                         * them, no spill in the loop: the ISR's cost as before 1.5) */
-        int32_t lvl = LEVEL_Q12[t->p[P_LEVEL] & 127], pan = t->p[P_PAN];
-        int32_t gl = 4096 - (pan > 0 ? pan * 64 : 0), gr = 4096 + (pan < 0 ? pan * 64 : 0);
-        int32_t c = t->p[P_CHOR] * 258, d = t->p[P_DLY] * 258, r = t->p[P_REV] * 258, pk = t->peak;
-        int32_t xmax = c > d ? c : d;
-        xmax = 0x7FFFFFFF / ((xmax > r ? xmax : r) | 1);   /* sends: loud chords at a high LEVEL */
+    if (!T_SPREAD(t)) {                                 /* (the ramps' values read after the calls: none is held over
+                                                         * them; the loop 53 -> 68 instructions a sample with the six
+                                                         * gains gliding, target_budget.py mix_part) */
+        mixv_t v;
+        int32_t il, igl, igr, ic, id, ir, vl, vgl, vgr, vc, vd, vr, xmax, pk = t->peak;
+        mix_values(t, &v);                              /* the gains glide to the values (mixg_t: GL_LVL, GL_PAN, GL_SEND) */
+        xmax = mix_xmax(g, &v);                         /* sends: loud chords at a high LEVEL */
+        il = gl_step(&g->lvl, v.lvl, GL_LVL), vl = g->lvl;
+        igl = gl_step(&g->gl, v.gl, GL_PAN), vgl = g->gl;
+        igr = gl_step(&g->gr, v.gr, GL_PAN), vgr = g->gr;
+        ic = gl_step(&g->c, v.c, GL_SEND), vc = g->c;
+        id = gl_step(&g->d, v.d, GL_SEND), vd = g->d;
+        ir = gl_step(&g->r, v.r, GL_SEND), vr = g->r;
+        g->gld = g->grd = 0;                            /* (no SPREAD: its side pair from 0 when it comes) */
         for (i = 0; i < n; i++) {
+            int32_t lvl = (vl += il) >> GL_SH, c = (vc += ic) >> GL_SH, d = (vd += id) >> GL_SH, r = (vr += ir) >> GL_SH;
             int32_t x = ((b[i] >> 2) * lvl) >> 10, a = x < 0 ? -x : x;   /* pre-shift: 8 loud voices */
             int32_t xs = clamp(x, -xmax, xmax);         /* sends: mulq15 would overflow */
             if (a > pk)
@@ -1222,12 +1355,14 @@ static void mix_part(track_t *t, uint32_t n SM_DECL)
                 SM(d)[i] += mulq15(xs, d);
             if (r)
                 SM(v)[i] += mulq15(xs, r);
-            SM(l)[i] += (x * gl) >> 12;
-            SM(r)[i] += (x * gr) >> 12;
+            SM(l)[i] += (x * ((vgl += igl) >> GL_SH)) >> 12;
+            SM(r)[i] += (x * ((vgr += igr) >> GL_SH)) >> 12;
         }
+        g->lvl = vl, g->gl = vgl, g->gr = vgr, g->c = vc, g->d = vd, g->r = vr;
+        g->dlvl = il;
         t->peak = pk;
     }
-    if (t->p[P_SHIM])
+    if (t->p[P_SHIM] | g->sh)                           /* (the send glides down to 0 before it stops) */
         shimmer_send(t, b, n SM_ARG(sm));
     if (pf.thr)
         perf_throw(t, b, SM(d), SM(v), n);              /* perform.c: REV / ECHO THROW (1.5.1), the sends towards full */
