@@ -84,6 +84,16 @@ and confirm it goes red.
   where the set was written whole (OLD, NEW): the block at the seam must be OLD whole, the block after it NEW. Three runs
   start from the same boot state (`audio_fresh`: the lines, the master, the seeds, the engines' memory) so every block
   compares bit for bit. A new hand-over gets a seam and a case here; with the writes in place every case went red.
+- **Zipper noise** (`tests/zipper_test.c`, M-Vave-OP1): every engine holds a chord (kits: hits) while one parameter at
+  a time is swept in knob-sized steps every 2.9 ms (a detent, then a flick of 8): LEVEL, PAN, the sends, ATK DEC REL,
+  E0..E7, the DRIVE's MIX A B C TYPE, the chain's globals on ANALOG. At each step a fork keeps the old value; the
+  difference of the two renders jumps at a block boundary when the value steps and not when it glides (flagged over
+  1.5 × its own motion, 1 % of the peak, 8 units; the sends at their bus's input). It prints a table per engine and
+  parameter with the worst jump of each sweep and where; a kind FAILs only if it glides today (the DRIVE's MIX,
+  `SL_SLOPE`), the rest are `note` lines: the work list for the glides (LEVEL, PAN and the sends step today, `fx.c`
+  `mix_part` reads them once a block). `ZIPPER_ENGINE=NAME`, `ZIPPER_PARAM=LABEL`, `VERBOSE=1` (every flagged step),
+  `JOBS=n`. ~10 s on 4 cores. To prove it bites: drop the `SL_SLOPE` clamp on `s->w` in `fx.c track_insert` and the
+  `mix` kind goes red.
 - **Register lint** (`tools/reg_lint.py build/felucca.s`, M-Vave-OP1): the ISR wrappers in `firmware/hal/fm1_isr.S`
   save only psr, rets, reti and r0..r3 around the C bodies, so every function the compiler emits must save in its
   prolog whatever else it writes (r4..r15, the FPU's floats live there too). The lint reads `clang -S` of the image's

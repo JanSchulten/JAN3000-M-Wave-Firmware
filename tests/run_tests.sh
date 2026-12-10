@@ -23,6 +23,16 @@
 #                   ends in the soft clip (31588), the click clamps, PO's pulse is the static assert, OUT_SHIFT fits;
 #                   the master's input within the limiter's domain (2^20); the scope's int16 copy exact; the master
 #                   fed +-2^20 directly. Under UBSan too: a product that wraps on the way is a finding, not a clamp's job.
+# ZIPPER (tests/zipper_test.c, M-Vave-OP1, the audio plan's Phase 1): a parameter turned while a note sounds must not
+#                   step the signal. Every engine with its first preset holds a chord (kits: hits) through mix_block while
+#                   one value at a time is swept a step every 2.9 ms, lowest to highest and back, a detent (1) and a
+#                   flick (8 values) at a time: LEVEL PAN, the sends, ATK DEC REL, E0..E7, the DRIVE's MIX A B C TYPE,
+#                   the chain's globals. At each step a fork keeps the old value; the two renders' difference jumps at a
+#                   block boundary when the value steps, and not when it glides: flagged over 1.5 x the difference's own
+#                   motion, 1 % of the peak and 8 units (sends at their bus's input). A table (engine, parameter, kind,
+#                   the worst jump of each sweep, where). FAIL only for the kinds that glide today (the DRIVE's MIX,
+#                   SL_SLOPE); LEVEL, PAN and the sends step today (fx.c mix_part reads them once a block) and are
+#                   `note` lines with their numbers until they glide, as are cutoff, the macros and the globals.
 # REGISTERS (tools/reg_lint.py on build/felucca.s, M-Vave-OP1): every function of the image saves what it writes
 #                   beyond r0..r3, so the ISR wrappers (hal/fm1_isr.S) that save only psr, rets, reti, r0..r3 are
 #                   sound; the special registers and any sti the ISRs reach are listed.
@@ -608,6 +618,9 @@ if [ -f build/gen/felucca_tables.h ]; then
     $CC -O2 $HW -Ibuild/gen -Ifirmware/src -Itests -pthread -o "$OUT/dac_bounds_test" tests/dac_bounds_test.c -lm
     run "DAC bounds: the full mix with the click, PO, USB LEVEL FIXED and the scope never leaves the word (the bounds chain)" \
         "$OUT/dac_bounds_test"
+    $CC -O2 $HW -Ibuild/gen -Ifirmware/src -Itests -pthread -o "$OUT/zipper_test" tests/zipper_test.c -lm
+    run "zipper: a parameter turned while a note sounds, every engine (LEVEL PAN, the sends, ENV, E0..E7, the DRIVE, the chain): the DRIVE's MIX glides, the rest noted" \
+        "$OUT/zipper_test"
     if [ "${UBSAN_DSP:-1}" != 0 ] && san_ok; then   # the render path with every UBSan check on (see the top); UBSAN_DSP=0 skips
         UB_CC="cc -O1 -g $HW -Ibuild/gen -Ifirmware/src -Itests -pthread -ffp-contract=off"
         UB_CC="$UB_CC -fsanitize=undefined -fsanitize=float-cast-overflow -fno-sanitize-recover=undefined"
