@@ -23,7 +23,7 @@ ls /dev/cu.usbmodem*
 screen /dev/cu.usbmodemXXXX
 ```
 
-(die Baudrate ist egal; `screen` beenden mit Ctrl-A, dann K, dann Y). Befehle: `help`, `status`, `prof`, `dbg`.
+(die Baudrate ist egal; `screen` beenden mit Ctrl-A, dann K, dann Y). Befehle: `help`, `status`, `prof`, `dbg`, `fpu`.
 
 - `status` druckt `name value` Zeilen. Für diesen Lauf zählen: `cpu_pct` (dieser Core, Warten auf den zweiten
   eingeschlossen), `cpu2_pct` (die Parts des zweiten Cores), `audio_late` (Halbpuffer, die der DMA überholt hat:
@@ -44,6 +44,11 @@ Bitte die Konsolenausgabe als Text kopieren (nicht abtippen) und mir mit der Num
 - [ ] Gerät frisch gestartet, nichts gedrückt, 2ND CORE wie eingestellt (ab Werk OFF auf `claude/audio-measure`; seit
       Phase 1, `claude/audio-correct-cpu2`, ab Werk ON). `status`, dann `prof`,
       30 s warten, `prof`.
+- [ ] `fpu` (erst nach 30 s, vorher sagt es das): die FPU-Sonde aus INFO mit einer neuen Messung (Phase 1.4):
+      `fpu_den_ns10` gegen `fpu_fmac_ns10` sagt, ob der FPU bei subnormalen Zahlen langsamer wird (Faktor 10 bis
+      100 wäre üblich), `fpu_den` ob er sie behält (0), auf null setzt (1) oder etwas anderes tut (2). Davon hängt ab,
+      ob die Filter- und Hallzustände eine Untergrenze brauchen. Dasselbe zeigt INFO > OCT+ als Meldung
+      („FPU OK DEN x1.0“ oder „FPU OK DEN FLUSHED“).
 
 ### 2. Eine Engine, 8 Töne (die Tabelle aus CHECKLISTE.md, Abschnitt 4)
 

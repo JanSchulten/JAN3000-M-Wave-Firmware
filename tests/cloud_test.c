@@ -367,6 +367,105 @@ static void test_sound(void)
           rms1 == 0.0);
 }
 
+/* the loop's gain at the densest settings (the worst case's scene, worstcase_test.c: DENS 100, SIZE 90, SPREAD 100,
+ * PITCH +12, RAND 60): a burst of full-scale noise, then nothing sent. A dense cloud's grains sum coherently (eight of
+ * them at the window's peak: 8 x 1 / sqrt(8) = 2.8 x the content), so before the feedback was normalised against them
+ * its loop's gain passed 1 from FDBK ~40 up and the cloud held itself at the clamp with a DC offset (the finding R1 of
+ * the audio plan: FDBK 90 peak 6127, DC 650, 20 s after the send stopped).
+ *   FDBK 90, 60, 30: 20 s after the burst the tail has fallen 30 dB at least (rms of the second after the burst against
+ *   the 20th), and its DC is under 4.
+ *   FDBK 0 .. 100 in steps of 5: the tail in windows of 2 s (longer than the line's 1.49 s: everything in a window
+ *   came round the loop from the one before): a window's peak never reaches the one before's while that is above 8
+ *   (below, the rounding of the grains' windows: a few units a sample): the loop's gain below 1 at every FDBK.
+ *   Then the same sweep with every grain on the newest sound (SPREAD 0, PITCH 0, RAND 0): the grains bunch (a dense
+ *   cloud spawns its eight within 8 x the spacing and they end together), all of them read the same sample 64 behind
+ *   the write head: the shortest loop and the most coherent one. */
+static int32_t tail_peaks(uint32_t fdbk, uint32_t spread, int32_t pitch, uint32_t rnd, int32_t *pk, uint32_t nw,
+                          double *rms0, double *rms1, double *dc)
+{
+    static int32_t in[CTL];
+    uint32_t t, i, k;
+    int32_t peak = 0;
+    double sum = 0, e0 = 0, e1 = 0;
+    bus_reset();
+    to_cloud();
+    fx1s.fdbk = (uint8_t)fdbk;
+    fx1s.pitch = (int8_t)pitch;
+    fx1s.dens = 100;
+    fx1s.size = 90;
+    fx1s.spread = (uint8_t)spread;
+    fx1s.rnd = (uint8_t)rnd;
+    fx1s.mix = 100;
+    for (t = 0; t < 2u * 44100u; t += CTL) {
+        for (i = 0; i < CTL; i++)
+            in[i] = (int32_t)(rnd32() % 60001u) - 30000;
+        bus(in);
+        for (i = 0; i < CTL; i++)
+            peak = abs(w[i]) > peak ? abs(w[i]) : peak;
+    }
+    memset(in, 0, sizeof in);
+    for (k = 0; k < nw; k++)
+        pk[k] = 0;
+    for (t = 0; t < nw * 2u * 44100u; t += CTL) {
+        bus(in);
+        k = t / (2u * 44100u);
+        for (i = 0; i < CTL; i++) {
+            pk[k] = abs(w[i]) > pk[k] ? abs(w[i]) : pk[k];
+            if (t < 44100u)
+                e0 += (double)w[i] * w[i];
+            if (t >= (nw * 2u - 1u) * 44100u) {
+                e1 += (double)w[i] * w[i];
+                sum += w[i];
+            }
+        }
+    }
+    if (rms0)
+        *rms0 = sqrt(e0 / 44100.0);
+    if (rms1)
+        *rms1 = sqrt(e1 / 44100.0);
+    if (dc)
+        *dc = sum / 44100.0;
+    return peak;
+}
+static void test_loop(void)
+{
+    static const uint8_t F[3] = {90, 60, 30};
+    int32_t pk[10], last = 0, last0 = 0;
+    uint32_t k, v, worst_at = 0, worst_at0 = 0;
+    double worst = 0, worst0 = 0;
+    char what[200];
+    for (k = 0; k < 3u; k++) {
+        double r0, r1, dc, db;
+        int32_t peak = tail_peaks(F[k], 100, 12, 60, pk, 10, &r0, &r1, &dc);
+        db = r1 > 0 ? 20 * log10(r1 / r0) : -200;
+        snprintf(what, sizeof what, "DENS 100 SIZE 90 SPREAD 100 PITCH +12 FDBK %u: 20 s after the burst 30 dB down at"
+                 " least (%.1f dB: rms %.0f -> %.0f, peak %d, DC %.1f)", F[k], db, r0, r1, peak, dc);
+        ck(what, peak < 4 * 32768 && r1 * 31.6 < r0 && fabs(dc) < 4.0);
+    }
+    for (v = 0; v <= 100u; v++) {                   /* the sweep: SPREAD 100 PITCH +12 RAND 60, then SPREAD 0 PITCH 0 */
+        tail_peaks(v, 100, 12, 60, pk, 5, 0, 0, 0);
+        for (k = 1; k < 5u; k++)
+            if (pk[k - 1] >= 8 && (double)pk[k] / pk[k - 1] >= worst) {
+                worst = (double)pk[k] / pk[k - 1];
+                worst_at = v;
+                last = pk[4];
+            }
+        tail_peaks(v, 0, 0, 0, pk, 5, 0, 0, 0);
+        for (k = 1; k < 5u; k++)
+            if (pk[k - 1] >= 8 && (double)pk[k] / pk[k - 1] >= worst0) {
+                worst0 = (double)pk[k] / pk[k - 1];
+                worst_at0 = v;
+                last0 = pk[4];
+            }
+    }
+    snprintf(what, sizeof what, "FDBK 0..100 at DENS 100 SIZE 90 SPREAD 100 PITCH +12: the tail's 2 s windows fall, the"
+             " loop's gain below 1 (worst %.2f at FDBK %u, 10 s on peak %d)", worst, worst_at, last);
+    ck(what, worst < 1.0);
+    snprintf(what, sizeof what, "  .. and with every grain on the newest sound (SPREAD 0 PITCH 0 RAND 0): below 1"
+             " (worst %.2f at FDBK %u, 10 s on peak %d)", worst0, worst_at0, last0);
+    ck(what, worst0 < 1.0);
+}
+
 /* ------------------------------------------------------------------- UI --- */
 static void cloud_power_on(void)
 {
@@ -616,6 +715,7 @@ int main(int argc, char **argv)
     test_bus();
     test_grains();
     test_sound();
+    test_loop();
     test_ui(argc > 1 ? argv[1] : 0);
     if (argc > 2)
         demos(argv[2]);

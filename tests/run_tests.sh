@@ -84,9 +84,10 @@
 #                   most; the autosave waits for the tails too.
 # TORN READS (tests/torn_test.c, M-Vave-OP1 audio plan phase 1): sets of values the main loop writes and the audio ISR
 #                   reads a block at a time reach it whole: a preset's parameters (ui.c preset_load_to), HOME > MASTER's
-#                   terms (dyn.c dyn_poll -> dyn_req), FX1's eight and the CHORUS's two from a project's extras
-#                   (opstore.c). The ISR's block run between two of the writes (core.h ISR_HOOK) is the set before,
-#                   whole, the block after it the new set; with the writes in place it was neither (red before the fix).
+#                   terms (dyn.c dyn_poll -> dyn_req), FX1's eight, the CHORUS's two, the SHIMMER's four, SCL > CSET's
+#                   and GLO > KEY's run from a project's extras (opstore.c; a key pressed, a step starting under the
+#                   load). The ISR's block run between two of the writes (core.h ISR_HOOK) is the set before, whole,
+#                   the block after it the new set; with the writes in place it was neither (red before the fix).
 # FM6 BANK (tests/fm6bank_test.c, 1.4.1): the voice bank (src/fm6_vbank.c) and its editor commands against simulated NOR:
 #                   written whole and read back, its sectors (0xE7000, staged in the autosave's older copy, nothing else
 #                   touched), a power cut after any programmed byte or in any erase (the old bank or the new one, the
@@ -551,7 +552,7 @@ if [ -f build/gen/felucca_tables.h ]; then
     $CC -w -Ibuild/gen -Ifirmware/src -o "$OUT/persistence_test" tests/persistence_test.c -lm
     run "persistence: deferred settings (until STOP and quiet), retry and failed-save rollback" "$OUT/persistence_test"
     $CC -O1 -w -Ibuild/gen -Ifirmware/src -Itests -o "$OUT/torn_test" tests/torn_test.c -lm
-    run "torn reads: a preset, the MASTER's terms, FX1's and the CHORUS's settings reach the audio ISR whole (a block between two writes)" "$OUT/torn_test"
+    run "torn reads: a preset, the MASTER's terms, FX1's, the CHORUS's, the SHIMMER's, CSET's and the KEY's settings reach the audio ISR whole (a block between two writes)" "$OUT/torn_test"
     $CC -w -Ibuild/gen -Ifirmware/src -o "$OUT/vdisk_test" tests/vdisk_test.c -lm
     run "USB DISK: SCSI over bulk-only, the made-up FAT16 read whole and read back (vdisk_check.py), the .FM1 files" \
         "$OUT/vdisk_test" build/vdisk

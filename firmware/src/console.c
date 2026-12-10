@@ -375,10 +375,30 @@ static void con_params(void)
     }
 }
 
+/* M-Vave-OP1: the FPU probe (fpu_probe.c, INFO's OCT+) from the console, its numbers as `name value` lines: the state
+ * (1 OK, 2 the waveshaper differs, 3 wrong), the chains in ns x 10, the waveshaper voice in per mille of the audio's
+ * time, the subnormal chain (ns x 10) and what became of its operand (0 kept: IEEE, 1 flushed to zero, 2 other) */
+static void con_fpu(void)
+{
+    if (bootguard.pending) {
+        con_puts("fpu: after the boot guard's 30 s\r\n");
+        return;
+    }
+    fpu_probe();
+    con_kv("fpu_state", fpb.state);
+    con_kv("fpu_fmac_ns10", fpb.f_ns10);
+    con_kv("fpu_imac_ns10", fpb.i_ns10);
+    con_kv("fpu_fdiv_ns10", fpb.d_ns10);
+    con_kv("fpu_ws_pm", fpb.ws_pm);
+    con_kv("fpu_den_ns10", fpb.den_ns10);
+    con_kv("fpu_den", fpb.den);
+    con_kv("fpu_runs", (int32_t)fpb.runs);
+}
+
 static void con_exec(const char *p)
 {
     if (con_word(&p, "help") || con_word(&p, "?"))
-        con_puts("status  prof  dbg  inp  crash  params  memr ADDR [LEN]  flr OFF [LEN]  uboot yes\r\n");
+        con_puts("status  prof  dbg  inp  crash  params  fpu  memr ADDR [LEN]  flr OFF [LEN]  uboot yes\r\n");
     else if (con_word(&p, "status"))
         con_status();
     else if (con_word(&p, "prof"))
@@ -391,6 +411,8 @@ static void con_exec(const char *p)
         con_inp();
     else if (con_word(&p, "params"))
         con_params();
+    else if (con_word(&p, "fpu"))
+        con_fpu();
     else if (con_word(&p, "memr"))
         con_memr(p);
 #if FELUCCA_FLASH
