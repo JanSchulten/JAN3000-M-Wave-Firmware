@@ -21,6 +21,32 @@
  * boot), so an idle CPU1 never fetches from the flash; the job itself runs from the flash, so CPU0 turns the flash
  * off only with no job outstanding (the render waits for its job before it returns: never off under it).
  *
+ * The mailbox's protocol (M-Vave-OP1, audio plan 1.7; the csync of this core is a barrier: every store before it is
+ * done and visible before any load or store after it, and no load after it is taken early). The flag is `request`
+ * (CPU0's: the job's number) against `complete` (CPU1's: the last job it finished); a job is outstanding while they
+ * differ. What the barriers order, in sequence:
+ *   1. CPU0 writes the job: fn, arg, check (fm1_cpu1_run), after everything the job will read (the parts' state the
+ *      block's events wrote: fx.c mix_block, events_block before mix_parts2).
+ *   2. CPU0: csync. The job's words and the state are visible before the flag.
+ *   3. CPU0 writes the flag: request = the job's number; csync, so the flag leaves this core at once (the store is
+ *      not left in the pipeline while CPU0 renders its own parts).
+ *   4. CPU1 sees the flag (its loop reads request); csync. Nothing of the job is read before the flag was seen: fn,
+ *      arg and check are read after it (a misread of any fails the check word: the unit's RAM fault, above).
+ *   5. CPU1 runs the job: it renders into its own sums (fx.c c1_parts: mx[1], ap_part_c1), reading the parts' state.
+ *   6. CPU1: csync. The result is visible before the flag is cleared.
+ *   7. CPU1 clears the flag: complete = the job's number; csync, so it leaves this core before the loop reads request
+ *      again (a job is never finished and not yet seen).
+ *   8. CPU0 sees the clear (fm1_cpu1_wait: csync, then the read of complete, at every turn of its loop: the read is
+ *      not an old one), then csync. The result is read after the flag was seen: fm1_cpu1_wait's success returns
+ *      behind that barrier, so what a job wrote (the sums c1_add reads, c1_fpu_res) is never read early. (Before
+ *      1.7 the wait returned without it, and only cpu2.c's FPU probe added its own fm1_cpu1_sync.)
+ * The other words follow the same rule: CPU1's rejected / misread and jobs, and its fault record, are written with a
+ * csync between the value and the count CPU0 polls (fm1_cpu1_fault_c: the count, then DBG_MSG cleared, then csync);
+ * CPU0 reads them behind the csync of fm1_cpu1_check / _busy / _wait. The start: CPU0 clears the words, csync, then
+ * releases CPU1; CPU1 reads complete, csync, writes ready, csync; CPU0 polls ready behind a csync. No ssync is used:
+ * the cores share the caches, so a barrier of the core's own pipeline is what the protocol needs; nothing here
+ * invalidates a line.
+ *
  * Units that cannot run it (keremimo/melodee#17, charlesvestal/fm1-x0x#10; measured by Jangada,
  * github.com/zednaked/jangada): on some FM-1s CPU1 now and then reads shared RAM wrong (0x00200000 where it holds
  * 0), more often under load. So CPU1 runs only the next job, and only when its check word (the function, the
@@ -301,8 +327,10 @@ static int fm1_cpu1_wait(void)
             fm1_cpu1_retire(FM1_CPU1_MISREAD);
             return -1;
         }
-        if (fm1_cpu1_mb.complete == fm1_cpu1_mb.request)
+        if (fm1_cpu1_mb.complete == fm1_cpu1_mb.request) {
+            FM1_CPU1_SYNC();                    /* step 8: the job's result is read behind the flag (c1_add's sums) */
             return 0;
+        }
         if ((uint32_t)(fm1_ticks() - t0) >= FM1_CPU1_TIMEOUT_US * FM1_TICKS_PER_US) {
             fm1_cpu1_retire(FM1_CPU1_LATE);
             return -1;

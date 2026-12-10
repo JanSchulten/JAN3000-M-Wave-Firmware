@@ -30,7 +30,8 @@
 #                   EQ, SLICER, SPREAD, SHIMMER send, THROW, mutes, the matrix's S&H, ENV SYNC and a PHYS model change,
 #                   bit for bit on one core and on two at every split; the golden renders with the thread
 #                   (regress -DC1_HOST) and in a FELUCCA_CPU2=0 build; DUALCORE_BREAK (the parts' copies put back into
-#                   one) must differ. TSAN=1: the same under ThreadSanitizer (~8 min), no state two parts share.
+#                   one) must differ. The same under ThreadSanitizer (~8 min; TSAN=0 leaves it out), no state two
+#                   parts share.
 # INTERRUPT MASK (tests/irq_test.c, audio plan 1.6): the nestable pair (hal/fm1_irq.h fm1_irq_save / _restore, the
 #                   host's depth count in hostsim.c): an inner section's end leaves the mask on; a project load's and
 #                   an engine change's own nesting; the load's section with the interrupts off a fraction of a half
@@ -606,7 +607,8 @@ if [ -f build/gen/felucca_tables.h ]; then
         $UB_CC -o "$OUT/dualcore_ubsan" tests/dualcore_test.c -lm
         run "UBSan over the render path: the second core (every check on)" "$OUT/dualcore_ubsan"
     fi
-    if [ -n "$TSAN" ]; then                     # TSAN=1: the same under ThreadSanitizer (~8 min): shared state
+    if [ "${TSAN:-1}" != 0 ]; then              # the same under ThreadSanitizer (7.7 min measured, 4 cores): shared
+        # state between the parts. Part of the suite since the audio plan's 1.7; TSAN=0 leaves it out
         TSAN_CC="cc -O1 -g -w -Ibuild/gen -Ifirmware/src -Itests -fsanitize=thread -pthread"
         $TSAN_CC -o "$OUT/dualcore_tsan" tests/dualcore_test.c -lm
         run "second core under ThreadSanitizer: 4 parts of every preset, mixes" \
