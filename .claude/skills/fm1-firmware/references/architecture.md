@@ -139,6 +139,14 @@ in the project extras (`XTRA_V4`) and a page (`GR_KEY`: `key_knob` / `key_poll` 
   samples a block, start empty). The cloud's stereo goes into HALL's side buffer after the reverb (`cloud_side`).
 - A grain's start is bounded so it never reads at the write head or what was not written (`cl_spawn`); the cloud has
   its own random numbers (`cl_rng`), so drums' noise renders the same with or without it.
+- FDBK is the loop's gain, not more: a dense cloud's grains sum coherently (eight windows add to the overlap / 2 on
+  average, to the number live where they bunch: 2.8 x the content after the 1 / sqrt(overlap) level), so `cloud_render`
+  scales the feedback a block at a time by the windows' sum at the coming block's middle x the level (`cld.sw`, from the
+  grains' phases, no work in the sample loop) wherever that passes 1; a DC blocker (fx.c lowcut1's filter, one Q12 word)
+  sits last in the loop so the grains' and the low-pass's rounding no longer piles up into an offset. Before, at DENS
+  100 / SIZE 90 / SPREAD 100 the loop's gain passed 1 from FDBK ~40 and the cloud held itself at the clamp after the
+  send stopped (tests/cloud_test.c "the loop's gain", tests/worstcase_test.c's silence after the stop). At FDBK 0
+  neither runs: bit for bit the sound of before.
 - New settings that do not fit `song.g` (fixed by the formats) go into the project extras (`opstore.c proj_xtra_t`,
   append-only by `size`, older ones read as far as they go).
 

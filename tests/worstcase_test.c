@@ -139,14 +139,9 @@ static res_t render(int dual)
             if (ms == 4500u) { perf_press(PF_R16, 0); perf_press(PF_DUCK, 1); perf_press(PF_LPF, 1); }
         } else if (f == tail_from) {
             r.ns = (double)(now_ns() - t0) / (double)tail_from;
-            transport_req = 2;                      /* STOP: the tracks' and the lanes' notes end */
-            fx1s.fdbk = 0;                          /* the CLOUD's feedback off at the stop: with FDBK on and the cloud
-                                                     * dense (DENS 100, SIZE 90, SPREAD 100) its loop's gain passes 1
-                                                     * and it holds itself at the clamp with a DC offset (FDBK 90: peak
-                                                     * 6100, DC 650 after 20 s; FDBK 60 still 26 after 40 s): an open
-                                                     * finding for cloud_test.c and fx1.c (the loop's gain against
-                                                     * the grains' overlap), not this test's. Until it is fixed the
-                                                     * tail here is everything else's */
+            transport_req = 2;                      /* STOP: the tracks' and the lanes' notes end (the CLOUD keeps its
+                                                     * FDBK: its loop's gain is below 1 at these settings since fx1.c
+                                                     * scaled the feedback by the grains' sum, cloud_test.c proves it) */
             perf_press(PF_DUCK, 0); perf_press(PF_LPF, 0);
             for (i = 0; i < 4u; i++)
                 trk_note_off(&trk[0], HELD[i]);
