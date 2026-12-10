@@ -24,6 +24,10 @@ AL-255/FM-1-RE (reverse engineering of the stock firmware), measurements from bu
   HRMNC, PRTCL, WTABLE and SWARM (`wsh_model`, `har_model`, `prt_model`, `wtb_model`, `swm_model`) run on it (docs/PLAITS_PLAN.md); a WSHAPE voice measured ~6.3 % of the audio's time. objdump shows its 4-byte
   instructions as `3f e5` / `3f f5 <unknown instruction>` and decodes their second half as an instruction of its own,
   at times a branch (tests/target_budget.py counts the pair once); `clang -S` prints them (`r0 = r0 * r1 (f)`, `ftoi`, `itof`).
+  Subnormals: not yet measured on a unit. The probe's DEN chain (the console's `fpu`: `fpu_den_ns10` against
+  `fpu_fmac_ns10`, `fpu_den` 0 kept / 1 flushed / 2 other) says whether the FPU slows down on them, flushes them or
+  keeps them; until it has run, assume the float states of EQ, HALL, Plaits and the compressor may decay into that
+  range after a sound stops (the audio plan, Phase 1.4).
 - **SDK:** only three files of `fw-AC79_AIoT_SDK` (Apache-2.0) go into each package: `cpu/wl82/tools/uboot.boot`,
   `cfg_tool.bin`, `cfg/eq_cfg_hw.bin`. The firmware itself does not link the SDK.
 
