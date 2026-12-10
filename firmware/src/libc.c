@@ -1,10 +1,34 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments */
 /* The few libc routines the compiler may call implicitly (struct copies,
- * zeroing). Freestanding: no other libc. */
+ * zeroing). Freestanding: no other libc.
+ * memset and memcpy run inside the audio ISR (fx.c hall_up / hall_down copy the
+ * half-band's histories every block, track_insert zeroes a starting DRIVE's
+ * state, eq.c and dyn.c take their new terms) and in the flash paths (opstore.c,
+ * project.c: whole 4 KB / 8 KB copies), so they move
+ * 32-bit words where the pointers allow it: memset brings its destination to a
+ * word boundary with a byte head; memcpy takes the word path only when source and
+ * destination sit the same distance from a word boundary (the pi32v2 is not
+ * assumed to take an unaligned 32-bit access), and both end with a byte tail.
+ * Under two words, or a misaligned pair, the byte loop stays. memcpy copies
+ * forwards in both paths, so a destination below an overlapping source still
+ * comes out as the byte loop left it (no caller does that today: scene.c
+ * scn_move is the one overlapping copy, with no memmove here). On the pi32v2 the
+ * word loop is 3 instructions per word against 3 per byte (memset 2 per word
+ * against 2 per byte); tests/libc_test.c checks both against the host's libc. */
 void *memset(void *d, int c, unsigned n)
 {
     unsigned char *p = d;
+    if (n >= 8u) {
+        uint32_t *w, v = (unsigned char)c * 0x01010101u;
+        unsigned k;
+        for (; (uintptr_t)p & 3u; n--)
+            *p++ = (unsigned char)c;
+        for (w = (uint32_t *)p, k = n >> 2; k--;)      /* (a count: the pi32v2's decrement-and-branch loop) */
+            *w++ = v;
+        p = (unsigned char *)w;
+        n &= 3u;
+    }
     while (n--)
         *p++ = (unsigned char)c;
     return d;
@@ -14,6 +38,18 @@ void *memcpy(void *d, const void *s, unsigned n)
 {
     unsigned char *p = d;
     const unsigned char *q = s;
+    if (n >= 8u && !(((uintptr_t)p ^ (uintptr_t)q) & 3u)) {
+        uint32_t *w;
+        const uint32_t *r;
+        unsigned k;
+        for (; (uintptr_t)p & 3u; n--)
+            *p++ = *q++;
+        for (w = (uint32_t *)p, r = (const uint32_t *)q, k = n >> 2; k--;)
+            *w++ = *r++;
+        p = (unsigned char *)w;
+        q = (const unsigned char *)r;
+        n &= 3u;
+    }
     while (n--)
         *p++ = *q++;
     return d;
