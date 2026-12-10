@@ -251,38 +251,63 @@ static void xtra_fx1(const proj_xtra_t *x, uint32_t proj)
     memcpy((void *)&fx1s, &n, sizeof n);
     motion_unguard(f);
 }
-/* SCL > CSET's ON, SET and VOICE before it of each track (cset.c), the CHORUS's TYPE and FDBK (fx.c) and GLO > KEY's
- * run (key.c) x holds; x of another project, an older one, or none: off (set 1), Felucca's chorus, no KEY. An older
- * one's ORCHID (gone): nothing */
+/* SCL > CSET's ON, SET and VOICE before it of each track (cset.c), the CHORUS's TYPE and FDBK (fx.c), the SHIMMER's
+ * four (params.c shim_p) and GLO > KEY's run (key.c) x holds; x of another project, an older one, or none: off (set
+ * 1), Felucca's chorus, the SHIMMER's defaults, no KEY. An older one's ORCHID (gone): nothing.
+ * Each of the four is a set the audio ISR reads a block at a time (a key's chord in key_on, the two buses, the KEY's
+ * roots at a step and at a bar); a knob writes one word of it, a project brings all of it, and a block between two of
+ * its writes played neither project's (a chord of the set before on a track just switched ON, a FLANGER with the
+ * CHORUS's FDBK of before, the new SIZE at the old DAMP, KEY ON with no root yet). So each is built in a copy and
+ * swapped in whole with the interrupts off, a few words each, as xtra_fx1 (tests/torn_test.c). This only matters when
+ * a project loads while the transport runs; the guards cost nothing to speak of */
 static void xtra_misc(const proj_xtra_t *x, uint32_t proj)
 {
     uint32_t k, ok = xtra_ok(x, proj) && x->size >= XTRA_V3, ok4 = ok && x->size >= XTRA_V4, ok6 = ok && x->size >= XTRA_V6, sh, f;
+    struct { uint8_t en, set[NTRK], voice[NTRK]; } cs;
     chos_t c;
-    cset_en = ok6 ? (uint8_t)(x->cset_en & ((1u << NTRK) - 1u)) : 0u;
+    int16_t sp[4];
+    keyt_t kt;
+    uint8_t own;
+    cs.en = ok6 ? (uint8_t)(x->cset_en & ((1u << NTRK) - 1u)) : 0u;
+    ISR_HOOK();                                     /* (a host test: a block here plays the chords of before, whole) */
     for (k = 0; k < NTRK; k++) {
-        cset_set[k] = ok6 && x->cset_set[k] < CSET_N ? x->cset_set[k] : 0u;
-        cset_voice[k] = ok6 && ((cset_en >> k) & 1u) && x->cset_voice[k] <= V_UNISON ? x->cset_voice[k] : CSET_VNONE;
+        cs.set[k] = ok6 && x->cset_set[k] < CSET_N ? x->cset_set[k] : 0u;
+        cs.voice[k] = ok6 && ((cs.en >> k) & 1u) && x->cset_voice[k] <= V_UNISON ? x->cset_voice[k] : CSET_VNONE;
     }
-    c.type = ok && x->cho[0] < CHO_NTYPE ? x->cho[0] : CHO_CHORUS;   /* (the CHORUS's: fx.c; the two swapped in whole, */
-    ISR_HOOK();                                     /* as FX1's: a FLANGER with the CHORUS's FDBK of before is neither) */
+    f = motion_guard();
+    cset_en = cs.en;
+    memcpy(cset_set, cs.set, sizeof cset_set);
+    memcpy(cset_voice, cs.voice, sizeof cset_voice);
+    motion_unguard(f);
+    c.type = ok && x->cho[0] < CHO_NTYPE ? x->cho[0] : CHO_CHORUS;   /* (the CHORUS's: fx.c) */
+    ISR_HOOK();
     c.fdbk = ok && x->cho[1] <= 100u ? x->cho[1] : 0u;
     f = motion_guard();
     memcpy((void *)&chos, &c, sizeof c);
     motion_unguard(f);
     sh = ok6 && (x->fx_serial & 0x80u);             /* (the SHIMMER page's; extras of before: the defaults. The */
-    shim_p[0] = sh ? (int16_t)(x->shim_size & 0x7Fu) : 90;      /* chain is serial in every project) */
-    shim_p[1] = sh ? (int16_t)(x->shim_damp & 0x7Fu) : 60;
-    shim_p[2] = sh ? (int16_t)clamp((int32_t)(x->shim_pitch & 0x7Fu) - 12, -12, 24) : 12;
-    shim_p[3] = sh ? (int16_t)(x->shim_fdbk & 0x7Fu) : 127;
-    key_defaults();                                 /* GLO > KEY's run (key.c); an older one: none */
+    sp[0] = sh ? (int16_t)(x->shim_size & 0x7Fu) : 90;      /* chain is serial in every project) */
+    ISR_HOOK();
+    sp[1] = sh ? (int16_t)(x->shim_damp & 0x7Fu) : 60;
+    sp[2] = sh ? (int16_t)clamp((int32_t)(x->shim_pitch & 0x7Fu) - 12, -12, 24) : 12;
+    sp[3] = sh ? (int16_t)(x->shim_fdbk & 0x7Fu) : 127;
+    f = motion_guard();
+    memcpy(shim_p, sp, sizeof shim_p);
+    motion_unguard(f);
+    key_defaults_to(&kt);                           /* GLO > KEY's run (key.c); an older one: none */
     if (ok4) {
-        keyt.on = x->key_on & 1u;
-        keyt.len = x->key_len >= 1u && x->key_len <= KEY_BARS ? x->key_len : 4u;
+        kt.on = x->key_on & 1u;
+        kt.len = x->key_len >= 1u && x->key_len <= KEY_BARS ? x->key_len : 4u;
+        ISR_HOOK();
         for (k = 0; k < KEY_BARS; k++)
-            keyt.root[k] = x->key_root[k] < 12u ? x->key_root[k] : KEY_NONE;
+            kt.root[k] = x->key_root[k] < 12u ? x->key_root[k] : KEY_NONE;
     }
-    key_own = ok4 && (x->key_own & 0x80u) ? x->key_own & 1u   /* (M-Vave-OP1: the scene in the project's own KEY, */
-                                           : !key_is_default();   /* as saved; extras of before: one in use is) */
+    own = (uint8_t)(ok4 && (x->key_own & 0x80u) ? x->key_own & 1u   /* (M-Vave-OP1: the scene in the project's own KEY, */
+                                                 : !key_is_default_of(&kt));   /* as saved; extras of before: one in use is) */
+    f = motion_guard();                             /* (the run and whose it is together: scene.c packs both) */
+    memcpy((void *)&keyt, &kt, sizeof kt);
+    key_own = own;
+    motion_unguard(f);
 }
 /* hi's steps 65..128 of track k onto s (hi 0: none, they stay as loaded: empty) and its LEN onto *len when the
  * project's is 64 (what a longer one holds there); its LEGATO bits come after (xtra_leg) */
