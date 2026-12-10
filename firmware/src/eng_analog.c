@@ -115,26 +115,45 @@ static __attribute__((noinline)) void analog_render_x(track_t *t, voice_t *v, in
     v->s[3] = jl;
 }
 
-/* WAVE 0..4 through the filter TYPE ft: analog_render's loop with ft 0 (a constant: LP, the code as it always was),
- * analog_render_f's with BP / HP (its own copy: the LP loop gains nothing) */
-static inline __attribute__((always_inline)) void analog_osc(track_t *t, voice_t *v, int32_t *out, uint32_t n,
-                                                             const vmod_t *m, uint32_t ft)
+/* what the WAVE 0..4 loop needs of the block, settled once (analog_blk) */
+typedef struct {
+    tsvf_t flt;
+    uint32_t inc1, inc2, pw;
+    int32_t m1, m2, nz, drv, drive, fk;
+} an_blk_t;
+typedef struct {
+    uint32_t ph0, ph1;
+    int32_t ic1, ic2, nst;
+} an_st_t;
+
+static void analog_blk(an_blk_t *c, const track_t *t, const voice_t *v, const vmod_t *m, uint32_t ft)
 {
     const int16_t *p = t->p;
-    uint32_t wave = (uint32_t)p[P_E0], i;
     int32_t det = p[P_E1], mix = p[P_E2], noise = p[P_E3];
     int32_t cut = (p[P_E4] << 8) + m->cutoff + (p[P_E7] * (v->pitch16 - 60 * 16) >> 4);
-    tsvf_t flt;
-    int32_t drive = 32768 + p[P_E6] * 512;                       /* 1x .. 3x */
-    uint32_t inc1 = m->inc;
-    uint32_t inc2 = det ? cents_inc(m->pitch16, det, 0) : inc1;      /* DTN in cents */
-    uint32_t pw = 0x80000000u + (uint32_t)((m->shape - (64 << 8)) * 32768);
-    int32_t m2 = mix * 258, m1 = 32767 - m2;                    /* osc mix Q15 */
-    int32_t nz = noise * 200, drv = p[P_E6];
-    uint32_t ph0 = v->ph[0], ph1 = v->ph[1];                  /* state in locals: out[] may alias v->s[] */
-    int32_t ic1 = v->s[0], ic2 = v->s[1], nst = v->s[2];
-    int32_t fk = ft ? ANALOG_K(p[P_E5]) : 0;
-    tsvf_coef(&flt, cut, p[P_E5]);
+    c->drive = 32768 + p[P_E6] * 512;                           /* 1x .. 3x */
+    c->inc1 = m->inc;
+    c->inc2 = det ? cents_inc(m->pitch16, det, 0) : c->inc1;     /* DTN in cents */
+    c->pw = 0x80000000u + (uint32_t)((m->shape - (64 << 8)) * 32768);
+    c->m2 = mix * 258;                                          /* osc mix Q15 */
+    c->m1 = 32767 - c->m2;
+    c->nz = noise * 200;
+    c->drv = p[P_E6];
+    c->fk = ft ? ANALOG_K(p[P_E5]) : 0;
+    tsvf_coef(&c->flt, cut, p[P_E5]);
+}
+
+/* WAVE 0..4 through the filter TYPE ft, n samples: analog_render's loop as it always was. The wave and ft are
+ * constants of each case of analog_loop below (LP: one loop per wave, no switch a sample), variables in
+ * analog_render_f's one copy (BP / HP: the switch a sample as before, the loops not worth their flash) */
+static inline __attribute__((always_inline)) void analog_run(uint32_t wave, uint32_t ft, const an_blk_t *c, an_st_t *st,
+                                                             int32_t *out, uint32_t n, const vmod_t *m)
+{
+    const tsvf_t *flt = &c->flt;
+    uint32_t inc1 = c->inc1, inc2 = c->inc2, pw = c->pw, i;
+    int32_t m1 = c->m1, m2 = c->m2, nz = c->nz, drv = c->drv, drive = c->drive, fk = c->fk;
+    uint32_t ph0 = st->ph0, ph1 = st->ph1;
+    int32_t ic1 = st->ic1, ic2 = st->ic2, nst = st->nst;
     for (i = 0; i < n; i++) {
         int32_t a, b, s;
         switch (wave) {
@@ -168,7 +187,7 @@ static inline __attribute__((always_inline)) void analog_osc(track_t *t, voice_t
             s = softclip(((s >> 2) * (drive >> 2)) >> 11);   /* pre-shifts: drive is up to 3x, no overflow */
         {   /* filter, linear up to half scale, then a soft knee (only resonance peaks saturate); soft_knee()
              * written out: the host compiler makes this loop 1 % slower with the call */
-            int32_t y = ft ? analog_tap(&flt, fk, s >> 1, &ic1, &ic2, ft) : tsvf_lp(&flt, s >> 1, &ic1, &ic2);
+            int32_t y = ft ? analog_tap(flt, fk, s >> 1, &ic1, &ic2, ft) : tsvf_lp(flt, s >> 1, &ic1, &ic2);
             int32_t a = y < 0 ? -y : y;
             if (a > 16000) {
                 a = 16000 + (softclip((a - 16000) * 2) >> 1);
@@ -178,25 +197,66 @@ static inline __attribute__((always_inline)) void analog_osc(track_t *t, voice_t
         }
         out[i] += voice_amp(s, m, i) * 2;
     }
-    v->ph[0] = ph0;
-    v->ph[1] = ph1;
-    v->s[0] = ic1;
-    v->s[1] = ic2;
-    v->s[2] = nst;
+    st->ph0 = ph0;
+    st->ph1 = ph1;
+    st->ic1 = ic1;
+    st->ic2 = ic2;
+    st->nst = nst;
+}
+/* the voice's state in locals around a loop: out[] may alias v->s[] */
+static inline void analog_st_get(an_st_t *st, const voice_t *v)
+{
+    st->ph0 = v->ph[0];
+    st->ph1 = v->ph[1];
+    st->ic1 = v->s[0];
+    st->ic2 = v->s[1];
+    st->nst = v->s[2];
+}
+static inline void analog_st_put(const an_st_t *st, voice_t *v)
+{
+    v->ph[0] = st->ph0;
+    v->ph[1] = st->ph1;
+    v->s[0] = st->ic1;
+    v->s[1] = st->ic2;
+    v->s[2] = st->nst;
+}
+/* LP: WAVE wave's own loop */
+static __attribute__((noinline)) void analog_loop(uint32_t wave, const an_blk_t *c, voice_t *v, int32_t *out, uint32_t n,
+                                                  const vmod_t *m)
+{
+    an_st_t st;
+    analog_st_get(&st, v);
+    switch (wave) {
+    case 1: analog_run(1, 0, c, &st, out, n, m); break;
+    case 2: analog_run(2, 0, c, &st, out, n, m); break;
+    case 3: analog_run(3, 0, c, &st, out, n, m); break;
+    case 4: analog_run(4, 0, c, &st, out, n, m); break;
+    default: analog_run(0, 0, c, &st, out, n, m); break;
+    }
+    analog_st_put(&st, v);
 }
 static __attribute__((noinline)) void analog_render_f(track_t *t, voice_t *v, int32_t *out, uint32_t n, const vmod_t *m)
 {
-    analog_osc(t, v, out, n, m, (uint32_t)t->p[P_FTYPE]);
+    an_blk_t c;
+    an_st_t st;
+    uint32_t ft = (uint32_t)t->p[P_FTYPE];
+    analog_blk(&c, t, v, m, ft);
+    analog_st_get(&st, v);
+    analog_run((uint32_t)t->p[P_E0], ft, &c, &st, out, n, m);
+    analog_st_put(&st, v);
 }
 
 static void analog_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const vmod_t *m)
 {
-    if (t->p[P_E0] >= AW_SYNC)
+    if (t->p[P_E0] >= AW_SYNC) {
         analog_render_x(t, v, out, n, m);
-    else if (t->p[P_FTYPE])
+    } else if (t->p[P_FTYPE]) {
         analog_render_f(t, v, out, n, m);
-    else
-        analog_osc(t, v, out, n, m, 0);
+    } else {
+        an_blk_t c;
+        analog_blk(&c, t, v, m, 0);
+        analog_loop((uint32_t)t->p[P_E0], &c, v, out, n, m);
+    }
 }
 
 static const preset_t ANALOG_PRESETS[] = {
