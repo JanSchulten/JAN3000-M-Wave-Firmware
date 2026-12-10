@@ -21,7 +21,7 @@ static struct {
     uint32_t c1_half;                        /* this half: the second core's parts' ticks (its load: audio.c) */
     volatile uint8_t reset;                  /* the console asks for a fresh count (taken at a half's end) */
 } ap;
-static uint32_t c1_cpu_q8, c1_cpu_rem;       /* the second core's load: its parts' ticks a half averaged as song.cpu_q8
+static uint32_t c1_cpu_q8 __attribute__((unused)), c1_cpu_rem __attribute__((unused));       /* the second core's load: its parts' ticks a half averaged as song.cpu_q8
                                               * is (audio.c; console cpu2_pct, INFO's CPU row) */
 static uint32_t ap_part_c0[NPART];           /* the last block: a part's render on this core */
 static uint32_t ap_part_c1[NPART] __attribute__((aligned(32)));   /* .. on the second core (its line) */

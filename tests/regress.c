@@ -15,9 +15,15 @@
  * 2. health checks on every render: no sample beyond 16 bits, none near full scale, DC offset, the
  *    peak level, every voice free after the release, silence at the end. Fails with the numbers.
  * 3. CPU budget: per engine x preset (8 notes held; VOICE: its 4) and a few mixes, the instructions
- *    per sample counted by the kernel (proc_pid_rusage ri_instructions: the same on every run within
- *    ~1 %, unlike wall time), compared with CPU_FILE (tests/cpu_baseline.txt) at +-25 %; ns per
- *    sample printed for information. A count over the budget fails, one far under it only warns.
+ *    per sample counted by the kernel (macOS proc_pid_rusage ri_instructions, Linux perf_event_open
+ *    PERF_COUNT_HW_INSTRUCTIONS: the same on every run within ~1 %, unlike wall time), compared with
+ *    CPU_FILE at +-25 %; ns per sample printed for information. A count over the budget fails, one far
+ *    under it only warns. CPU_FILE is per host kind: a stem (tests/cpu_baseline) becomes
+ *    tests/cpu_baseline_<os>_<arch>.txt (darwin_arm64, linux_x86_64), as a count on one machine says
+ *    nothing about another's; a file given with .txt is used as it is. A host without an instruction
+ *    counter (a container without a PMU) counts CPU time instead (perf task-clock, else
+ *    CLOCK_PROCESS_CPUTIME_ID): its baseline's unit is cpu-ns, and as time is noisy such a baseline only
+ *    notes an overrun, it never fails; a baseline in the other unit is reported and not checked.
  * 4. voices: the shared budget of 8 across 4 parts, stolen voices fade (no step), MONO / LEGATO /
  *    UNISON keep their note under pressure, an engine's own voice cap (PHYS), release frees voices, and
  *    no hanging note after the note-offs on any routing (USB channels 1..4, others while the
@@ -34,6 +40,13 @@
 #include <libproc.h>
 #include <sys/resource.h>
 #endif
+#ifdef __linux__
+#include <linux/perf_event.h>
+#include <sys/ioctl.h>
+#include <sys/syscall.h>
+#endif
+#include <sys/utsname.h>
+#include <ctype.h>
 
 /* ------------------------------------------------------------- limits --- */
 #define LIM_NEAR 30000            /* |sample| at or above: "near full scale" (the limiter holds ~18000) */
@@ -318,14 +331,84 @@ static void job_song(const job_t *j)
  * the notes are its 8 lanes, struck again every 46 ms, else they ring out); notes DRUM_HITS on part 4:
  * drum_hit (hostsim.c) on 16ths;
  * 0.5 s to settle, then 1 s counted */
+/* the counter: instructions retired, or CPU time where the host has none (the unit the baseline is in); each
+ * child opens its own (fork: the parent never counts) */
+enum { CNT_NONE, CNT_INSTR, CNT_CPU_NS };
+static int cnt_kind = -1;
+#ifdef __linux__
+static int perf_fd = -1;
+static int perf_open(uint32_t type, uint64_t config)
+{
+    struct perf_event_attr a;
+    memset(&a, 0, sizeof a);
+    a.type = type;
+    a.size = sizeof a;
+    a.config = config;
+    a.disabled = 0;
+    a.exclude_kernel = 1;                              /* the DSP is all user code; the kernel's part would be noise */
+    a.exclude_hv = 1;
+    return (int)syscall(SYS_perf_event_open, &a, 0, -1, -1, 0);
+}
+#endif
+static void cnt_open(void)
+{
+    cnt_kind = CNT_NONE;
+#if defined(__APPLE__)
+    struct rusage_info_v4 ri;
+    if (!proc_pid_rusage(getpid(), RUSAGE_INFO_V4, (rusage_info_t *)&ri) && ri.ri_instructions)
+        cnt_kind = CNT_INSTR;
+#elif defined(__linux__)
+    perf_fd = perf_open(PERF_TYPE_HARDWARE, PERF_COUNT_HW_INSTRUCTIONS);
+    if (perf_fd >= 0)
+        cnt_kind = CNT_INSTR;
+    else if ((perf_fd = perf_open(PERF_TYPE_SOFTWARE, PERF_COUNT_SW_TASK_CLOCK)) >= 0)
+        cnt_kind = CNT_CPU_NS;
+    else
+        cnt_kind = CNT_CPU_NS;                         /* (perf refused: the process clock) */
+#endif
+}
 static uint64_t instr_now(void)
 {
-#ifdef __APPLE__
-    struct rusage_info_v4 ri;
-    if (!proc_pid_rusage(getpid(), RUSAGE_INFO_V4, (rusage_info_t *)&ri))
-        return ri.ri_instructions;
+    if (cnt_kind < 0)
+        cnt_open();
+#if defined(__APPLE__)
+    if (cnt_kind == CNT_INSTR) {
+        struct rusage_info_v4 ri;
+        if (!proc_pid_rusage(getpid(), RUSAGE_INFO_V4, (rusage_info_t *)&ri))
+            return ri.ri_instructions;
+    }
+#elif defined(__linux__)
+    if (perf_fd >= 0) {
+        uint64_t v = 0;
+        if (read(perf_fd, &v, sizeof v) == (ssize_t)sizeof v)
+            return v;
+    }
+    if (cnt_kind == CNT_CPU_NS) {
+        struct timespec ts;
+        clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts);
+        return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+    }
 #endif
     return 0;
+}
+static const char *cnt_unit(void)
+{
+    if (cnt_kind < 0)
+        cnt_open();
+    return cnt_kind == CNT_INSTR ? "instructions" : cnt_kind == CNT_CPU_NS ? "cpu-ns" : "none";
+}
+/* tests/cpu_baseline -> tests/cpu_baseline_linux_x86_64.txt; a path ending in .txt is left alone */
+static void cpu_path(char *d, size_t n, const char *stem)
+{
+    struct utsname u;
+    size_t l = strlen(stem), i;
+    if ((l > 4 && !strcmp(stem + l - 4, ".txt")) || uname(&u)) {
+        snprintf(d, n, "%s", stem);
+        return;
+    }
+    snprintf(d, n, "%s_%s_%s.txt", stem, u.sysname, u.machine);
+    for (i = strlen(stem); d[i]; i++)
+        d[i] = (char)tolower((unsigned char)d[i]);
 }
 static void job_cpu(const job_t *j)
 {
@@ -333,7 +416,7 @@ static void job_cpu(const job_t *j)
     static const uint8_t KIT[8] = {36, 38, 39, 42, 46, 45, 37, 56};   /* KICK SNARE CLAP HAT CL HAT OP TOM RIM BELL */
     const uint8_t (*parts)[3] = j->parts;
     uint32_t p, i, k, nb = FS / CTL, drums_on = parts[3][2] == DRUM_HITS;
-    uint64_t i0, t0;
+    uint64_t i0 = 0, t0 = 0;
     host_tracks_init();
     for (p = 0; p < NPART; p++) {
         host_preset(&trk[p], parts[p][0], parts[p][1]);
@@ -1013,7 +1096,8 @@ static job_t *add(uint32_t kind, const char *name)
 int main(int argc, char **argv)
 {
     const char *gpath = argc > 1 ? argv[1] : "tests/golden.txt";
-    const char *cpath = argc > 2 ? argv[2] : "tests/cpu_baseline.txt";
+    char cpath[256];
+    cpu_path(cpath, sizeof cpath, argc > 2 ? argv[2] : "tests/cpu_baseline");
     int gupd = getenv("GOLDEN_UPDATE") != 0, cupd = getenv("BUDGET_UPDATE") != 0, verbose = getenv("VERBOSE") != 0;
     uint32_t jobs_at_once = getenv("JOBS") ? (uint32_t)atoi(getenv("JOBS")) : 8u;
     static const char *const MN[4] = {"POLY", "MONO", "LEGATO", "UNISON"};
@@ -1024,11 +1108,12 @@ int main(int argc, char **argv)
     static uint8_t cpu_parts[MAXJ][NPART][3];
     static kv_t gold[MAXJ], cpu[MAXJ];
     uint32_t ng, nc, e, pi, i, g0, g1, c0, c1, k0, ncpu = 0;
+    int unit_ok = 1, soft = 0;
     uint32_t g_changed = 0, g_new = 0, g_gone = 0, h_fail = 0, c_fail = 0, c_warn = 0, k_fail = 0, crash = 0;
     double heavy[NENGINES] = {0}, heavy_ns[NENGINES] = {0}, idle_now, idle_base;
     uint32_t heavy_p[NENGINES] = {0};
     uint64_t t_start = now_ns();
-    char name[64], s[64];
+    char name[64], s[40];               /* (a preset name is 16 at most) */
     if (jobs_at_once < 1u || jobs_at_once > 64u)
         jobs_at_once = 8;
 
@@ -1243,6 +1328,11 @@ int main(int argc, char **argv)
     /* a preset's own cost: its count less the idle mix's (the mix alone is half of a light preset's),
      * so +25 % means 25 % more engine work; the mixes as they are */
     nc = load_kv(cpath, cpu, MAXJ);
+    {
+        const char *u = kv_get(cpu, nc, "unit");       /* (a file without the line: the Mac's instructions) */
+        unit_ok = !strcmp(u ? u : "instructions", cnt_unit());
+        soft = cnt_kind != CNT_INSTR;                   /* CPU time: noisy, so an overrun is a note, not a failure */
+    }
     idle_now = J[c1 - 4u].r.ipc;
     idle_base = kv_get(cpu, nc, J[c1 - 4u].name) ? atof(kv_get(cpu, nc, J[c1 - 4u].name)) : 0;
     for (i = c0; i < c1; i++) {
@@ -1260,37 +1350,50 @@ int main(int argc, char **argv)
             heavy_ns[j->e] = j->r.ns;
             heavy_p[j->e] = j->pi;
         }
-        if (!j->r.ipc || cupd)
+        if (!j->r.ipc || cupd || (nc && !unit_ok))
             continue;
         if (!want)
-            printf("regress: CPU %s: %.0f instructions / sample, no baseline (BUDGET_UPDATE=1 adds it)\n", j->name, ipc);
+            printf("regress: CPU %s: %.0f %s / sample, no baseline (BUDGET_UPDATE=1 adds it)\n", j->name, ipc, cnt_unit());
         else if (ipc > b * (1 + CPU_TOL) && ipc > b + CPU_SLACK) {
-            printf("regress: CPU OVER BUDGET  %s: %.0f instructions / sample%s, baseline %.0f (+%.0f %%, limit +%.0f %%)\n",
-                   j->name, ipc, own ? " over the idle mix" : "", b, (ipc / b - 1) * 100, CPU_TOL * 100);
-            c_fail++;
+            printf("regress: CPU %s  %s: %.0f %s / sample%s, baseline %.0f (+%.0f %%, limit +%.0f %%)\n",
+                   soft ? "over the time baseline (a note: time is noisy)" : "OVER BUDGET", j->name, ipc, cnt_unit(),
+                   own ? " over the idle mix" : "", b, (ipc / b - 1) * 100, CPU_TOL * 100);
+            if (soft)
+                c_warn++;
+            else
+                c_fail++;
         } else if (ipc < b * (1 - CPU_TOL) && ipc < b - CPU_SLACK) {
-            printf("regress: CPU note  %s: %.0f instructions / sample, baseline %.0f (%.0f %%): faster? "
-                   "BUDGET_UPDATE=1 to keep it\n", j->name, ipc, b, (ipc / b - 1) * 100);
+            printf("regress: CPU note  %s: %.0f %s / sample, baseline %.0f (%.0f %%): faster? "
+                   "BUDGET_UPDATE=1 to keep it\n", j->name, ipc, cnt_unit(), b, (ipc / b - 1) * 100);
             c_warn++;
         }
     }
     if (!J[c0].r.ipc)
-        printf("regress: CPU: no instruction counter on this host (proc_pid_rusage); the budget is not checked\n");
+        printf("regress: CPU: no counter on this host (proc_pid_rusage, perf_event_open, CLOCK_PROCESS_CPUTIME_ID); "
+               "the budget is not checked\n");
+    else if (!cupd && nc && !unit_ok)
+        printf("regress: CPU: %s counts %s, the baseline %s is in %s: not checked (BUDGET_UPDATE=1 rewrites it)\n",
+               cnt_kind == CNT_INSTR ? "this host" : "this host has no instruction counter and", cnt_unit(), cpath,
+               kv_get(cpu, nc, "unit") ? kv_get(cpu, nc, "unit") : "instructions");
+    else if (!cupd && !nc)
+        printf("regress: CPU: no baseline %s for this host kind (BUDGET_UPDATE=1 writes it)\n", cpath);
     else if (cupd) {
         FILE *f = fopen(cpath, "w");
         if (!f) {
             perror(cpath);
             return 2;
         }
-        fprintf(f, "# FELUCCA host CPU baseline (tests/regress.c): instructions per 44.1 kHz sample, cc -O2 on\n"
-                   "# the Mac (kernel-counted, ~1 %% run to run). The check allows +%.0f %%. Rewritten by BUDGET_UPDATE=1.\n",
-                CPU_TOL * 100);
+        fprintf(f, "# FELUCCA host CPU baseline (tests/regress.c): %s per 44.1 kHz sample, cc -O2 on this host kind\n"
+                   "# (%s). The check allows +%.0f %%%s. Rewritten by BUDGET_UPDATE=1.\n"
+                   "unit %s\n",
+                cnt_unit(), cnt_kind == CNT_INSTR ? "kernel-counted, ~1 % run to run" : "CPU time: noisy, notes only",
+                CPU_TOL * 100, cnt_kind == CNT_INSTR ? "" : " but only notes an overrun", cnt_unit());
         for (i = c0; i < c1; i++)
             fprintf(f, "%s %.0f\n", J[i].name, J[i].r.ipc);
         fclose(f);
         printf("regress: CPU baseline %s rewritten (%u entries)\n", cpath, c1 - c0);
     }
-    printf("regress: CPU, one part with 8 notes held (VOICE 4), heaviest preset per engine (instructions / ns per sample):\n");
+    printf("regress: CPU, one part with 8 notes held (VOICE 4), heaviest preset per engine (%s / ns per sample):\n", cnt_unit());
     for (e = 0; e < NENGINES; e++)
         if (eng_ok(e))
             printf("regress:   %-8s %-14s %6.0f instr  %6.1f ns\n", ENGINES[e]->name, ENGINES[e]->presets[heavy_p[e]].name,

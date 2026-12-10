@@ -8,9 +8,21 @@
 #   golden renders  every engine x preset, the GM map on DRUM, voice modes, FX sends, a 4-track mix: one hash
 #                   each in tests/golden.txt. A change of the sound fails with the list of renders.
 #   health          clipping, DC, peak level, voices free after the release, silence at the end.
-#   CPU             instructions / sample per preset and mix (tests/cpu_baseline.txt, +25 %), ns printed;
-#                   target: loop instructions of the render functions in the pi32v2 disassembly
+#   CPU             instructions / sample per preset and mix (tests/cpu_baseline_<os>_<arch>.txt, +25 %: the Mac's
+#                   kernel count, Linux perf_event_open; a host without a counter measures CPU time and only notes),
+#                   ns printed; target: loop instructions of the render functions in the pi32v2 disassembly
 #                   (tests/target_budget.txt, +10 %; exact, static).
+# WORST CASE (tests/worstcase_test.c, M-Vave-OP1): the heaviest scene the unit can be asked for, 4 parts SWARM / PRTCL /
+#                   GRAIN / VDRUM on a 1/16 chord pattern plus a held chord, extra voices, DRIVE, EQ, SLICER, SPREAD,
+#                   SHIMMER, CLOUD, HALL, CHORUS, MASTER COMP, FX TRACKS, punch-ins: the health checks (no clipping,
+#                   no DC, voices within the budget, silence after the stop), the cost per sample printed, and the
+#                   same bit for bit with a thread as the second core (DUALCORE_BREAK must differ).
+# REGISTERS (tools/reg_lint.py on build/felucca.s, M-Vave-OP1): every function of the image saves what it writes
+#                   beyond r0..r3, so the ISR wrappers (hal/fm1_isr.S) that save only psr, rets, reti, r0..r3 are
+#                   sound; the special registers and any sti the ISRs reach are listed.
+# UBSAN_DSP=1       the regression, the worst case and the second core under UBSan with every check on (signed
+#                   overflow, negative shifts, bounds, float casts; ~1 min): red until Phase 1 of the audio plan
+#                   clears the sites (the Rote Liste in the plan); then the default.
 #   voices          the budget of 8, steal fades, MONO / LEGATO / UNISON keep their note, the VOICE cap,
 #                   no hanging notes on any MIDI / key routing.
 # SECOND CORE (tests/dualcore_test.c, tests/c1_host.h; docs/DUALCORE_PLAN.md): a thread plays CPU1 and renders the
@@ -324,6 +336,9 @@ mkdir -p "$OUT"
 CC="${CC:-cc} -O1 -ffp-contract=off -Wall -Wno-unused-function"
 fail=0
 run() { echo "== $1"; shift; "$@" || fail=1; }
+# the DSP tests build the audio sources with warnings on (the HAL's register casts and the variables only other
+# files use are host noise)
+HW="-Wall -Wno-unused-function -Wno-unused-variable -Wno-int-to-pointer-cast -Wno-pointer-to-int-cast"
 
 $CC -o "$OUT/storage_test" tests/storage_test.c
 run "flash storage (A/B, torn writes)" "$OUT/storage_test"
@@ -549,21 +564,37 @@ if [ -f build/gen/felucca_tables.h ]; then
     $CC -O2 -w -Ibuild/gen -Ifirmware/src -o "$OUT/reverb_test" tests/reverb_test.c -lm
     mkdir -p build/reverb_demo
     run "REVERB TYPE: ROOM / SPRING bit-identical, ROOM silence, the delay TIME crossfade, SPRING and HALL decay / stability / level, HALL silence / stereo / ringing, model changes, cost, demos" "$OUT/reverb_test" build/fx_demo build/reverb_demo
-    $CC -O2 -w -Ibuild/gen -Ifirmware/src -o "$OUT/regress" tests/regress.c -lm
-    run "regression: golden renders, health, voices, CPU budget" "$OUT/regress" tests/golden.txt tests/cpu_baseline.txt
+    $CC -O2 $HW -Ibuild/gen -Ifirmware/src -o "$OUT/regress" tests/regress.c -lm
+    run "regression: golden renders, health, voices, CPU budget" "$OUT/regress" tests/golden.txt tests/cpu_baseline
     # the second core (docs/DUALCORE_PLAN.md; fx.c mix_block, tests/c1_host.h): the parts share nothing while they render,
     # so a thread taking some of them gives the same samples, bit for bit; a FELUCCA_CPU2=0 build renders as before too
-    $CC -O2 -w -DFELUCCA_CPU2=0 -Ibuild/gen -Ifirmware/src -o "$OUT/regress_cpu2_0" tests/regress.c -lm
+    $CC -O2 $HW -DFELUCCA_CPU2=0 -Ibuild/gen -Ifirmware/src -o "$OUT/regress_cpu2_0" tests/regress.c -lm
     run "regression, a FELUCCA_CPU2=0 build (none of the second core): the same golden renders" \
-        "$OUT/regress_cpu2_0" tests/golden.txt tests/cpu_baseline.txt
-    $CC -O2 -w -Ibuild/gen -Ifirmware/src -Itests -DC1_HOST -pthread -o "$OUT/regress_c1" tests/regress.c -lm
+        "$OUT/regress_cpu2_0" tests/golden.txt tests/cpu_baseline
+    $CC -O2 $HW -Ibuild/gen -Ifirmware/src -Itests -DC1_HOST -pthread -o "$OUT/regress_c1" tests/regress.c -lm
     run "second core: the golden renders with a thread taking every split of the parts in turn" \
-        "$OUT/regress_c1" tests/golden.txt tests/cpu_baseline.txt
-    $CC -O2 -w -Ibuild/gen -Ifirmware/src -Itests -pthread -o "$OUT/dualcore_test" tests/dualcore_test.c -lm
+        "$OUT/regress_c1" tests/golden.txt tests/cpu_baseline
+    $CC -O2 $HW -Ibuild/gen -Ifirmware/src -Itests -pthread -o "$OUT/dualcore_test" tests/dualcore_test.c -lm
     run "second core: 4 parts of every preset of every engine, mixes: bit for bit on one core and on two, every split" \
         "$OUT/dualcore_test"
-    $CC -O2 -w -Ibuild/gen -Ifirmware/src -Itests -pthread -DDUALCORE_BREAK -o "$OUT/dualcore_break" tests/dualcore_test.c -lm
+    $CC -O2 $HW -Ibuild/gen -Ifirmware/src -Itests -pthread -DDUALCORE_BREAK -o "$OUT/dualcore_break" tests/dualcore_test.c -lm
     run "second core: the parts' copies put back into one, the test sees it (the mixes differ)" "$OUT/dualcore_break"
+    $CC -O2 $HW -Ibuild/gen -Ifirmware/src -Itests -pthread -o "$OUT/worstcase_test" tests/worstcase_test.c -lm
+    run "worst case: the heaviest scene (SWARM PRTCL GRAIN VDRUM, every FX, punch-ins): health, cost, the second core bit for bit" \
+        "$OUT/worstcase_test"
+    $CC -O2 $HW -Ibuild/gen -Ifirmware/src -Itests -pthread -DDUALCORE_BREAK -o "$OUT/worstcase_break" tests/worstcase_test.c -lm
+    run "worst case: the parts' copies put back into one, the test sees it (the renders differ)" \
+        sh -c '! "$1" > /dev/null 2>&1' sh "$OUT/worstcase_break"
+    if [ -n "$UBSAN_DSP" ]; then               # UBSAN_DSP=1: the render path with every UBSan check on (see the top)
+        UB_CC="cc -O1 -g $HW -Ibuild/gen -Ifirmware/src -Itests -pthread -ffp-contract=off"
+        UB_CC="$UB_CC -fsanitize=undefined -fsanitize=float-cast-overflow -fno-sanitize-recover=undefined"
+        $UB_CC -o "$OUT/regress_ubsan" tests/regress.c -lm
+        run "UBSan over the render path: the regression (every check on)" "$OUT/regress_ubsan" tests/golden.txt tests/cpu_baseline
+        $UB_CC -o "$OUT/worstcase_ubsan" tests/worstcase_test.c -lm
+        run "UBSan over the render path: the worst case (every check on)" "$OUT/worstcase_ubsan"
+        $UB_CC -o "$OUT/dualcore_ubsan" tests/dualcore_test.c -lm
+        run "UBSan over the render path: the second core (every check on)" "$OUT/dualcore_ubsan"
+    fi
     if [ -n "$TSAN" ]; then                     # TSAN=1: the same under ThreadSanitizer (~8 min): shared state
         TSAN_CC="cc -O1 -g -w -Ibuild/gen -Ifirmware/src -Itests -fsanitize=thread -pthread"
         $TSAN_CC -o "$OUT/dualcore_tsan" tests/dualcore_test.c -lm
@@ -687,6 +718,12 @@ fi
 
 run "regression: target cost of the render loops (pi32v2 disassembly)" python3 tests/target_budget.py \
     build/felucca.dis tests/target_budget.txt
+if [ -f build/felucca.s ]; then
+    run "lint: every function saves what it writes beyond r0..r3 (the ISR wrappers' set; clang -S)" \
+        python3 tools/reg_lint.py build/felucca.s
+else
+    echo "== skip the register lint (build/felucca.s: run ./build.sh)"
+fi
 
 run "installer CLI (fm1_install.py) against a simulated FM-1" python3 tests/install_test.py
 

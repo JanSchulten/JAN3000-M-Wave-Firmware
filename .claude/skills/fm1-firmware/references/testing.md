@@ -58,6 +58,22 @@ and confirm it goes red.
 - **Target budget** (`tests/target_budget.py`): static cost of the render loops and ISRs from the pi32v2
   disassembly (`build/felucca.dis`), +10 % allowed. Run it alone after `./build.sh`.
 - **Regression renders** (`tests/regress.c`): golden hashes of every engine and preset, voice budget, routing.
+  Its CPU budget counts instructions per sample where the host can (macOS `proc_pid_rusage`, Linux
+  `perf_event_open`) against `tests/cpu_baseline_<os>_<arch>.txt` for that host kind; a host without a counter (a
+  container without a PMU) measures CPU time instead and only notes an overrun. `BUDGET_UPDATE=1` writes the
+  baseline for the host it runs on (the Mac's, `cpu_baseline_darwin_arm64.txt`, is the one that gates).
+- **Worst case** (`tests/worstcase_test.c`, M-Vave-OP1): the heaviest scene the unit can be asked for, every FX
+  on, punch-ins, the health checks of regress.c, the cost per sample, and bit for bit with the second core.
+  `WC_NOCLOUD`, `WC_NOHALL`, `WC_NODYN`, `WC_NOSHIM`, `WC_FDBK=n` take a stage out to find a culprit.
+- **UBSan over the render path** (`UBSAN_DSP=1 sh tests/run_tests.sh`): regress, worst case and dual core with
+  every UBSan check on. Opt-in while the Rote Liste of the audio plan is open; then the default.
+- **Register lint** (`tools/reg_lint.py build/felucca.s`, M-Vave-OP1): the ISR wrappers in `firmware/hal/fm1_isr.S`
+  save only psr, rets, reti and r0..r3 around the C bodies, so every function the compiler emits must save in its
+  prolog whatever else it writes (r4..r15, the FPU's floats live there too). The lint reads `clang -S` of the image's
+  own IR (`build/felucca.s`, written by build.py beside the object) and checks every function: no write beyond
+  r0..r3 without a prolog save, rets saved before a call, restores match the prolog, one frame size; it lists the
+  special registers (icfg) the ISRs reach and any `sti` on an ISR path. Proven with mutated listings (its docstring).
+  What it cannot see: a hidden FP status register; only `fpu_probe.c` on the unit can.
 
 ## Profiling on the unit (M-Vave-OP1)
 
