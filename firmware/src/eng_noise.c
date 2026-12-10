@@ -94,15 +94,149 @@ static void noise_note_on(track_t *t, voice_t *v)
     v->ph[2] = 0;
 }
 
+/* what noise_render's loop needs of the block, settled once: the source's clock and register taps, META's
+ * sequence (its words, length and levels), DUST's impulse threshold, COLR's crossfade, the SVF, the level, CRSH */
+typedef struct {
+    const uint32_t *sw;
+    uint32_t taps, inc, len;
+    int32_t hi, lo, thr, colr, cf, a1, a2, a3, bpg, mix, gq, crsh;
+} nz_blk_t;
+typedef struct {
+    int32_t ic1, ic2, rng, b0, b1, b2, br;
+    uint32_t ph, reg;
+} nz_st_t;
+
+/* the loop of noise_render for MODE mode, n samples: the mode a constant of each case of noise_loop below, so each
+ * source runs its own loop with only its own tests in it (ANLG / DUST: the impulses and CRSH's hold, LFSR: the
+ * clock, META: its sequence and the DC blocker); COLR's poles and CRSH's hold stay one test a sample, the mode does
+ * not decide them. The arithmetic is noise_render's as it was, step for step */
+static inline __attribute__((always_inline)) void noise_run(uint32_t mode, const nz_blk_t *c, nz_st_t *st, int32_t *out,
+                                                            uint32_t n, const vmod_t *m)
+{
+    const uint32_t *sw = c->sw;
+    uint32_t taps = c->taps, inc = c->inc, len = c->len, i;
+    int32_t hi = c->hi, lo = c->lo, thr = c->thr, colr = c->colr, cf = c->cf;
+    int32_t a1 = c->a1, a2 = c->a2, a3 = c->a3, bpg = c->bpg, mix = c->mix, gq = c->gq;
+    int32_t crsh = mode < NZ_LFSR ? c->crsh : 0;   /* (LFSR, META: CRSH is the clock; the hold folds away) */
+    int32_t ic1 = st->ic1, ic2 = st->ic2, rng = st->rng, b0 = st->b0, b1 = st->b1, b2 = st->b2, br = st->br;
+    uint32_t ph = st->ph, reg = st->reg;
+    for (i = 0; i < n; i++) {
+        int32_t w, x, v1, v2, v3, y;
+        switch (mode) {
+        case NZ_DUST:
+        case NZ_ANLG: {
+            uint32_t r = noise32(&rng);
+            w = mode == NZ_ANLG ? (int32_t)(r >> 17) - 16384 : 0;
+            if ((int32_t)(r & 0xFFFFu) < thr) {       /* an impulse, random size and sign */
+                int32_t a = 8192 + (int32_t)((r >> 18) & 0x7FFFu);
+                w += (r & 0x20000u) ? a : -a;
+            }
+            break;
+        }
+        case NZ_LFSR: {
+            uint32_t o = ph;
+            ph += inc;
+            if (ph < o)
+                reg = (reg >> 1) ^ (-(reg & 1u) & taps);
+            w = (reg & 1u) ? 12000 : -12000;
+            break;
+        }
+        default: {
+            uint32_t j = ((ph >> 16) * len) >> 16;
+            ph += inc;
+            w = (sw[j >> 5] >> (j & 31u)) & 1u ? hi : lo;
+            break;
+        }
+        }
+        x = w;
+        if (colr) {                                   /* pink: three leaky poles (Kellet), brown: a leaky integrator */
+            int32_t pk;
+            b0 = ((b0 * 32690) >> 15) + ((w * 3245) >> 15);
+            b1 = ((b1 * 31555) >> 15) + ((w * 9716) >> 15);
+            b2 = ((b2 * 18678) >> 15) + ((w * 17247) >> 14);
+            pk = (b0 + b1 + b2 + ((w * 6055) >> 15)) >> 2;
+            if (colr <= (64 << 8)) {
+                x = w + mulq15(pk - w, cf);
+            } else {
+                br = ((br * 32580) >> 15) + ((w * 3480) >> 15);
+                x = pk + mulq15(br - pk, cf);
+            }
+        }
+        /* the SVF (dsp.c tsvf_lp, with the band-pass), rounded: at low cutoffs the floor of the shifts
+         * walked the integrators off zero (DC) */
+        v3 = x - ic2;
+        v1 = (a1 * ic1 + a2 * v3 + 4096) >> 13;
+        v2 = ic2 + ((a2 * ic1 + a3 * v3 + 4096) >> 13);
+        ic1 = clamp(2 * v1 - ic1, -150000, 150000);
+        ic2 = clamp(2 * v2 - ic2, -150000, 150000);
+        v1 = (v1 * bpg * 3) >> 13;
+        y = v2 + (((v1 - v2) * (mix >> 3)) >> 12);
+        y = soft_knee(((y >> 4) * gq) >> 8, 24000);
+        if (mode == NZ_META) {                        /* the knee bends a lopsided tone: a DC blocker, ~14 Hz */
+            reg += (uint32_t)((y * 256 - (int32_t)reg) >> 9);
+            y -= (int32_t)reg >> 8;
+        }
+        if (crsh) {                                   /* hold 1..16 samples, 16 .. 4 bits */
+            if ((int32_t)--ph <= 0 || ph > 16u) {
+                uint32_t sh = (uint32_t)crsh / 11u;   /* to the nearest step (floored: a DC of half one) */
+                ph = 1u + (uint32_t)crsh / 8u;
+                reg = (uint32_t)(sh ? ((y + (1 << (sh - 1u))) >> sh) << sh : y);
+            }
+            y = (int32_t)reg;
+        }
+        out[i] += voice_amp(y, m, i);
+    }
+    st->ic1 = ic1;
+    st->ic2 = ic2;
+    st->rng = rng;
+    st->b0 = b0;
+    st->b1 = b1;
+    st->b2 = b2;
+    st->br = br;
+    st->ph = ph;
+    st->reg = reg;
+}
+/* MODE mode's own loop, the voice's state in locals around it: out[] may alias v->s[] */
+static __attribute__((noinline)) void noise_loop(uint32_t mode, const nz_blk_t *c, voice_t *v, int32_t *out, uint32_t n,
+                                                 const vmod_t *m)
+{
+    nz_st_t st;
+    st.ic1 = v->s[0];
+    st.ic2 = v->s[1];
+    st.rng = v->s[2];
+    st.b0 = v->s[4];
+    st.b1 = v->s[5];
+    st.b2 = v->s[6];
+    st.br = v->s[7];
+    st.ph = v->ph[0];
+    st.reg = v->ph[1];
+    switch (mode) {
+    case NZ_DUST: noise_run(NZ_DUST, c, &st, out, n, m); break;
+    case NZ_LFSR: noise_run(NZ_LFSR, c, &st, out, n, m); break;
+    case NZ_META: noise_run(NZ_META, c, &st, out, n, m); break;
+    default: noise_run(NZ_ANLG, c, &st, out, n, m); break;
+    }
+    v->s[0] = st.ic1;
+    v->s[1] = st.ic2;
+    v->s[2] = st.rng;
+    v->s[4] = st.b0;
+    v->s[5] = st.b1;
+    v->s[6] = st.b2;
+    v->s[7] = st.br;
+    v->ph[0] = st.ph;
+    v->ph[1] = st.reg;
+}
+
 static void noise_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const vmod_t *m)
 {
     const int16_t *p = t->p;
-    uint32_t mode = (uint32_t)p[P_E0] & 3u, sel = ((uint32_t)p[P_E5] >> 4) & 7u, i;
+    uint32_t mode = (uint32_t)p[P_E0] & 3u, sel = ((uint32_t)p[P_E5] >> 4) & 7u;
     int32_t res = p[P_E3], drft = p[P_E6], crsh = mode < NZ_LFSR ? p[P_E7] : 0;
-    int32_t ic1 = v->s[0], ic2 = v->s[1], rng = v->s[2], b0 = v->s[4], b1 = v->s[5], b2 = v->s[6], br = v->s[7];
-    uint32_t ph = v->ph[0], reg = v->ph[1];         /* state in locals: out[] may alias v->s[] */
+    int32_t rng = v->s[2];                            /* (the drift's draws; the loop's copy starts from it) */
+    uint32_t reg = v->ph[1];
     int32_t drift = (int32_t)v->ph[2], d16 = 0, gain = 32767, gq, colr, cut, k, a1, a2, a3, g, bpg, mix, cf, thr = 0;
     uint32_t inc = 0, taps = NOISE_TAPS[sel];
+    nz_blk_t c;
     /* drift: a new random target every 0.7..3 s, followed with a 0.7 s lag */
     if (drft) {
         int32_t tg = v->s[3] >> 16, cnt = v->s[3] & 0xFFFF;
@@ -161,81 +295,25 @@ static void noise_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const
     } else if (mode == NZ_META) {
         inc = p[P_E7] || d16 ? noise_inc(m->pitch16 + p[P_E7] * 16 + d16) : m->inc;
     }
-    for (i = 0; i < n; i++) {
-        int32_t w, x, v1, v2, v3, y;
-        switch (mode) {
-        case NZ_DUST:
-        case NZ_ANLG: {
-            uint32_t r = noise32(&rng);
-            w = mode == NZ_ANLG ? (int32_t)(r >> 17) - 16384 : 0;
-            if ((int32_t)(r & 0xFFFFu) < thr) {       /* an impulse, random size and sign */
-                int32_t a = 8192 + (int32_t)((r >> 18) & 0x7FFFu);
-                w += (r & 0x20000u) ? a : -a;
-            }
-            break;
-        }
-        case NZ_LFSR: {
-            uint32_t o = ph;
-            ph += inc;
-            if (ph < o)
-                reg = (reg >> 1) ^ (-(reg & 1u) & taps);
-            w = (reg & 1u) ? 12000 : -12000;
-            break;
-        }
-        default: {
-            uint32_t j = ((ph >> 16) * NOISE_SEQ[sel].len) >> 16;
-            ph += inc;
-            w = (NOISE_SEQ[sel].w[j >> 5] >> (j & 31u)) & 1u ? NOISE_SEQ[sel].hi : NOISE_SEQ[sel].lo;
-            break;
-        }
-        }
-        x = w;
-        if (colr) {                                   /* pink: three leaky poles (Kellet), brown: a leaky integrator */
-            int32_t pk;
-            b0 = ((b0 * 32690) >> 15) + ((w * 3245) >> 15);
-            b1 = ((b1 * 31555) >> 15) + ((w * 9716) >> 15);
-            b2 = ((b2 * 18678) >> 15) + ((w * 17247) >> 14);
-            pk = (b0 + b1 + b2 + ((w * 6055) >> 15)) >> 2;
-            if (colr <= (64 << 8)) {
-                x = w + mulq15(pk - w, cf);
-            } else {
-                br = ((br * 32580) >> 15) + ((w * 3480) >> 15);
-                x = pk + mulq15(br - pk, cf);
-            }
-        }
-        /* the SVF (dsp.c tsvf_lp, with the band-pass), rounded: at low cutoffs the floor of the shifts
-         * walked the integrators off zero (DC) */
-        v3 = x - ic2;
-        v1 = (a1 * ic1 + a2 * v3 + 4096) >> 13;
-        v2 = ic2 + ((a2 * ic1 + a3 * v3 + 4096) >> 13);
-        ic1 = clamp(2 * v1 - ic1, -150000, 150000);
-        ic2 = clamp(2 * v2 - ic2, -150000, 150000);
-        v1 = (v1 * bpg * 3) >> 13;
-        y = v2 + (((v1 - v2) * (mix >> 3)) >> 12);
-        y = soft_knee(((y >> 4) * gq) >> 8, 24000);
-        if (mode == NZ_META) {                        /* the knee bends a lopsided tone: a DC blocker, ~14 Hz */
-            reg += (uint32_t)((y * 256 - (int32_t)reg) >> 9);
-            y -= (int32_t)reg >> 8;
-        }
-        if (crsh) {                                   /* hold 1..16 samples, 16 .. 4 bits */
-            if ((int32_t)--ph <= 0 || ph > 16u) {
-                uint32_t sh = (uint32_t)crsh / 11u;   /* to the nearest step (floored: a DC of half one) */
-                ph = 1u + (uint32_t)crsh / 8u;
-                reg = (uint32_t)(sh ? ((y + (1 << (sh - 1u))) >> sh) << sh : y);
-            }
-            y = (int32_t)reg;
-        }
-        out[i] += voice_amp(y, m, i);
-    }
-    v->s[0] = ic1;
-    v->s[1] = ic2;
-    v->s[2] = rng;
-    v->s[4] = b0;
-    v->s[5] = b1;
-    v->s[6] = b2;
-    v->s[7] = br;
-    v->ph[0] = ph;
+    v->s[2] = rng;                                    /* (what the drift drew; noise_loop takes it from here) */
     v->ph[1] = reg;
+    c.sw = NOISE_SEQ[sel].w;
+    c.taps = taps;
+    c.inc = inc;
+    c.len = NOISE_SEQ[sel].len;
+    c.hi = NOISE_SEQ[sel].hi;
+    c.lo = NOISE_SEQ[sel].lo;
+    c.thr = thr;
+    c.colr = colr;
+    c.cf = cf;
+    c.a1 = a1;
+    c.a2 = a2;
+    c.a3 = a3;
+    c.bpg = bpg;
+    c.mix = mix;
+    c.gq = gq;
+    c.crsh = crsh;
+    noise_loop(mode, &c, v, out, n, m);
     v->ph[2] = (uint32_t)drift;
 }
 
