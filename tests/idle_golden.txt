@@ -1,0 +1,5 @@
+# M-Vave-OP1 idle paths (tests/idle_test.c): scene, FNV-1a 64 of the mix, from the code before
+# the audio plan's Phase 2.5 (rewrite only from that code).
+slicer_off_on_off 7c5e615c7395d31f
+grain_voices 5982c77b8894c6c5
+room_send_size_damp f666d2d21dce97ce

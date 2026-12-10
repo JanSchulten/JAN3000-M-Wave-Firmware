@@ -106,7 +106,7 @@ static void key_tick(uint32_t n)
     keyr.pos += n;
     while (keyr.pos >= p) {
         keyr.pos -= p;
-        keyr.step = (uint16_t)((keyr.step + 1u) % (len * 16u));
+        keyr.step = (uint16_t)seq_next(keyr.step, len * 16u);   /* (core.h: the modulo without its divide) */
     }
     if (keyr.step >= len * 16u)                 /* (LEN made shorter while it ran) */
         keyr.step = 0;

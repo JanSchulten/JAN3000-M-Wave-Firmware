@@ -53,7 +53,6 @@ static volatile uint8_t transport_req;   /* 1 start, 2 stop, 3 restart (from the
 static volatile uint8_t panic_req;       /* bit per track: release every sounding note (preset / engine change) */
 static volatile uint8_t midi_hint;       /* MIDI IN played track n - 1, which is not the selected one (the UI says so) */
 
-static uint32_t trk_index(const track_t *t) { return (uint32_t)(t - trk); }
 
 /* MENU > MIDI > MIDI IN (G_ROUTE, up to 1.1.5 GLO > SYSTEM ROUT): the first channel (0..15) of the block of four that
  * plays tracks 1..4, -1 with SEL. Stored
@@ -498,7 +497,8 @@ static void arp_step(track_t *t, uint32_t n, uint32_t gate_n)
         return;
     }
     period = div_samples((uint32_t)t->p[P_ARATE]);
-    sw = t->p[P_ASWING] * (int32_t)period / 250;
+    sw = t->p[P_ASWING] * (int32_t)period;              /* x / 250 rounded towards zero, without the divide (core.h div250) */
+    sw = sw < 0 ? -(int32_t)div250((uint32_t)-sw) : (int32_t)div250((uint32_t)sw);
     t->arp_pos += n;
     if (t->arp_pos < period + (uint32_t)((t->arp_idx & 1u) ? sw : -sw) && t->arp_pos != 0xFFFFFFF + n)
         return;
@@ -1006,7 +1006,7 @@ static __attribute__((noinline)) void seq_step(track_t *t, const step_t *s, uint
     uint32_t vel = (s->flags & SF_ACCENT) ? 127u : (s->vel ? s->vel : 96u);
     uint32_t slide_in = t->seq_hold && t->seq_n && !(skip & SEQ_REP), glide_in = slide_in && (t->seq_hold & 2u);
     uint32_t len = t->p[P_SLEN] ? (uint32_t)t->p[P_SLEN] : 1u;
-    const step_t *ns = &seq_steps(t)[(idx + 1u) % len];
+    const step_t *ns = &seq_steps(t)[seq_next(idx, len)];
     uint32_t next_tie = ns->time == ST_TIE || step_leg(ns);   /* (a LEGATO step next: held into it as into a TIE) */
     uint32_t hits = step_ratchet(s);
     uint8_t nn[4 + NLANE], vv[4 + NLANE];           /* the notes it plays: its notes, then its hits */
@@ -1186,7 +1186,7 @@ static __attribute__((noinline)) void seq_nd_due(track_t *t, uint32_t period, ui
         seq_play(t, t->seq_idx, period);
     }
     if (t->nd_early != ND_NONE && t->seq_pos >= t->nd_early - 1u && t->seq_pos != 0x7FFFFFFFu + n) {
-        uint32_t nx = (t->seq_idx + 1u) % len;
+        uint32_t nx = seq_next(t->seq_idx, len);
         t->nd_early = ND_NONE;
         t->nd_fired = (uint8_t)(nx + 1u);
         seq_play(t, nx, period);
@@ -1197,7 +1197,7 @@ static __attribute__((noinline)) void seq_nd_due(track_t *t, uint32_t period, ui
  * next step's early play (not inlined, as seq_nd_due) */
 static __attribute__((noinline)) void seq_nd_start(track_t *t, uint32_t period, uint32_t len)
 {
-    uint32_t nx = (t->seq_idx + 1u) % len;
+    uint32_t nx = seq_next(t->seq_idx, len);
     int32_t d;
     t->nd_early = ND_NONE;
     if (t->nd_fired == t->seq_idx + 1u)
@@ -1237,7 +1237,7 @@ static void seq_tick(track_t *t, uint32_t n)
         if (t->seq_pos < cur_len && t->seq_pos != 0x7FFFFFFFu + n)
             break;
         t->seq_pos = t->seq_pos >= 0x7FFFFFFFu ? chain.carry : t->seq_pos - cur_len;   /* (0 from PLAY: seq_start) */
-        t->seq_idx = (uint16_t)((t->seq_idx + 1u) % len);
+        t->seq_idx = (uint16_t)seq_next(t->seq_idx, len);
         rec_hold(t, t->seq_idx, len);
         if (t->p[P_SQNT] && !t->nd_fired)
             seq_play(t, t->seq_idx, period);        /* QUANTIZE ON: every step on its start, as before 1.2 */
@@ -1374,6 +1374,8 @@ static void events_block(uint32_t n)
 {
     uint32_t i, pr, seq_n = n;
     uint32_t clock_mode = (uint32_t)song.g[G_CLOCK];
+    tempo_block();                                    /* the block's quotients once a change (fx.c tempo_c, voice.c */
+    tune_block();                                     /* tune_c): before anything of the block reads them */
     if (midi_clock.mode != clock_mode) {
         seq_stop();
         memset(&midi_clock, 0, sizeof midi_clock);

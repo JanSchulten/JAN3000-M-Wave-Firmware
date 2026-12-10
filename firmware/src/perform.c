@@ -228,7 +228,8 @@ static void perf_map_put(uint8_t *b, uint32_t p, uint32_t e)
 
 /* the loop length of a REPEAT / REVERSE (1/8) at the tempo, 44.1 kHz samples; 0 = not one */
 static const uint8_t PF_DEN[PF_REV + 1] = {2, 4, 8, 2};
-static uint32_t perf_len(uint32_t e) { return e <= PF_REV ? beat_samples() / PF_DEN[e] : 0u; }
+static const uint8_t PF_SH[PF_REV + 1] = {1, 2, 3, 1};   /* (log2 of PF_DEN: the beat shifted, not divided; Phase 2.2) */
+static uint32_t perf_len(uint32_t e) { return e <= PF_REV ? beat_samples() >> PF_SH[e] : 0u; }
 /* the effects that can run at the tempo: a REPEAT / REVERSE longer than the loop cannot; CLOUD FREEZE only with FX1's
  * CLOUD (fx1.c) */
 static uint32_t perf_avail(void)

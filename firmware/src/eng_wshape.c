@@ -45,7 +45,7 @@ static void wsh_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const v
 {
     if (n > CTL)
         n = CTL;
-    wsh_model(t, v, &((wsh_mem_t *)ENG_MEM((uint32_t)(t - trk)))->v[(uint32_t)(v - t->v) % NVOICE], n, m);
+    wsh_model(t, v, &((wsh_mem_t *)ENG_MEM(trk_index(t)))->v[voice_index(t, v)], n, m);
     plv_post(t, v, out, n, m);
 }
 

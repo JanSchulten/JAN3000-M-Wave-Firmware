@@ -38,10 +38,8 @@ static void c1_tell(uint32_t n)
 static volatile uint8_t c1_fpu_res;             /* core 1's answer: 1 right, 2 wrong */
 static void c1_fpu_job(uint32_t arg)            /* on core 1 */
 {
-    static volatile const float IN[6] = {1.5f, 2.25f, 0.125f, 1.0f, 3.0f, -2.75f};   /* (fpu_probe's) */
-    static volatile const int32_t IV[1] = {7};
     (void)arg;
-    c1_fpu_res = (uint8_t)(fpb_check(IN, IV) && fpb_ws_hash() == FPB_WS_HASH ? 1u : 2u);
+    c1_fpu_res = (uint8_t)(fpb_check(FPB_IN, FPB_IV) && fpb_ws_hash() == FPB_WS_HASH ? 1u : 2u);   /* (the probe's inputs) */
     fm1_cpu1_sync();
 }
 static void c1_boot(void)

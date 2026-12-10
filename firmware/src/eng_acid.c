@@ -49,7 +49,7 @@ ENG_MEM_FITS("ACID", sizeof(acid_mem_t));
 
 static acid_v_t *acid_v(const track_t *t, const voice_t *v)
 {
-    return &((acid_mem_t *)ENG_MEM((uint32_t)(t - trk)))->v[(uint32_t)(v - t->v) % NVOICE];
+    return &((acid_mem_t *)ENG_MEM(trk_index(t)))->v[voice_index(t, v)];
 }
 
 /* 2^x, x in -30 .. 16 (a cubic on the fraction, ~1e-4) */

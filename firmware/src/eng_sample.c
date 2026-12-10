@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments */
 /* SAMPLE: IMA ADPCM sample sets. */
-static const char *const N_ONOFF_E[] = {"OFF", "ON"};
+static const char *const N_ONOFF[] = {"OFF", "ON"};   /* (LOOP's; params.c's HOLD SNAP MUTE share it) */
 /* IMA ADPCM sample sets (tools/gen_samples.py), native rates, zones across
  * the keyboard, loops with the ADPCM state stored at the loop start.
  * SET is P_E0 (EDIT 1, KNOB 1). SET 4 was PERC, the GM drum kit: retired, an alias of PIANO; its sounds
@@ -246,7 +246,7 @@ static const engine_t ENG_SAMPLE = {
         {"SET", F_ENUM, 0, SMP_NALL - 1, 0, SMP_ALL_NAMES, 0},
         {"TUNE", F_SEMI, -24, 24, 0, 0, 0},
         {"BITS", F_INT, 0, 127, 0, 0, 0},
-        {"LOOP", F_ENUM, 0, 1, 1, N_ONOFF_E, 0},
+        {"LOOP", F_ENUM, 0, 1, 1, N_ONOFF, 0},
         {"CUT", F_INT, 0, 127, 127, 0, 0},
         {"-", F_INT, 0, 0, 0, 0, 0},
         {"DRV", F_PCT, 0, 127, 0, 0, 0},
