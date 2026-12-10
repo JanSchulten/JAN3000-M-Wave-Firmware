@@ -223,6 +223,8 @@ static void ui_power_on(void)
     key_own = 0;
     eq_power_on();                                /* (.. HOME > EQ: every track flat) */
     dyn_power_on();                               /* (.. HOME > MASTER: no compressor, the limiter as before) */
+    memset(mixg, 0, sizeof mixg);                 /* (.. the mix's gliding gains snap to the values first, fx.c mixg_t) */
+    fx.cd_set = fx.dm_set = 0;                    /* (.. the CHORUS's DEPTH and the DELAY's MIX too) */
     key_cur = 0;
     memset(&chain.source, 0, sizeof chain.source);
     for (i = 0; i < G_COUNT; i++)
