@@ -5,6 +5,10 @@
  * oscillator at amp = 1.0 (Q15 32767) contributes VOICE_FS. */
 #define VOICE_FS 24000           /* per-voice level: one voice peaks near -6 dBFS before the master */
 
+/* a x b / 32768 in 32 bits: the contract is |a x b| < 2^31, so a Q15 value (+-32767) times anything up to
+ * +-65535, or two values whose product stays below it; past that the product wraps (the host's UBSan run,
+ * UBSAN_DSP=1, finds a caller that breaks it: tests/run_tests.sh). A caller whose range can pass it takes the
+ * 64-bit product instead ((int64_t)a * b >> 15: one multiply on the pi32v2, which has the 64-bit form) */
 static inline int32_t mulq15(int32_t a, int32_t b) { return (a * b) >> 15; }
 /* a * k / 65536 without 64-bit: a up to 2^31, k Q16 */
 static inline int32_t mulq16(int32_t a, uint32_t k)

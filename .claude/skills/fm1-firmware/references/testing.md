@@ -65,8 +65,10 @@ and confirm it goes red.
 - **Worst case** (`tests/worstcase_test.c`, M-Vave-OP1): the heaviest scene the unit can be asked for, every FX
   on, punch-ins, the health checks of regress.c, the cost per sample, and bit for bit with the second core.
   `WC_NOCLOUD`, `WC_NOHALL`, `WC_NODYN`, `WC_NOSHIM`, `WC_FDBK=n` take a stage out to find a culprit.
-- **UBSan over the render path** (`UBSAN_DSP=1 sh tests/run_tests.sh`): regress, worst case and dual core with
-  every UBSan check on. Opt-in while the Rote Liste of the audio plan is open; then the default.
+- **UBSan over the render path**: regress, worst case and dual core with every UBSan check on (signed overflow,
+  negative shifts, bounds, float casts), part of the suite (`UBSAN_DSP=0` skips it). The render path has no
+  undefined arithmetic: a signed value is scaled with `* (1 << n)`, never `<< n`; a product that can pass 2^31
+  takes `(int64_t)a * b` (one multiply on the pi32v2); `mulq15`'s contract is in dsp.c.
 - **Register lint** (`tools/reg_lint.py build/felucca.s`, M-Vave-OP1): the ISR wrappers in `firmware/hal/fm1_isr.S`
   save only psr, rets, reti and r0..r3 around the C bodies, so every function the compiler emits must save in its
   prolog whatever else it writes (r4..r15, the FPU's floats live there too). The lint reads `clang -S` of the image's

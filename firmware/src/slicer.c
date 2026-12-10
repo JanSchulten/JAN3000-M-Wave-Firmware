@@ -178,7 +178,7 @@ static inline __attribute__((always_inline)) void sl_seg(const track_t *t, sl_t 
             int32_t r = buf[rp >> 1];
             if (rp & 1u)
                 r = (r + buf[((rp >> 1) + 1u) & (SL_LEN - 1u)]) >> 1;
-            r <<= 2;
+            r *= 4;
             if (rp < e)
                 e = rp;
             if (left - 1u < e)

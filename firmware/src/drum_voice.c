@@ -590,7 +590,9 @@ static void dv_setup_kit(dv_coef_t *c, const dv_param_t *p)
     }
 }
 
-static void dv_setup(dv_coef_t *c, const dv_param_t *p)
+/* (noinline: it runs when a parameter moved, not per sample; inlined, its switch's cases land in drum_render's
+ * layout and tests/target_budget.py reads a case the compiler sinks behind the loop as part of it) */
+static __attribute__((noinline)) void dv_setup(dv_coef_t *c, const dv_param_t *p)
 {
     if (DV_KITOF(p->type) - 1u < DV_NKIT)
         dv_setup_kit(c, p);
@@ -696,8 +698,9 @@ static __attribute__((noinline)) void dv_snare_run(const dv_coef_t *c, dv_voice_
         x = (bp * (((((int32_t)(ek >> 1) * c->g[3]) >> 15) + (a >> 5)) >> 1)) >> 14;
         x += (hp * (((int32_t)(ek >> 1) * c->g[4]) >> 15)) >> 15;
         ek = (ek * c->k[2]) >> 15;
-        x = ((sh * c->g[1]) >> 15) + ((x * c->g[2]) >> 15);
-        y[i] = softclip((x * 5325) >> 12);               /* x1.3 */
+        x = ((sh * c->g[1]) >> 15) + (int32_t)(((int64_t)x * c->g[2]) >> 15);   /* (the noise x SNAPPY: past 2^31, 64 bits) */
+        y[i] = softclip((clamp(x, -65536, 65536) * 5325) >> 12);   /* x1.3 (|x| past 65536 is the clip's
+                                                          * ceiling already: the clamp only keeps the product in 32 bits) */
     }
     v->ph[0] = p0, v->ph[1] = p1, v->e[0] = eg, v->e[1] = es, v->e[2] = ek, v->s[2] = lp;
     v->live = v->q[0] > DV_QUIET || es > 4u;
@@ -779,6 +782,8 @@ static __attribute__((noinline)) void dv_tom_run(const dv_coef_t *c, dv_voice_t 
 static __attribute__((noinline)) void dv_rim_run(const dv_coef_t *c, dv_voice_t *v, int32_t *y, uint32_t n)
 {
     uint32_t i, p0 = v->ph[0], p1 = v->ph[1], e = v->e[0];
+    int32_t xc = (1 << 28) / c->g[2] + 1;                /* |x| from here on is the clip's ceiling (65536 after the
+                                                          * drive): the clamp keeps x * g[2] in 32 bits, nothing else */
     for (i = 0; i < n; i++) {
         int32_t x;
         p0 += c->inc[0];
@@ -786,7 +791,7 @@ static __attribute__((noinline)) void dv_rim_run(const dv_coef_t *c, dv_voice_t 
         x = ((sine_i(p0) * c->g[0]) >> 15) + ((sine_i(p1) * c->g[1]) >> 15);
         x = (x * (int32_t)(e >> 1)) >> 15;
         e = (e * c->k[0]) >> 15;
-        y[i] = (softclip((x * c->g[2]) >> 12) * c->g[3]) >> 15;
+        y[i] = (softclip((clamp(x, -xc, xc) * c->g[2]) >> 12) * c->g[3]) >> 15;
     }
     v->ph[0] = p0, v->ph[1] = p1, v->e[0] = e;
     v->live = e > 4u;
@@ -804,7 +809,8 @@ static __attribute__((noinline)) void dv_bell_run(const dv_coef_t *c, dv_voice_t
         x = (int32_t)((p0 >> 31) + (p1 >> 31)) * 16384 - 16384;   /* two squares, +-16384 each */
         x = dv_bp(&c->f[0], x, v->s) + ((x * c->g[1]) >> 15);
         a += d;
-        y[i] = (x * (((a >> 5) + (((int32_t)(e >> 1) * c->g[0]) >> 15)) >> 2)) >> 13;
+        y[i] = (x * (((a >> 5) + (int32_t)(((int64_t)(e >> 1) * c->g[0]) >> 15)) >> 2)) >> 13;   /* (e x g: past 2^31 at
+                                                                                           * full ACC, so 64 bits) */
         e = (e * c->k[0]) >> 15;
     }
     v->ph[0] = p0, v->ph[1] = p1, v->e[0] = e;

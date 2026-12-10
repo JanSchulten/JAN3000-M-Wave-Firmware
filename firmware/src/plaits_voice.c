@@ -104,10 +104,10 @@ static void plv_post(const track_t *t, voice_t *v, int32_t *out, uint32_t n, con
         int32_t s = plv_o[i];
         if (drv)
             s = softclip(((s >> 2) * (drive >> 2)) >> 11);   /* (ANALOG's: up to 3x, no overflow) */
-        s = soft_knee(tsvf_lp(&flt, s >> 1, &ic1, &ic2), 16000) << 1;
-        dc += ((s << 8) - dc) >> 9;                   /* the mean (about 14 Hz), Q8: the bump shapes, the skewed */
+        s = soft_knee(tsvf_lp(&flt, s >> 1, &ic1, &ic2), 16000) * 2;
+        dc += (s * 256 - dc) >> 9;                   /* the mean (about 14 Hz), Q8: the bump shapes, the skewed */
         s -= dc >> 8;                                 /* slopes, their clipped tops and a saturated resonance */
-        out[i] += voice_amp(s, m, i) << 1;
+        out[i] += voice_amp(s, m, i) * 2;
     }
     v->s[0] = ic1;
     v->s[1] = ic2;

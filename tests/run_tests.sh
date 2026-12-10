@@ -20,9 +20,10 @@
 # REGISTERS (tools/reg_lint.py on build/felucca.s, M-Vave-OP1): every function of the image saves what it writes
 #                   beyond r0..r3, so the ISR wrappers (hal/fm1_isr.S) that save only psr, rets, reti, r0..r3 are
 #                   sound; the special registers and any sti the ISRs reach are listed.
-# UBSAN_DSP=1       the regression, the worst case and the second core under UBSan with every check on (signed
-#                   overflow, negative shifts, bounds, float casts; ~1 min): red until Phase 1 of the audio plan
-#                   clears the sites (the Rote Liste in the plan); then the default.
+# UBSAN              the regression, the worst case and the second core under UBSan with every check on (signed
+#                   overflow, negative shifts, bounds, float casts; ~1 min; UBSAN_DSP=0 skips it): no undefined
+#                   arithmetic anywhere on the render path (the audio plan, Phase 1: 45 negative shifts became
+#                   multiplications, 6 real 32-bit overflows in DRUM / VDRUM / FM6 got 64-bit products).
 #   voices          the budget of 8, steal fades, MONO / LEGATO / UNISON keep their note, the VOICE cap,
 #                   no hanging notes on any MIDI / key routing.
 # SECOND CORE (tests/dualcore_test.c, tests/c1_host.h; docs/DUALCORE_PLAN.md): a thread plays CPU1 and renders the
@@ -336,6 +337,12 @@ mkdir -p "$OUT"
 CC="${CC:-cc} -O1 -ffp-contract=off -Wall -Wno-unused-function"
 fail=0
 run() { echo "== $1"; shift; "$@" || fail=1; }
+SAN="-O1 -g -fsanitize=address,undefined -fno-sanitize=signed-integer-overflow,shift,bounds,object-size,pointer-overflow"
+SAN="$SAN -fno-sanitize-recover=undefined -w"
+san_ok() {
+    printf 'int main(void){return 0;}\n' > "$OUT/san_probe.c" &&
+        ${CC%% *} $SAN -o "$OUT/san_probe" "$OUT/san_probe.c" 2>/dev/null && "$OUT/san_probe"
+}   # (the sanitizer runs below; san_ok also gates the UBSan render run)
 # the DSP tests build the audio sources with warnings on (the HAL's register casts and the variables only other
 # files use are host noise)
 HW="-Wall -Wno-unused-function -Wno-unused-variable -Wno-int-to-pointer-cast -Wno-pointer-to-int-cast"
@@ -585,7 +592,7 @@ if [ -f build/gen/felucca_tables.h ]; then
     $CC -O2 $HW -Ibuild/gen -Ifirmware/src -Itests -pthread -DDUALCORE_BREAK -o "$OUT/worstcase_break" tests/worstcase_test.c -lm
     run "worst case: the parts' copies put back into one, the test sees it (the renders differ)" \
         sh -c '! "$1" > /dev/null 2>&1' sh "$OUT/worstcase_break"
-    if [ -n "$UBSAN_DSP" ]; then               # UBSAN_DSP=1: the render path with every UBSan check on (see the top)
+    if [ "${UBSAN_DSP:-1}" != 0 ] && san_ok; then   # the render path with every UBSan check on (see the top); UBSAN_DSP=0 skips
         UB_CC="cc -O1 -g $HW -Ibuild/gen -Ifirmware/src -Itests -pthread -ffp-contract=off"
         UB_CC="$UB_CC -fsanitize=undefined -fsanitize=float-cast-overflow -fno-sanitize-recover=undefined"
         $UB_CC -o "$OUT/regress_ubsan" tests/regress.c -lm
@@ -683,12 +690,6 @@ else
 fi
 
 # ASan + UBSan: the stored-data and protocol paths, and short fuzz runs (fixed seeds: the same inputs every run)
-SAN="-O1 -g -fsanitize=address,undefined -fno-sanitize=signed-integer-overflow,shift,bounds,object-size,pointer-overflow"
-SAN="$SAN -fno-sanitize-recover=undefined -w"
-san_ok() {
-    printf 'int main(void){return 0;}\n' > "$OUT/san_probe.c" &&
-        ${CC%% *} $SAN -o "$OUT/san_probe" "$OUT/san_probe.c" 2>/dev/null && "$OUT/san_probe"
-}
 if [ "${SANITIZE:-1}" = 0 ]; then
     echo "== skip the sanitizer runs (SANITIZE=0)"
 elif [ ! -f build/gen/felucca_tables.h ]; then
