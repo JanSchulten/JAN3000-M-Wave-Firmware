@@ -96,13 +96,17 @@ _Static_assert(NELEM(ANALOG2_PRESETS) <= 128u && NELEM(VDRUM_PRESETS) <= 128u &&
                                                 * bar (0: AT END, at the end of the scene playing) */
 #define PREF_CLKOUT_OFF (0x80u << 16)          /* M-Vave-OP1: bit 7, no MIDI clock out (0: ON, the default) */
 /* M-Vave-OP1: a fourth byte of MENU flags (ui_prefs2 is full), no engine uses it, saved with the settings; 0 in older
- * settings = the default: bit 0 SYSTEM > 2ND CORE ON (BETA): the second core from the next power-on (cpu2.c); clear =
- * OFF, one core. A byte no build wrote before, so no older setting turns it on (the second core's first builds kept it
- * in ui_prefs2's bit 7, which is CLOCK OUT OFF now: such a unit comes up with one core and MIDI clock off). It turns
- * itself OFF when core 1 misreads or a start with it fails (cpu2.c c1_tell) */
+ * settings = the default (append-only, as ui_prefs): bit 1 SYSTEM > 2ND CORE OFF: one core; clear = ON, the default
+ * since the second core ran stable on a unit: the second core from power-on (cpu2.c). Bit 0 was the first builds'
+ * 2ND CORE ON (BETA) while OFF was the default: read by nothing now, kept as saved, never reused. So a record saved
+ * before this change comes up ON whether or not it has bit 0 (its owner never chose OFF: they only had the default),
+ * and only a record saved with the OFF bit (the user turned it off, or cpu2.c did) runs on one core. (Before ui_prefs3
+ * the first builds kept the bit in ui_prefs2's bit 7, which is CLOCK OUT OFF now: such a unit comes up with MIDI clock
+ * off.) It turns itself OFF when core 1 misreads or a start with it fails (cpu2.c c1_tell) */
 #define ui_prefs3 (favorites.factory[15][25])
 #define PREF_Y 0xFF000000u                     /* (menu_items.c MENU_FLAGS: a bit of ui_prefs3, << 24) */
-#define PREF_CPU2_ON (0x01u << 24)
+#define PREF_CPU2_ON (0x01u << 24)             /* retired: the first builds' ON; no panel control or behaviour */
+#define PREF_CPU2_OFF (0x02u << 24)            /* MENU > SYSTEM > 2ND CORE OFF (cpu2.c c1_set) */
 /* 1.3 (Discussions #112, #134): MENU > DISPLAY > HOME, what the HOME page shows under its four cards: 0 SCOPE (the
  * oscilloscope, as before), 1 TRACKS (the four tracks as rows: ui_graph.c draw_home_tracks), 2 LEVELS (1.5, #134: the
  * rows of TRACKS, and KNOB 1..4 the LEVEL of T1..T4 in place of the engine's four: home_param). A byte of its own no
