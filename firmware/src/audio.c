@@ -45,6 +45,7 @@ static void audio_block(int32_t *out, uint32_t n)       /* mix (fx.c), then Q15 
         out[2u * i] *= 1 << OUT_SHIFT;
         out[2u * i + 1u] *= 1 << OUT_SHIFT;
     }
+    AP_MARK(AP_OUT);                                    /* (aprof.c: the block's rest, after the master) */
 }
 
 /* M-Vave-OP1: a flash erase stops everything for ~45 ms (storage_hw.c st_erase: XIP stalls, the interrupts are off),
@@ -170,6 +171,12 @@ void fm1_alnk0_irq(void)                       /* via isr_alnk0 (hal/fm1_isr.S) 
         }
         if (fm1_audio_free_half() != half)
             felucca_dbg.late++;                         /* the DMA moved on while we rendered */
+        {
+            uint32_t c1 = ap_half_end();                /* the stages' ticks into the profile (aprof.c) */
+            uint32_t load = c1_cpu_q8 * (CPU_AVG - 1u) + (c1 >= HALF_TICKS ? 256u : c1 * 256u / HALF_TICKS) + c1_cpu_rem;
+            c1_cpu_q8 = load / CPU_AVG;
+            c1_cpu_rem = load % CPU_AVG;
+        }
         felucca_dbg.halves++;
         felucca_dbg.last_us = us;
         if (us > felucca_dbg.max_us)

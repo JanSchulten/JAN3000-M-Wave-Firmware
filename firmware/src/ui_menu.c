@@ -358,7 +358,7 @@ static void menu_row(uint32_t k, uint32_t row)
 #define INFO_Y 32
 #define INFO_N 3u
 #define INFO_CPU_MS 500u
-static struct { uint8_t cpu; uint32_t t; } info;
+static struct { uint8_t cpu, cpu2; uint32_t t; } info;   /* (cpu2: the second core's share, audio.c c1_cpu_q8) */
 static uint32_t info_usb(void)                         /* 0 OFF, 1 WAIT, 2 BUS, 3 ENUM, 4 MIDI */
 {
     return !usb.up ? 0u : usb.config ? 4u : usb.setups ? 3u : usb.sof_seen ? 2u : 1u;
@@ -377,8 +377,9 @@ static uint32_t info_sig(void)
     if (fm1_ms - info.t >= INFO_CPU_MS) {
         info.t = fm1_ms;
         info.cpu = (uint8_t)(song.cpu_q8 * 100u / 256u);
+        info.cpu2 = (uint8_t)(c1_cpu_q8 * 100u / 256u);
     }
-    return info.cpu * 7u + info_usb() * 131u + fpb.runs * 7919u + fpb.state * 65537u + info_c1() * 257u + 1u;
+    return info.cpu * 7u + info.cpu2 * 29u + info_usb() * 131u + fpb.runs * 7919u + fpb.state * 65537u + info_c1() * 257u + 1u;
 }
 static void info_rows(void)                            /* (in screen rows: cv_oy set by the caller) */
 {
@@ -386,8 +387,14 @@ static void info_rows(void)                            /* (in screen rows: cv_oy
     static const char *const USB_N[5] = {"OFF", "WAIT", "BUS", "ENUM", "MIDI"};
     int32_t h = menu_large() ? 28 : 24;
     uint32_t k;
-    char cpu[8];
+    char cpu[8], *cp = cpu;
     fmt_int(cpu, info.cpu);
+    if (info_c1()) {                                   /* CPU 1+2: this core's share + the second core's ("61+38") */
+        while (*cp)
+            cp++;
+        *cp++ = '+';
+        fmt_int(cp, info.cpu2);
+    }
     if (!ux.style)                                     /* FLAT: the rows' panel */
         cv_rrect(4, INFO_Y, 232, (int32_t)INFO_N * (h + 2) - 2 + 2 * MP_PAD, 8, T_SURF, T_BG);
     for (k = 0; k < INFO_N; k++) {
