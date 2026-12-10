@@ -1679,12 +1679,15 @@ static void set_engine_of(track_t *t, uint32_t ei)
     }
 #endif
     load_begin(t, UNDO_SOUND);
-    fm1_irq_off();
-    t->eng_req = (uint8_t)(ei % NENGINES);
-    for (i = 0; i < 8u; i++)
-        t->p[P_E0 + i] = e->edit[i].def;
-    apply_preset_to(t, 0);
-    fm1_irq_on();
+    {   /* the nestable mask (fm1_irq.h): the preset load inside may read the FM6 bank from the flash (fm6_track_loaded,
+         * fm6_load_slot), whose own section must not enable the interrupts before this one ends */
+        uint32_t f = fm1_irq_save();
+        t->eng_req = (uint8_t)(ei % NENGINES);
+        for (i = 0; i < 8u; i++)
+            t->p[P_E0 + i] = e->edit[i].def;
+        apply_preset_to(t, 0);
+        fm1_irq_restore(f);
+    }
     load_end(t);
 }
 

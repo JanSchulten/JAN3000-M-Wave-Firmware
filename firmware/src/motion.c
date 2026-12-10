@@ -13,24 +13,10 @@ static int16_t motion_base[NTRK][P_COUNT];
 static uint32_t motion_active[NTRK][(P_COUNT + 31u) / 32u];
 static uint32_t motion_locked[NTRK][(P_COUNT + 31u) / 32u];   /* the ids a lock holds now (put back at the next step) */
 static uint8_t motion_base_valid, motion_full;
-static uint32_t motion_guard(void)
-{
-#if defined(FM1_IRQ_TARGET)
-    uint32_t f = fm1_icfg();
-    fm1_irq_off();
-    return f;
-#else
-    return 0;
-#endif
-}
-static void motion_unguard(uint32_t f)
-{
-#if defined(FM1_IRQ_TARGET)
-    fm1_icfg_set(f);
-#else
-    (void)f;
-#endif
-}
+/* the HAL's nestable mask (fm1_irq.h fm1_irq_save / _restore; the host's depth count, tests/hostsim.c): the ISR reaches
+ * these too (midi_cc_set, chain_apply: tools/reg_lint.py), where the mask is off already and must stay so */
+static uint32_t motion_guard(void) { return fm1_irq_save(); }
+static void motion_unguard(uint32_t f) { fm1_irq_restore(f); }
 static int motion_param(uint32_t id)
 {
     /* Sound only: transport, routing, voice allocation and discrete engine
