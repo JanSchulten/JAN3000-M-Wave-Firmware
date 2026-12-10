@@ -54,6 +54,10 @@
 #                   an engine change's own nesting; the load's section with the interrupts off a fraction of a half
 #                   buffer's render (the fitting and the patch scans before the mask). Built with the plain pair
 #                   (-DIRQ_OLD_PAIR) the test must fail.
+# LIBC (tests/libc_test.c, audio plan 2.1): the freestanding memset / memcpy (firmware/src/libc.c, word loops once
+#                   the pointers allow) against the host's, built -fno-builtin: every alignment pair of source and
+#                   destination (0..3) at every length 0..64 and whole sectors, the source random with the destination
+#                   its complement, guard bytes untouched, the forward overlap as memmove; memcmp's order.
 # ENGINE MEMORY (tests/union_test.c, 1.5): engine switches on a part (every pair and A -> B -> A of the engines that
 #                   share the part's state region, with others), hashed against 1.4's (tests/union_golden.txt).
 # UI renders (tests/ui_render.c): every screen in every palette from the real drawing code: the layout lint (no text
@@ -386,6 +390,10 @@ run "keys and buttons: fast press, long release, bouncy contacts (one note each)
 
 $CC -o "$OUT/midi_uart_test" tests/midi_uart_test.c
 run "TRS MIDI parser" "$OUT/midi_uart_test"
+
+# (-fno-builtin: the host compiler must not swap the loops under test for its own memcpy)
+$CC -fno-builtin -o "$OUT/libc_test" tests/libc_test.c
+run "libc: memset / memcpy word loops at every alignment and length 0..64 + sectors, memcmp, against the host's libc" "$OUT/libc_test"
 
 HALF=$(sed -n 's/^#define HALF_FRAMES \([0-9]*\).*/\1/p' firmware/src/core.h)
 $CC -O2 -DT_CDC=1 -DHALF_FRAMES=$HALF -o "$OUT/uac_test" tests/uac_test.c -lm
