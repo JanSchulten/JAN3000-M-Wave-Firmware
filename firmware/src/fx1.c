@@ -12,8 +12,15 @@
  * random (quadratic, up to +-1 octave at 100) and up to half of them backwards. The overlap (SIZE x DENS, at most
  * CL_NG) sets the level, 1 / sqrt(overlap), so a dense cloud is as loud as a sparse one; MIX the return. FDBK: the
  * cloud's own sound back into the line (0 .. 0.9, softened by a low-pass): with PITCH, every pass climbs (a shimmer);
- * ECHO THROW lifts it to 0.7 as it does the delay's. CLOUD FREEZE (perform.c PF_CFRZ, a key of the FX layer or a step of
- * an FX TRACK): nothing new goes in while held, the grains go on in what is there.
+ * ECHO THROW lifts it to 0.7 as it does the delay's. FDBK is the loop's gain: where the grains sum coherently (a dense
+ * cloud's eight read the same sound, in phase at SPREAD 0; their windows add to the overlap / 2 on average and to the
+ * number live at a bunch's peak, 2.8 x the content at eight after the level), the feedback is scaled down a block at a
+ * time by the windows' sum x the level (cld.sw, the coming block's middle), so the loop's gain stays FDBK at most at
+ * every DENS / SIZE / SPREAD / PITCH: the cloud rings down after the send stops instead of holding itself at the clamp.
+ * A DC blocker (~2 Hz, fx.c lowcut1's filter: error feedback as dc_block, nothing held back) sits last in the loop: the
+ * grains' and the low-pass's rounding (down, a few units a pass) no longer piles up into an offset the loop keeps. At
+ * FDBK 0 nothing of either runs: the sound is as before. CLOUD FREEZE (perform.c PF_CFRZ, a key of the FX layer or a
+ * step of an FX TRACK): nothing new goes in while held, the grains go on in what is there.
  * A grain never reads where the line is being written, nor past what has been written since the cloud started
  * (cld.fill): its start is placed between the bounds its length, rate and direction leave (cl_spawn).
  * The TYPE changes in steps a block each: the old type's last block fades out (DELAY: its echoes; CLOUD: its grains),
@@ -41,6 +48,8 @@ static struct {
     uint32_t next;                               /* samples to the next grain */
     uint32_t len, gap;                           /* this block's grain length, the spacing between grains (samples) */
     int32_t lp;                                  /* the feedback's low-pass */
+    int32_t dcs;                                 /* the loop's DC blocker: its state x 4096 + the step's remainder */
+    uint32_t sw;                                 /* the grains' windows summed at the coming block's middle, Q15 */
     uint32_t rs;                                 /* its own random numbers (the drums' noise stays as it was) */
     int32_t sd[CTL];                             /* the block's side (left - right) / 2 */
 } cld __attribute__((section(".pool")));
@@ -128,11 +137,12 @@ static __attribute__((noinline)) void cl_spawn(uint32_t frozen)
     g->on = 1;
 }
 
-/* CLOUD: n samples of the send (in) through the line and the grains; mid added to out, side into cld.sd */
+/* CLOUD: n samples of the send (in) through the line and the grains; mid added to out, side into cld.sd.
+ * fbk: FDBK (ECHO THROW's lift included), Q15; the loop's gain at most that */
 static __attribute__((noinline)) void cloud_render(const int32_t *in, int32_t *out, uint32_t n, int32_t fbk)
 {
-    uint32_t i, k, frozen = (perf_act >> PF_CFRZ) & 1u, live = 0, o;
-    int32_t gain, gm, mix = fx1s.mix * 327;
+    uint32_t i, k, frozen = (perf_act >> PF_CFRZ) & 1u, live = 0, o, sw = 0;
+    int32_t gain, gm, mix = fx1s.mix * 327, c, dcs = cld.dcs;
     cld.len = cl_size(fx1s.size);
     cld.gap = cl_gap(fx1s.dens);
     if (cld.next > cld.gap + (cld.gap >> 1))
@@ -140,6 +150,10 @@ static __attribute__((noinline)) void cloud_render(const int32_t *in, int32_t *o
     o = (cld.len << 8) / cld.gap;                /* the overlap, Q8: 1 .. CL_NG */
     gain = cl_gain(o < 256u ? 256u : o > CL_NG << 8 ? CL_NG << 8 : o);
     gm = mulq15(gain, mix);
+    c = (int32_t)((cld.sw >> 2) * (uint32_t)gain) >> 13;   /* the grains' coherent gain, Q15: their windows' sum x the
+                                                            * level (sw < 2^18, so the product fits) */
+    if (c > 32768)
+        fbk = (int32_t)((uint32_t)fbk * 32768u / (uint32_t)c);   /* FDBK over it: the loop's gain FDBK at most */
     for (i = 0; i < n; i++) {
         int32_t m = 0, s = 0, y;
         if (cld.next > 1u)
@@ -168,16 +182,24 @@ static __attribute__((noinline)) void cloud_render(const int32_t *in, int32_t *o
         y = mulq16(m, (uint32_t)gain << 1);       /* (the line's level: half the send's; up to CL_NG x a full one) */
         out[i] += mulq16(m * 2, (uint32_t)gm << 1);
         cld.sd[i] = mulq16(s * 2, (uint32_t)gm << 1);
-        if (!frozen) {                           /* the send in, and the cloud itself back (FDBK), softened */
+        if (!frozen) {                           /* the send in, and the cloud itself back (FDBK), softened, no DC */
             cld.lp += (mulq16(y, (uint32_t)fbk << 1) - cld.lp) >> 2;
-            dly_buf[fx.dly_w & (DLY_LEN - 1u)] = (int16_t)clamp((in[i] >> 1) + cld.lp, -32768, 32767);
+            dcs += cld.lp - (dcs >> 12);         /* the DC blocker (~2 Hz): fx.c lowcut1 with the state and the step's
+                                                  * remainder in one word (S += x - S / 4096: exact, so it follows a
+                                                  * constant to 0 and holds no offset) */
+            dly_buf[fx.dly_w & (DLY_LEN - 1u)] = (int16_t)clamp((in[i] >> 1) + cld.lp - (dcs >> 12), -32768, 32767);
             fx.dly_w++;
             if (cld.fill < DLY_LEN - 1u)
                 cld.fill++;
         }
     }
-    for (k = 0; k < CL_NG; k++)
-        live += cld.g[k].on;
+    cld.dcs = dcs;
+    for (k = 0; k < CL_NG; k++)                  /* the grains live, and their windows at the next block's middle */
+        if (cld.g[k].on) {
+            live++;
+            sw -= (uint32_t)SINE[(cld.g[k].ph + 16u * cld.g[k].dph + 0x40000000u) >> 22];
+        }
+    cld.sw = (live * 32768u + sw) >> 1;          /* (Hann: (1 - sine) / 2 each; unsigned, wraps and back) */
     cld.live = (uint8_t)live;
     cld.side = 1;
 }
@@ -201,6 +223,8 @@ static __attribute__((noinline)) void fx1_block(const int32_t *dly_in, int32_t *
             cld.fill = 0;
             cld.next = 1;
             cld.lp = 0;
+            cld.dcs = 0;
+            cld.sw = 0;
             fx.dly_lp = 0;
             memset(cld.g, 0, sizeof cld.g);
         }
