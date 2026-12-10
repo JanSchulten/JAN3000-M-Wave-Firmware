@@ -7,21 +7,25 @@
  * Mono buses (the CHORUS, HALL, SHIMMER and the CLOUD add a side), stereo dry mix. */
 #define DLY_LEN 65536u           /* 1.49 s: 1/4 fits from 41 BPM, 1/4D from 61, 1/2 from 81 */
 /* M-Vave-OP1: the delay bus is FX1, of a TYPE (fx1.c): DELAY, or CLOUD (granular, in the delay's line). Its settings:
- * the main loop's (FX1 and CLOUD pages), kept with the project's extras (opstore.c); bytes the ISR reads a block at a time */
+ * the main loop's (FX1 and CLOUD pages), kept with the project's extras (opstore.c); bytes the ISR reads a block at a
+ * time: a knob writes one (a block with the step before is the same sound), a project all eight in one piece (opstore.c
+ * xtra_fx1) */
 enum { FX1_DELAY, FX1_CLOUD, FX1_NTYPE };
-static volatile struct {
+typedef struct {
     uint8_t type;                        /* FX1_* */
     uint8_t size, dens, spread;          /* CLOUD: the grains' length, rate and spread, 0..100 */
     int8_t pitch;                        /* .. their pitch, -24..+24 semitones */
     uint8_t rnd, fdbk, mix;              /* .. RAND (detune, reversed), FDBK, MIX, 0..100 */
-} fx1s = {FX1_DELAY, 50, 50, 30, 0, 10, 0, 80};
-/* M-Vave-OP1: the chorus bus's TYPE and FDBK (the CHORUS page; kept with the project's extras, opstore.c; the ISR reads
- * them a block at a time). TYPE CHORUS with FDBK 0 is Felucca's chorus bit for bit */
+} fx1s_t;
+static volatile fx1s_t fx1s = {FX1_DELAY, 50, 50, 30, 0, 10, 0, 80};
+/* M-Vave-OP1: the chorus bus's TYPE and FDBK (the CHORUS page; kept with the project's extras, opstore.c: both in one
+ * piece; the ISR reads them a block at a time). TYPE CHORUS with FDBK 0 is Felucca's chorus bit for bit */
 enum { CHO_CHORUS, CHO_FLANGER, CHO_VIBRATO, CHO_NTYPE };
-static volatile struct {
+typedef struct {
     uint8_t type;                        /* CHO_* */
     uint8_t fdbk;                        /* 0..100 */
-} chos;
+} chos_t;
+static volatile chos_t chos;
 static int32_t cho_wet[CTL], cho_sd[CTL], shim_wet[CTL], chain_rev[CTL];
 static uint8_t cho_on;                   /* the CHORUS gave something this block (cho_bus): it feeds the stages after it */
 /* MIX 2's level of stage k (0 CHORUS, 1 SHIMMER, 3 REVERB; params.c fx_lvl), Q15 */
@@ -81,7 +85,7 @@ static inline int32_t cho_tick(const cho_k_t *k, int32_t in)
     c1 = (c * k->g + (c < 0 ? 32767 : 0)) >> 15;     /* (the feedback rounded towards zero: no hum left after it) */
     cho_buf[fx.cho_w & (CHO_LEN - 1u)] = (int16_t)clamp((in >> 1) + c1, -32768, 32767);
     fx.cho_w++;
-    return c << 1;
+    return c * 2;
 }
 /* M-Vave-OP1: the chorus's second read, for the right (cho_bus), after cho_tick wrote this sample: its sine a quarter turn
  * on (ph), the same depth */
@@ -91,7 +95,7 @@ static inline int32_t cho_tap(const cho_k_t *k, uint32_t ph)
     uint32_t ri = (uint32_t)r >> 8;
     c0 = cho_buf[(fx.cho_w - 1u - ri) & (CHO_LEN - 1u)];
     c1 = cho_buf[(fx.cho_w - 2u - ri) & (CHO_LEN - 1u)];
-    return (c0 + (((c1 - c0) * f) >> 8)) << 1;
+    return (c0 + (((c1 - c0) * f) >> 8)) * 2;
 }
 /* M-Vave-OP1: the CHORUS, the chain's first stage, a block: in (the sends, CHORUS's level on them) through the line,
  * read twice (cho_tick's read the left, cho_tap's a quarter turn on the right): cho_wet their mean (the mono bus, what
@@ -238,8 +242,8 @@ static int32_t lc_l1, lc_l2, lc_r1, lc_r2, dc_l, dc_r, dce_l, dce_r;
  * to +-31 at the output after silence.) */
 static inline int32_t dc_block(int32_t x, int32_t *dc, int32_t *err)
 {
-    int32_t e = (x << 6) - *dc + *err, d = e >> 12;
-    *err = e - (d << 12);
+    int32_t e = x * 64 - *dc + *err, d = e >> 12;
+    *err = e - d * 4096;
     *dc += d;
     return x - ((*dc + 32) >> 6);
 }
@@ -248,7 +252,7 @@ static int32_t lce[4];
 static inline int32_t lowcut1(int32_t x, int32_t *lc, int32_t *err, uint32_t sh)   /* x minus its one-pole low-pass */
 {
     int32_t e = x - *lc + *err, d = e >> sh;
-    *err = e - (d << sh);
+    *err = e - d * (1 << sh);
     *lc += d;
     return x - *lc;
 }
@@ -800,7 +804,7 @@ static __attribute__((noinline)) void dly_glide(const int32_t *dly_in, int32_t *
         dly_buf[fx.dly_w & (DLY_LEN - 1u)] =
             (int16_t)clamp((dly_in[i] >> 1) + dly_fb(fx.dly_lp, fb), -32768, 32767);
         fx.dly_w++;
-        y += mulq15(x << 1, dmix);
+        y += mulq15(x * 2, dmix);
         wet[i] = y;
     }
 }
@@ -842,7 +846,7 @@ static void fx_buses(const int32_t *dly_in, const int32_t *rev_in, int32_t *wet,
         dly_buf[fx.dly_w & (DLY_LEN - 1u)] =
             (int16_t)clamp((dly_in[i] >> 1) + dly_fb(fx.dly_lp, fb), -32768, 32767);
         fx.dly_w++;
-        y += mulq15(x << 1, dmix);
+        y += mulq15(x * 2, dmix);
         wet[i] = y;
     }
     rev_in = chain_reverb(rev_in, wet, n);
@@ -925,7 +929,7 @@ static inline int32_t ins_shape(uint32_t ty, int32_t v, uint32_t sh)
     case IT_FUZZ:
         return v > 0 ? (v > 20000 ? 20000 : v) : softclip(v) >> 1;
     case IT_CRUSH:                                      /* sh: 16 - BITS; to the nearest step */
-        return sh ? ((v + (1 << (sh - 1u))) >> sh) << sh : v;
+        return sh ? ((v + (1 << (sh - 1u))) >> sh) * (1 << sh) : v;
     default:
         return v;
     }
@@ -950,11 +954,11 @@ static __attribute__((noinline)) void ins_drive(ins_t *s, const track_t *t, int3
             s->cnt--;
             y = s->hold;
         } else {
-            s->hp += ((x << 8) - s->hp) >> 8;            /* ~27 Hz low cut (Q8: no offset left by the rounding) */
+            s->hp += (x * 256 - s->hp) >> 8;            /* ~27 Hz low cut (Q8: no offset left by the rounding) */
             v = clamp(x - (s->hp >> 8), -230000, 230000);
             y = ins_shape(ty, ((v >> 3) * g) >> 9, 0);    /* (>> 3 first: 32 bits) */
         }
-        y <<= 4;                                        /* (x16: the low cutoffs' rounding leaves no offset) */
+        y *= 16;                                        /* (x16: the low cutoffs' rounding leaves no offset) */
         v = mulq16(y - s->lp1, (uint32_t)k);             /* TONE / LPF: two one-pole low-passes */
         y = v + s->lp1;
         s->lp1 = y + v;
@@ -964,7 +968,7 @@ static __attribute__((noinline)) void ins_drive(ins_t *s, const track_t *t, int3
         y = (y + 8) >> 4;
         if (!crush) {
             y = (y * lvl) >> 12;                        /* LEVEL */
-            s->dc += ((y << 8) - s->dc) >> 9;           /* DC blocker, ~14 Hz (FUZZ's lopsided halves) */
+            s->dc += (y * 256 - s->dc) >> 9;           /* DC blocker, ~14 Hz (FUZZ's lopsided halves) */
             y -= s->dc >> 8;
         }
         b[i] = pf_mix(x, y, s->w);
@@ -1107,7 +1111,7 @@ static __attribute__((noinline)) void mix_spread(track_t *t, int32_t *b, uint32_
     int32_t xmax = c > dl ? c : dl;
     xmax = 0x7FFFFFFF / ((xmax > r ? xmax : r) | 1);
     for (i = 0; i < n; i++)
-        d[i] = (d[i] << 1) - b[i];                      /* left - right */
+        d[i] = d[i] * 2 - b[i];                      /* left - right */
     slicer_track_sd(t, b, d, n);                        /* (M-Vave-OP1: the SLICER first, then the DRIVE) */
     if (t->p[P_ITYPE] | t->ins_run)
         track_insert(t, b, n);                          /* (the mono sum) */

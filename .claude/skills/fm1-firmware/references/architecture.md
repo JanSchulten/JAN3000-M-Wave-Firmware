@@ -29,6 +29,12 @@ Everything is `static`. Names are short and prefixed by subsystem (`key_`, `seq_
   `panic_req`, `aud_req`, the scenes' `scn.req`); the ISR consumes them at a block start. Plain
   settings the ISR only reads (a parameter, the KEY's roots) may be written directly if a torn read is
   harmless. A UI that reads ISR data structures (the arp's note list, a lane) must tolerate a frame of inconsistency.
+- **A set of values goes over whole** (M-Vave-OP1, tests/torn_test.c): where several words make one set the ISR reads
+  in a block, the main loop builds it in a copy and hands it over in one piece: a request flag the ISR takes once a block
+  (`eqx.req`, dyn.c `dyn_req` for the MASTER's terms, fm6.c's patch generation) when the main loop need not read the
+  result at once; else a copy swapped in with the interrupts off, short (ui.c `preset_load_to`: P_COUNT values, as
+  `fm4_apply`; opstore.c `xtra_fx1`, `xtra_misc`: two words, one). Never the interrupts off around a long loop. Put core.h
+  `ISR_HOOK()` between two of the writes and a case in torn_test.c.
 
 ## Tracks, parameters, the song
 
@@ -244,7 +250,10 @@ in the project extras (`XTRA_V4`) and a page (`GR_KEY`: `key_knob` / `key_poll` 
 - `FELUCCA_CPU2` (core.h, default 1): the four parts render into sums of their own (fx.c `mixsum_t mx[2]`: dry mix, the
   five sends, the part's block, a SHIMMER flag) and share no state while they render, so CPU1 can take some of them
   (`mix_parts2`, `c1_parts`, `mix_split`). Until CPU1 is started (plan step 4) `C1_ON()` is 0: the plain loop renders
-  all four on CPU0, bit for bit as before, and the hand-over code is not in the image.
+  all four on CPU0, bit for bit as before, and the hand-over code is not in the image. `cpu2.c` starts it at power-on
+  (plan step 4; MENU > SYSTEM > 2ND CORE, ON by default: `ui.c PREF_CPU2_OFF` set = OFF, the bit a user or a fallback
+  sets; the first builds' ON bit is kept as saved and not read) and falls back to one core on a failed start, a misread
+  or a fault.
 - A part's render (`mix_part` and everything it calls: `track_render`, the engines, SLICER, DRIVE, EQ, `perf_mute`,
   `perf_throw`, `shimmer_send`) may write only its own state: its `track_t` (`t->spread_on`, `t->esync_k`,
   `t->lfo_wrap`), arrays indexed by its part (`eng_mem`, `sl`, `ins`, `eqa`, `pf.mg`), its copy `[C1_PI(t)]` (`MOD(t)`,

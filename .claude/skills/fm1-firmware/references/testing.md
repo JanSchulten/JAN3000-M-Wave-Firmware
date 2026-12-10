@@ -65,8 +65,35 @@ and confirm it goes red.
 - **Worst case** (`tests/worstcase_test.c`, M-Vave-OP1): the heaviest scene the unit can be asked for, every FX
   on, punch-ins, the health checks of regress.c, the cost per sample, and bit for bit with the second core.
   `WC_NOCLOUD`, `WC_NOHALL`, `WC_NODYN`, `WC_NOSHIM`, `WC_FDBK=n` take a stage out to find a culprit.
-- **UBSan over the render path** (`UBSAN_DSP=1 sh tests/run_tests.sh`): regress, worst case and dual core with
-  every UBSan check on. Opt-in while the Rote Liste of the audio plan is open; then the default.
+- **DAC bounds** (`tests/dac_bounds_test.c`, M-Vave-OP1): the proof that what the DAC gets never leaves its 24-bit
+  word, as a chain of bounds rather than a clamp at the end (the ISR pays for none): the master ends in the soft
+  clip (31588), MASTER and USB LEVEL FIXED only scale down, the click clamps to ±32767, PO's pulse is audio.c's
+  static assert, OUT_SHIFT fits, the scope's int16 copy is exact, and the master's own input stays within the
+  limiter's domain (|mix + wet| ≤ 2^20). The scene is the hardest the unit can be asked for; the master is also fed
+  ±2^20 directly. Anything new after the master in `audio_block` keeps the chain: clamp what it adds, or prove it
+  bounded here. The suite runs it under UBSan too.
+- **UBSan over the render path**: regress, worst case and dual core with every UBSan check on (signed overflow,
+  negative shifts, bounds, float casts), part of the suite (`UBSAN_DSP=0` skips it). The render path has no
+  undefined arithmetic: a signed value is scaled with `* (1 << n)`, never `<< n`; a product that can pass 2^31
+  takes `(int64_t)a * b` (one multiply on the pi32v2); `mulq15`'s contract is in dsp.c.
+- **Torn reads** (`tests/torn_test.c`, M-Vave-OP1): a set of values the main loop writes and the audio ISR reads a block
+  at a time must reach it whole: a preset's parameters (ui.c `preset_load_to`), HOME > MASTER's terms (dyn.c `dyn_poll`,
+  `dyn_req`), FX1's eight and the CHORUS's two from a project's extras (opstore.c `xtra_fx1`, `xtra_misc`). core.h
+  `ISR_HOOK()` is a seam between two of those writes (nothing on the target); the test defines it to run one `mix_block`
+  there, as persistence_test.c runs the ISR inside `fm1_irq_off`, and compares the block with the same block of a run
+  where the set was written whole (OLD, NEW): the block at the seam must be OLD whole, the block after it NEW. Three runs
+  start from the same boot state (`audio_fresh`: the lines, the master, the seeds, the engines' memory) so every block
+  compares bit for bit. A new hand-over gets a seam and a case here; with the writes in place every case went red.
+- **Zipper noise** (`tests/zipper_test.c`, M-Vave-OP1): every engine holds a chord (kits: hits) while one parameter at
+  a time is swept in knob-sized steps every 2.9 ms (a detent, then a flick of 8): LEVEL, PAN, the sends, ATK DEC REL,
+  E0..E7, the DRIVE's MIX A B C TYPE, the chain's globals on ANALOG. At each step a fork keeps the old value; the
+  difference of the two renders jumps at a block boundary when the value steps and not when it glides (flagged over
+  1.5 × its own motion, 1 % of the peak, 8 units; the sends at their bus's input). It prints a table per engine and
+  parameter with the worst jump of each sweep and where; a kind FAILs only if it glides today (the DRIVE's MIX,
+  `SL_SLOPE`), the rest are `note` lines: the work list for the glides (LEVEL, PAN and the sends step today, `fx.c`
+  `mix_part` reads them once a block). `ZIPPER_ENGINE=NAME`, `ZIPPER_PARAM=LABEL`, `VERBOSE=1` (every flagged step),
+  `JOBS=n`. ~10 s on 4 cores. To prove it bites: drop the `SL_SLOPE` clamp on `s->w` in `fx.c track_insert` and the
+  `mix` kind goes red.
 - **Register lint** (`tools/reg_lint.py build/felucca.s`, M-Vave-OP1): the ISR wrappers in `firmware/hal/fm1_isr.S`
   save only psr, rets, reti and r0..r3 around the C bodies, so every function the compiler emits must save in its
   prolog whatever else it writes (r4..r15, the FPU's floats live there too). The lint reads `clang -S` of the image's

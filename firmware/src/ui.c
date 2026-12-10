@@ -96,13 +96,17 @@ _Static_assert(NELEM(ANALOG2_PRESETS) <= 128u && NELEM(VDRUM_PRESETS) <= 128u &&
                                                 * bar (0: AT END, at the end of the scene playing) */
 #define PREF_CLKOUT_OFF (0x80u << 16)          /* M-Vave-OP1: bit 7, no MIDI clock out (0: ON, the default) */
 /* M-Vave-OP1: a fourth byte of MENU flags (ui_prefs2 is full), no engine uses it, saved with the settings; 0 in older
- * settings = the default: bit 0 SYSTEM > 2ND CORE ON (BETA): the second core from the next power-on (cpu2.c); clear =
- * OFF, one core. A byte no build wrote before, so no older setting turns it on (the second core's first builds kept it
- * in ui_prefs2's bit 7, which is CLOCK OUT OFF now: such a unit comes up with one core and MIDI clock off). It turns
- * itself OFF when core 1 misreads or a start with it fails (cpu2.c c1_tell) */
+ * settings = the default (append-only, as ui_prefs): bit 1 SYSTEM > 2ND CORE OFF: one core; clear = ON, the default
+ * since the second core ran stable on a unit: the second core from power-on (cpu2.c). Bit 0 was the first builds'
+ * 2ND CORE ON (BETA) while OFF was the default: read by nothing now, kept as saved, never reused. So a record saved
+ * before this change comes up ON whether or not it has bit 0 (its owner never chose OFF: they only had the default),
+ * and only a record saved with the OFF bit (the user turned it off, or cpu2.c did) runs on one core. (Before ui_prefs3
+ * the first builds kept the bit in ui_prefs2's bit 7, which is CLOCK OUT OFF now: such a unit comes up with MIDI clock
+ * off.) It turns itself OFF when core 1 misreads or a start with it fails (cpu2.c c1_tell) */
 #define ui_prefs3 (favorites.factory[15][25])
 #define PREF_Y 0xFF000000u                     /* (menu_items.c MENU_FLAGS: a bit of ui_prefs3, << 24) */
-#define PREF_CPU2_ON (0x01u << 24)
+#define PREF_CPU2_ON (0x01u << 24)             /* retired: the first builds' ON; no panel control or behaviour */
+#define PREF_CPU2_OFF (0x02u << 24)            /* MENU > SYSTEM > 2ND CORE OFF (cpu2.c c1_set) */
 /* 1.3 (Discussions #112, #134): MENU > DISPLAY > HOME, what the HOME page shows under its four cards: 0 SCOPE (the
  * oscilloscope, as before), 1 TRACKS (the four tracks as rows: ui_graph.c draw_home_tracks), 2 LEVELS (1.5, #134: the
  * rows of TRACKS, and KNOB 1..4 the LEVEL of T1..T4 in place of the engine's four: home_param). A byte of its own no
@@ -1607,11 +1611,17 @@ static int preset_fx(uint32_t i) { return (i >= P_DIST && i <= P_REV) || i == P_
 /* preset pi of the engine the track asked for: the sound only (not the steps, not param_kept); sends: also the
  * preset's sends (or 0 0 28 36; CHO 24 before the serial chain) and the DRIVE OFF, as every load set them before M-Vave-OP1. The preset's old DIST
  * (retired, fx.c track_insert) becomes a SOFT DRIVE of about its gain (DIST d: 1 + d^2 / 2048, DRIVE a: 1 + 3 a^2 /
- * 4096, so a = 0.82 d), at the drives' default TONE and LEVEL */
+ * 4096, so a = 0.82 d), at the drives' default TONE and LEVEL.
+ * The sound is built in a copy and the track takes it in one piece with the interrupts off (a copy of P_COUNT values,
+ * as fm4_apply's; the release of what sounds, panic_req, goes with it): the audio ISR renders every block with the old
+ * sound or the new one, never a block with the old engine values under the new filter and envelope (a click, a burst:
+ * tests/torn_test.c). The main loop reads the track's values at once (the undo copy, motion_rebase, the cards), which a
+ * request the ISR takes at a block's start would make a block stale */
 static void preset_load_to(track_t *t, uint32_t pi, uint32_t sends)
 {
     const engine_t *e = ENGINES[t->eng_req % NENGINES];
-    uint32_t i;
+    int16_t p[P_COUNT];
+    uint32_t i, f;
 #if !FELUCCA_FM4
     if (t->eng_req % NENGINES == ENGI_DIGITAL) {
         fm4_load_preset(t, pi);
@@ -1625,51 +1635,60 @@ static void preset_load_to(track_t *t, uint32_t pi, uint32_t sends)
         return;
     }
     load_begin(t, UNDO_SOUND);
-    panic_req |= (uint8_t)(1u << trk_index(t));       /* MONO/POLY may change: release what sounds */
     t->user = 0;
     if (t == TSEL)
         sync_reload = 1;
     if (!e->npresets) {
+        panic_req |= (uint8_t)(1u << trk_index(t));   /* MONO/POLY may change: release what sounds */
         load_end(t);
         return;
     }
     pi = preset_orig(e, pi % e->npresets);
-    t->preset = (uint8_t)pi;
+    memcpy(p, t->p, sizeof p);
     for (i = 0; i < P_E0; i++)                        /* the rest of the sound to its defaults: a preset */
         if (!param_kept(i) && (sends || !preset_fx(i)))   /* sounds the same after any edit */
-            t->p[i] = TP[i].def;
+            p[i] = TP[i].def;
+    ISR_HOOK();                                       /* (a host test: a block here sees the old sound whole) */
     for (i = 0; i < 8u; i++)
-        t->p[P_E0 + i] = (int16_t)e->presets[pi].e[i];
-    t->p[P_ATK] = e->presets[pi].env[0];
-    t->p[P_DEC] = e->presets[pi].env[1];
-    t->p[P_SUS] = e->presets[pi].env[2];
-    t->p[P_REL] = e->presets[pi].env[3];
-    t->p[P_ED_FLT] = e->presets[pi].fenv;
-    t->p[P_VOICE] = e->presets[pi].mono ? V_LEGATO : V_POLY;   /* mono presets keep the legato feel */
+        p[P_E0 + i] = (int16_t)e->presets[pi].e[i];
+    p[P_ATK] = e->presets[pi].env[0];
+    p[P_DEC] = e->presets[pi].env[1];
+    p[P_SUS] = e->presets[pi].env[2];
+    p[P_REL] = e->presets[pi].env[3];
+    p[P_ED_FLT] = e->presets[pi].fenv;
+    p[P_VOICE] = e->presets[pi].mono ? V_LEGATO : V_POLY;   /* mono presets keep the legato feel */
     if (sends) {   /* the power-on sounds' sends */
         static const uint8_t FX_DEF[4] = {0, 0, 28, 36};   /* (CHO 24 before the serial chain: a SHIMMER on all) */
         const preset_t *pr = &e->presets[pi];
         for (i = 0; i < 4u; i++)
-            t->p[P_DIST + i] = (int16_t)(pr->fx[i] ? pr->fx[i] - 1 : FX_DEF[i]);
-        if (t->p[P_DIST]) {
-            t->p[P_ITYPE] = IT_SOFT;
-            t->p[P_IA] = (int16_t)(t->p[P_DIST] * 13 / 16);
-            t->p[P_DIST] = 0;
+            p[P_DIST + i] = (int16_t)(pr->fx[i] ? pr->fx[i] - 1 : FX_DEF[i]);
+        if (p[P_DIST]) {
+            p[P_ITYPE] = IT_SOFT;
+            p[P_IA] = (int16_t)(p[P_DIST] * 13 / 16);
+            p[P_DIST] = 0;
         }
     }
-    fm6_track_loaded(t);                              /* FM6: the preset's patch (its SLOT) */
-    if (e == &ENG_ANALOG2)                            /* .. ANALOG2: WAVE 2's values (eng_analog2.c) */
-        a2_preset(t, pi);
+    if (e == &ENG_ANALOG2)                            /* ANALOG2: WAVE 2's values (eng_analog2.c) */
+        a2_preset(p, pi);
+    f = motion_guard();                               /* the audio ISR sees the old sound or the new one */
+    memcpy(t->p, p, sizeof p);
+    t->preset = (uint8_t)pi;
+    panic_req |= (uint8_t)(1u << trk_index(t));       /* MONO/POLY may change: release what sounds */
+    motion_unguard(f);
+    fm6_track_loaded(t);                              /* FM6: the preset's patch (its SLOT; fm6_set_patch hands it
+                                                       * over by a generation of its own) */
     load_end(t);
 }
 static void apply_preset_to(track_t *t, uint32_t pi) { preset_load_to(t, pi, 0); }
 
-/* the engine's defaults and its first preset. With the audio IRQ off: the ISR sees the old engine with
- * its values or the new one with its own (voice.c engine_block), never one with the other's */
+/* the engine's defaults and its first preset. The engine asked for and its own values go to the track in one piece
+ * with the interrupts off (eight values): the ISR sees the old engine with its values or the new one with its own
+ * (voice.c engine_block), never one with the other's, which index its tables; the preset comes after it, whole as
+ * well (preset_load_to). Until M-Vave-OP1 the interrupts were off around the whole load, undo and motion included */
 static void set_engine_of(track_t *t, uint32_t ei)
 {
     const engine_t *e;
-    uint32_t i;
+    uint32_t i, f;
     ei = eng_successor(ei % NENGINES);               /* (M-Vave-OP1: a retired engine asked for: its successor) */
     e = ENGINES[ei];
 #if !FELUCCA_FM4
@@ -1679,12 +1698,14 @@ static void set_engine_of(track_t *t, uint32_t ei)
     }
 #endif
     load_begin(t, UNDO_SOUND);
-    fm1_irq_off();
+    f = motion_guard();                              /* (the nestable mask: fm1_irq.h; the preset's own swap below is
+                                                      * guarded too, preset_load_to, so this section holds only the
+                                                      * engine and its eight defaults) */
     t->eng_req = (uint8_t)(ei % NENGINES);
     for (i = 0; i < 8u; i++)
         t->p[P_E0 + i] = e->edit[i].def;
+    motion_unguard(f);
     apply_preset_to(t, 0);
-    fm1_irq_on();
     load_end(t);
 }
 

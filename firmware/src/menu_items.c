@@ -29,11 +29,6 @@ enum { MI_COLOR, MI_STYLE, MI_LARGE, MI_ANIM, MI_LEDS, MI_SCROFF, MI_SCOPE, MI_H
                                                         * DISPLAY, TUNE in AUDIO, MIDI IN in MIDI, INFO in SYSTEM;
                                                         * 1.3: HOME in DISPLAY; 1.5: HELP in SYSTEM) */
 #define MI_VALUES MI_PANEL
-#if FELUCCA_CPU2
-#define MI_TEXT(row) ((row) == MI_CPU2)                /* OFF / ON (BETA): its values as words, not a switch (ui_menu.c) */
-#else
-#define MI_TEXT(row) 0
-#endif
 static int menu_valued(uint32_t row) { return row < MI_VALUES && row != MI_LCLEAR; }   /* (a row with a value) */
 #define MI_PROJECT(row) ((row) == MI_TUNE || (row) == MI_MIDIIN || ((row) >= MI_TOUT1 && (row) <= MI_TOUT4))   /* the
                                                        * project's values (song.g, trk_out), not settings */
@@ -139,7 +134,8 @@ static const menu_flag_t MENU_FLAGS[] = {
     {MI_CLKOUT, PREF_CLKOUT_OFF, {"ON", "OFF"}},       /* M-Vave-OP1: OFF, no MIDI clock out (midi_out.c) */
     {MI_CCOUT, PREF_CC_OUT, {"OFF", "ON"}},            /* M-Vave-OP1: ON, knobs and automation send CCs (midi_out.c) */
 #if FELUCCA_CPU2
-    {MI_CPU2, PREF_CPU2_ON, {"OFF", "ON (BETA)"}},     /* M-Vave-OP1: ON, the second core (cpu2.c, from the next power-on) */
+    {MI_CPU2, PREF_CPU2_OFF, {"ON", "OFF"}},           /* M-Vave-OP1: OFF, one core (cpu2.c, from the next power-on; ON, the
+                                                        * second core, is the default: the bit clear) */
 #endif
 };
 /* SPEAKER EQ (settings.lowcut, fx.c fx_lowcut): an EQ on the master for the small speaker, not a speaker switch
@@ -278,8 +274,8 @@ static void menu_put(uint32_t row, uint32_t v)
         scope_mix = (ui_prefs2 & (PREF_SCOPE_MIX >> 16)) != 0u;
 #if FELUCCA_CPU2
         if (row == MI_CPU2)                            /* (the second core starts at power-on only, cpu2.c; and once
-                                                        * running it stays until the next one) */
-            ui_message(v ? "2ND CORE ON: RESTART" : "2ND CORE OFF: RESTART");
+                                                        * running it stays until the next one; v 1 = OFF, the bit) */
+            ui_message(v ? "2ND CORE OFF: RESTART" : "2ND CORE ON: RESTART");
 #endif
         return;
     }

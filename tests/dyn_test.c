@@ -35,10 +35,25 @@ static void master_rest(void)                         /* the master's state as a
     fx_usb_fixed = 0;
     song.master_q12 = MASTER_FULL;
 }
+/* the ISR's take of the terms dyn_poll handed over (master_block's, on a silent block: the master's state as it was) */
+static void blk(void)
+{
+    static int32_t o[2 * CTL];
+    memset(mix_l, 0, sizeof mix_l);
+    memset(mix_r, 0, sizeof mix_r);
+    memset(wet, 0, sizeof wet);
+    master_block(o, CTL, ~3);
+}
+/* the settings into the ISR's terms: the main loop's pass and the ISR's block, twice (dyn_poll hands over only once the
+ * ISR took the set before: one a pass earlier may still wait) */
 static void set(int16_t comp, int16_t rel, int16_t lim, int16_t gain)
 {
+    uint32_t k;
     dyn_set[DYN_COMP] = comp, dyn_set[DYN_REL] = rel, dyn_set[DYN_LIM] = lim, dyn_set[DYN_GAIN] = gain;
-    dyn_poll();
+    for (k = 0; k < 2u; k++) {
+        dyn_poll();
+        blk();
+    }
 }
 /* a sine of amplitude a at f Hz into the mix, block by block from sample s0 (any sample: the old master's x >> 2 x 4
  * cleared the two lowest bits, master_block's q does) */
@@ -282,18 +297,19 @@ static void test_page(const char *dir)
     ok &= str_eq(cur_page()->title, "MASTER");
     ck("PAGE: HOME, SELECT: MIXER, CLOCK, EQ, MASTER, HOME (and back: MASTER)", ok);
     sig = ui.graph_sig;
-    turn(EN_K1, 10); frame();
+    blk();                                             /* (the power-on set, handed over by the first pass, taken) */
+    turn(EN_K1, 10); frame(); blk();                   /* (the pass hands the terms over, the ISR's block takes them) */
     ok = dyn_set[DYN_COMP] == 10 && ui.graph_sig != sig && dynx.on;
-    turn(EN_K2, -5); frame();
+    turn(EN_K2, -5); frame(); blk();
     ok &= dyn_set[DYN_REL] == 45;
-    turn(EN_K3, 4); frame();
+    turn(EN_K3, 4); frame(); blk();
     ok &= dyn_set[DYN_LIM] == DYN_LIM_DEF + 4 && lim_t == dyn_lim_t(DYN_LIM_DEF + 4);
-    turn(EN_K4, 6); frame();
+    turn(EN_K4, 6); frame(); blk();
     ok &= dyn_set[DYN_GAIN] == 6 && fabs(dynx.mk - 3.0f) < 1e-6;
-    turn(EN_K4, 40); frame();
+    turn(EN_K4, 40); frame(); blk();
     ok &= dyn_set[DYN_GAIN] == DYN_GMAX;
-    turn(EN_K3, -40); frame();
-    ok &= dyn_set[DYN_LIM] == 0;
+    turn(EN_K3, -40); frame(); blk();
+    ok &= dyn_set[DYN_LIM] == 0 && lim_t == dyn_lim_t(0);
     ck("  KNOB 1 COMP, 2 RELEASE, 3 LIMIT, 4 GAIN (to their ends), the audio's terms follow", ok);
     {
         int16_t *vp;

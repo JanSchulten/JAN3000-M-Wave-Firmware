@@ -17,12 +17,29 @@
 #                   SHIMMER, CLOUD, HALL, CHORUS, MASTER COMP, FX TRACKS, punch-ins: the health checks (no clipping,
 #                   no DC, voices within the budget, silence after the stop), the cost per sample printed, and the
 #                   same bit for bit with a thread as the second core (DUALCORE_BREAK must differ).
+# DAC BOUNDS (tests/dac_bounds_test.c, M-Vave-OP1): what the DAC gets never leaves its 24-bit word, as a chain of bounds
+#                   the test drives at the hardest (4 parts of held chords through DRIVE, every send, HALL, the
+#                   compressor at +12 dB, BASS+, the click's downbeat on every block, PO, USB LEVEL FIXED): the master
+#                   ends in the soft clip (31588), the click clamps, PO's pulse is the static assert, OUT_SHIFT fits;
+#                   the master's input within the limiter's domain (2^20); the scope's int16 copy exact; the master
+#                   fed +-2^20 directly. Under UBSan too: a product that wraps on the way is a finding, not a clamp's job.
+# ZIPPER (tests/zipper_test.c, M-Vave-OP1, the audio plan's Phase 1): a parameter turned while a note sounds must not
+#                   step the signal. Every engine with its first preset holds a chord (kits: hits) through mix_block while
+#                   one value at a time is swept a step every 2.9 ms, lowest to highest and back, a detent (1) and a
+#                   flick (8 values) at a time: LEVEL PAN, the sends, ATK DEC REL, E0..E7, the DRIVE's MIX A B C TYPE,
+#                   the chain's globals. At each step a fork keeps the old value; the two renders' difference jumps at a
+#                   block boundary when the value steps, and not when it glides: flagged over 1.5 x the difference's own
+#                   motion, 1 % of the peak and 8 units (sends at their bus's input). A table (engine, parameter, kind,
+#                   the worst jump of each sweep, where). FAIL only for the kinds that glide today (the DRIVE's MIX,
+#                   SL_SLOPE); LEVEL, PAN and the sends step today (fx.c mix_part reads them once a block) and are
+#                   `note` lines with their numbers until they glide, as are cutoff, the macros and the globals.
 # REGISTERS (tools/reg_lint.py on build/felucca.s, M-Vave-OP1): every function of the image saves what it writes
 #                   beyond r0..r3, so the ISR wrappers (hal/fm1_isr.S) that save only psr, rets, reti, r0..r3 are
 #                   sound; the special registers and any sti the ISRs reach are listed.
-# UBSAN_DSP=1       the regression, the worst case and the second core under UBSan with every check on (signed
-#                   overflow, negative shifts, bounds, float casts; ~1 min): red until Phase 1 of the audio plan
-#                   clears the sites (the Rote Liste in the plan); then the default.
+# UBSAN              the regression, the worst case and the second core under UBSan with every check on (signed
+#                   overflow, negative shifts, bounds, float casts; ~1 min; UBSAN_DSP=0 skips it): no undefined
+#                   arithmetic anywhere on the render path (the audio plan, Phase 1: 45 negative shifts became
+#                   multiplications, 6 real 32-bit overflows in DRUM / VDRUM / FM6 got 64-bit products).
 #   voices          the budget of 8, steal fades, MONO / LEGATO / UNISON keep their note, the VOICE cap,
 #                   no hanging notes on any MIDI / key routing.
 # SECOND CORE (tests/dualcore_test.c, tests/c1_host.h; docs/DUALCORE_PLAN.md): a thread plays CPU1 and renders the
@@ -30,7 +47,13 @@
 #                   EQ, SLICER, SPREAD, SHIMMER send, THROW, mutes, the matrix's S&H, ENV SYNC and a PHYS model change,
 #                   bit for bit on one core and on two at every split; the golden renders with the thread
 #                   (regress -DC1_HOST) and in a FELUCCA_CPU2=0 build; DUALCORE_BREAK (the parts' copies put back into
-#                   one) must differ. TSAN=1: the same under ThreadSanitizer (~8 min), no state two parts share.
+#                   one) must differ. The same under ThreadSanitizer (~8 min; TSAN=0 leaves it out), no state two
+#                   parts share.
+# INTERRUPT MASK (tests/irq_test.c, audio plan 1.6): the nestable pair (hal/fm1_irq.h fm1_irq_save / _restore, the
+#                   host's depth count in hostsim.c): an inner section's end leaves the mask on; a project load's and
+#                   an engine change's own nesting; the load's section with the interrupts off a fraction of a half
+#                   buffer's render (the fitting and the patch scans before the mask). Built with the plain pair
+#                   (-DIRQ_OLD_PAIR) the test must fail.
 # ENGINE MEMORY (tests/union_test.c, 1.5): engine switches on a part (every pair and A -> B -> A of the engines that
 #                   share the part's state region, with others), hashed against 1.4's (tests/union_golden.txt).
 # UI renders (tests/ui_render.c): every screen in every palette from the real drawing code: the layout lint (no text
@@ -59,6 +82,11 @@
 #                   editor (MENU_DESC / MENU_SET: every item, clamping, unknown ids, saving, USB SERIAL applied later).
 #                   M-Vave-OP1: a settings save waits for quiet (no voice, no tail in the output) as for STOP, 8 s at
 #                   most; the autosave waits for the tails too.
+# TORN READS (tests/torn_test.c, M-Vave-OP1 audio plan phase 1): sets of values the main loop writes and the audio ISR
+#                   reads a block at a time reach it whole: a preset's parameters (ui.c preset_load_to), HOME > MASTER's
+#                   terms (dyn.c dyn_poll -> dyn_req), FX1's eight and the CHORUS's two from a project's extras
+#                   (opstore.c). The ISR's block run between two of the writes (core.h ISR_HOOK) is the set before,
+#                   whole, the block after it the new set; with the writes in place it was neither (red before the fix).
 # FM6 BANK (tests/fm6bank_test.c, 1.4.1): the voice bank (src/fm6_vbank.c) and its editor commands against simulated NOR:
 #                   written whole and read back, its sectors (0xE7000, staged in the autosave's older copy, nothing else
 #                   touched), a power cut after any programmed byte or in any erase (the old bank or the new one, the
@@ -336,6 +364,12 @@ mkdir -p "$OUT"
 CC="${CC:-cc} -O1 -ffp-contract=off -Wall -Wno-unused-function"
 fail=0
 run() { echo "== $1"; shift; "$@" || fail=1; }
+SAN="-O1 -g -fsanitize=address,undefined -fno-sanitize=signed-integer-overflow,shift,bounds,object-size,pointer-overflow"
+SAN="$SAN -fno-sanitize-recover=undefined -w"
+san_ok() {
+    printf 'int main(void){return 0;}\n' > "$OUT/san_probe.c" &&
+        ${CC%% *} $SAN -o "$OUT/san_probe" "$OUT/san_probe.c" 2>/dev/null && "$OUT/san_probe"
+}   # (the sanitizer runs below; san_ok also gates the UBSan render run)
 # the DSP tests build the audio sources with warnings on (the HAL's register casts and the variables only other
 # files use are host noise)
 HW="-Wall -Wno-unused-function -Wno-unused-variable -Wno-int-to-pointer-cast -Wno-pointer-to-int-cast"
@@ -516,6 +550,8 @@ if [ -f build/gen/felucca_tables.h ]; then
     run "retriggers without a click (ANLG2, LOFI), bit-crushers without DC (SAMPLE, LOFI, NOISE, FX CRUSH)" "$OUT/retrig_test"
     $CC -w -Ibuild/gen -Ifirmware/src -o "$OUT/persistence_test" tests/persistence_test.c -lm
     run "persistence: deferred settings (until STOP and quiet), retry and failed-save rollback" "$OUT/persistence_test"
+    $CC -O1 -w -Ibuild/gen -Ifirmware/src -Itests -o "$OUT/torn_test" tests/torn_test.c -lm
+    run "torn reads: a preset, the MASTER's terms, FX1's and the CHORUS's settings reach the audio ISR whole (a block between two writes)" "$OUT/torn_test"
     $CC -w -Ibuild/gen -Ifirmware/src -o "$OUT/vdisk_test" tests/vdisk_test.c -lm
     run "USB DISK: SCSI over bulk-only, the made-up FAT16 read whole and read back (vdisk_check.py), the .FM1 files" \
         "$OUT/vdisk_test" build/vdisk
@@ -533,6 +569,12 @@ if [ -f build/gen/felucca_tables.h ]; then
     $CC -w -Ibuild/gen -Ifirmware/src -o "$OUT/robust_test" tests/robust_test.c -lm
     run "robustness: crafted sample slots, engine numbers, retained old projects, preset patterns, malformed requests" \
         "$OUT/robust_test"
+    $CC -w -Ibuild/gen -Ifirmware/src -o "$OUT/irq_test" tests/irq_test.c -lm
+    run "interrupt mask (1.6): nested sections, a project load's and an engine change's own nesting, the load's section short" \
+        "$OUT/irq_test"
+    $CC -w -DIRQ_OLD_PAIR -Ibuild/gen -Ifirmware/src -o "$OUT/irq_break" tests/irq_test.c -lm
+    run "interrupt mask: with the plain off / on pair the inner section enables too early, the test sees it (fails)" \
+        sh -c '! "$1" > /dev/null 2>&1' sh "$OUT/irq_break"
     $CC -O2 -w -Ibuild/gen -Ifirmware/src -o "$OUT/mod_test" tests/mod_test.c -lm
     mkdir -p build/mod_demo
     run "modulation matrix: off = bit-identical, the math, MIDI CC1 / CC11 / aftertouch, cost, demos" "$OUT/mod_test" build/mod_demo
@@ -585,7 +627,13 @@ if [ -f build/gen/felucca_tables.h ]; then
     $CC -O2 $HW -Ibuild/gen -Ifirmware/src -Itests -pthread -DDUALCORE_BREAK -o "$OUT/worstcase_break" tests/worstcase_test.c -lm
     run "worst case: the parts' copies put back into one, the test sees it (the renders differ)" \
         sh -c '! "$1" > /dev/null 2>&1' sh "$OUT/worstcase_break"
-    if [ -n "$UBSAN_DSP" ]; then               # UBSAN_DSP=1: the render path with every UBSan check on (see the top)
+    $CC -O2 $HW -Ibuild/gen -Ifirmware/src -Itests -pthread -o "$OUT/dac_bounds_test" tests/dac_bounds_test.c -lm
+    run "DAC bounds: the full mix with the click, PO, USB LEVEL FIXED and the scope never leaves the word (the bounds chain)" \
+        "$OUT/dac_bounds_test"
+    $CC -O2 $HW -Ibuild/gen -Ifirmware/src -Itests -pthread -o "$OUT/zipper_test" tests/zipper_test.c -lm
+    run "zipper: a parameter turned while a note sounds, every engine (LEVEL PAN, the sends, ENV, E0..E7, the DRIVE, the chain): the DRIVE's MIX glides, the rest noted" \
+        "$OUT/zipper_test"
+    if [ "${UBSAN_DSP:-1}" != 0 ] && san_ok; then   # the render path with every UBSan check on (see the top); UBSAN_DSP=0 skips
         UB_CC="cc -O1 -g $HW -Ibuild/gen -Ifirmware/src -Itests -pthread -ffp-contract=off"
         UB_CC="$UB_CC -fsanitize=undefined -fsanitize=float-cast-overflow -fno-sanitize-recover=undefined"
         $UB_CC -o "$OUT/regress_ubsan" tests/regress.c -lm
@@ -594,8 +642,11 @@ if [ -f build/gen/felucca_tables.h ]; then
         run "UBSan over the render path: the worst case (every check on)" "$OUT/worstcase_ubsan"
         $UB_CC -o "$OUT/dualcore_ubsan" tests/dualcore_test.c -lm
         run "UBSan over the render path: the second core (every check on)" "$OUT/dualcore_ubsan"
+        $UB_CC -o "$OUT/dac_bounds_ubsan" tests/dac_bounds_test.c -lm
+        run "UBSan over the render path: the DAC bounds, the master at +-2^20 (every check on)" "$OUT/dac_bounds_ubsan"
     fi
-    if [ -n "$TSAN" ]; then                     # TSAN=1: the same under ThreadSanitizer (~8 min): shared state
+    if [ "${TSAN:-1}" != 0 ]; then              # the same under ThreadSanitizer (7.7 min measured, 4 cores): shared
+        # state between the parts. Part of the suite since the audio plan's 1.7; TSAN=0 leaves it out
         TSAN_CC="cc -O1 -g -w -Ibuild/gen -Ifirmware/src -Itests -fsanitize=thread -pthread"
         $TSAN_CC -o "$OUT/dualcore_tsan" tests/dualcore_test.c -lm
         run "second core under ThreadSanitizer: 4 parts of every preset, mixes" \
@@ -683,12 +734,6 @@ else
 fi
 
 # ASan + UBSan: the stored-data and protocol paths, and short fuzz runs (fixed seeds: the same inputs every run)
-SAN="-O1 -g -fsanitize=address,undefined -fno-sanitize=signed-integer-overflow,shift,bounds,object-size,pointer-overflow"
-SAN="$SAN -fno-sanitize-recover=undefined -w"
-san_ok() {
-    printf 'int main(void){return 0;}\n' > "$OUT/san_probe.c" &&
-        ${CC%% *} $SAN -o "$OUT/san_probe" "$OUT/san_probe.c" 2>/dev/null && "$OUT/san_probe"
-}
 if [ "${SANITIZE:-1}" = 0 ]; then
     echo "== skip the sanitizer runs (SANITIZE=0)"
 elif [ ! -f build/gen/felucca_tables.h ]; then

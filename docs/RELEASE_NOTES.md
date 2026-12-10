@@ -8,6 +8,16 @@ GPL-3.0-only.
 editor, the browser emulator, the offline bounce, USB DISK and the FLUTE / SAX slot files wait in the
 [backlog](BACKLOG.md). Expect rough edges, and please report what you find (GitHub issues).
 
+## Since v0.2 (unreleased, on the audio branches)
+
+- **The second core is on by default.** The FM-1's second CPU renders some of the four parts each block
+  (MENU > SYSTEM > 2ND CORE, ON / OFF, from the next power-on; a scene with eight voices measured 61 % load with it
+  against 75 % without). It was OFF and marked BETA until it had run stable on a unit. A unit that already chose OFF
+  on an earlier build comes up ON once (that build's choice was the default, not a stored OFF); set OFF again in the
+  menu if you want one core. As before, a start that follows a failed one, a misread or a fault of the second core
+  falls back to one core and turns the option OFF with a message (2ND CORE OFF: BAD START, 2ND CORE MISREAD: OFF).
+- The audio profile in the console (`prof`) and the measurement protocol of docs/MESSLAUF_1.md.
+
 ## What's new in v0.2
 
 - **ARP > J-6:** the Roland J-6's 108 phrases (its Phrase List's 9 STYLE x 12 VARIATION), recorded from a real J-6,

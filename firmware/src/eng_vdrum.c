@@ -200,15 +200,15 @@ static int vd_kit_ok(const uint8_t *b)
             return 0;
     return 1;
 }
-static void vd_unpack(uint32_t tr, const uint8_t *b)
+/* the kit a record b loads (vd_kit_load): itself, or the INIT kit for one that is not a kit of this format; vd_own_swap puts it in
+ * (what the ISR reads: a memcpy and the generation), so a project's restore does only that with the interrupts off */
+static const uint8_t *vd_kit_load(const uint8_t *b) { return vd_kit_ok(b) ? b : VD_FACTORY[0]; }
+static void vd_own_swap(uint32_t tr, const uint8_t *kit)
 {
-    if (vd_kit_ok(b)) {
-        memcpy(vd_own[tr % NTRK], b, VK_SIZE);
-        vd_kgen[tr % NTRK]++;
-    } else {
-        vd_own_reset(tr);
-    }
+    memcpy(vd_own[tr % NTRK], kit, VK_SIZE);
+    vd_kgen[tr % NTRK]++;
 }
+static void vd_unpack(uint32_t tr, const uint8_t *b) { vd_own_swap(tr, vd_kit_load(b)); }
 
 /* the GM note -> its part (0..5) and, for part 6, the note's pitch from the low tom (45) */
 static const uint8_t VD_PART_OF[47] = {
@@ -392,7 +392,7 @@ static __attribute__((noinline)) int vd_layer_ctl(vd_part_t *P, vd_layer_t *L, c
     *p16 = clamp(12 * 16 + (int32_t)(b[VK_LPIT] & 127u) * 108 * 16 / 127 + poff + md, 0, 2047);
     g = (int32_t)(lv * lv * 2u);                 /* LVL, square law (Q15) */
     *g0 = mulq15(g, e0 >> 9) << 8;               /* (the level at the block's start, Q23) */
-    *gd = ((mulq15(g, L->env >> 9) << 8) - *g0) >> CTL_LOG2;   /* .. to its end's, Q23 a sample */
+    *gd = (mulq15(g, L->env >> 9) * 256 - *g0) >> CTL_LOG2;   /* .. to its end's, Q23 a sample */
     return 1;
 }
 
@@ -465,21 +465,22 @@ static void vd_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const vm
         dk = (int32_t)((19661u << 15) / (uint32_t)softclip((19661 * dg) >> 12));
     }
     acc = 32768 + ((p[P_E6] * v->vel * v->vel) >> 6);  /* ACC: up to +3.5 dB at full velocity (Q15) */
-    gain = mulq15((B[VK_PGAIN] & 127) * (B[VK_PGAIN] & 127) * 105 >> 5, acc) >> 3;   /* (Q12: o x gain fits) */
-    send = mulq15((B[VK_PSEND] & 127) * (B[VK_PSEND] & 127) * 105 >> 5, acc) >> 3;
+    gain = (int32_t)(((int64_t)((B[VK_PGAIN] & 127) * (B[VK_PGAIN] & 127) * 105 >> 5) * acc) >> 18);   /* (Q12: o x gain fits;
+                                                          * the Q15 product of GAIN^2 and ACC passes 2^31 at the top: 64 bits) */
+    send = (int32_t)(((int64_t)((B[VK_PSEND] & 127) * (B[VK_PSEND] & 127) * 105 >> 5) * acc) >> 18);
     if (send)
         M->fed = 1;
     for (i = 0; i < n; i++) {
         int32_t s = y[i], o;
         if (sh)                                      /* (rounded: a floor would add half a step of DC) */
-            s = ((s + (1 << (sh - 1))) >> sh) << sh;
+            s = ((s + (1 << (sh - 1))) >> sh) * (1 << sh);
         if (fg > 4096) {                             /* a triangle fold: identity inside +-1, reflected outside */
             uint32_t u = (uint32_t)(((s * fg) >> 12) + 32768) & 0x1FFFFu;
             s = u < 65536u ? (int32_t)u - 32768 : 98303 - (int32_t)u;
         }
         if (dg)
             s = (softclip((s * dg) >> 12) * dk) >> 15;
-        o = voice_amp(soft_knee(s, 24000), m, i) << 1;
+        o = voice_amp(soft_knee(s, 24000), m, i) * 2;
         out[i] += (o * gain) >> 12;
         M->in[i] += (o * send) >> 13;
     }

@@ -58,7 +58,7 @@ FM1_FPU static inline float acid_exp2(float x)
     union { float f; int32_t i; } u;
     float fl = (float)(int32_t)(x < 0.0f ? x - 1.0f : x), f = x - fl;
     u.f = 1.0f + f * (0.6951786f + f * (0.2261868f + f * 0.0786268f));
-    u.i += (int32_t)fl << 23;
+    u.i += (int32_t)fl * (1 << 23);
     return u.f;
 }
 /* a soft clip (tanh's shape to 3, then 1): the ladder's feedback, the drive */
@@ -188,7 +188,7 @@ static void acid_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const 
     v->ph[0] = ph;
     acid_model(t, v, a, n, m, acid_osc, acid_o);
     for (i = 0; i < n; i++)
-        out[i] += voice_amp(acid_o[i], m, i) << 1;
+        out[i] += voice_amp(acid_o[i], m, i) * 2;
 }
 
 /* {WAVE TUNE CUT RES, ENV DEC ACC DIST}; the ADSR does nothing (the engine's own level), MONO: LEGATO */

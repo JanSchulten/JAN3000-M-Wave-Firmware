@@ -5,10 +5,11 @@ Hauptschleife, alles nacheinander). Andere FM-1-Firmwares nutzen CPU1 schon auf 
 wir das übernehmen: was es bringt, was dafür im Code geändert werden muss, in welcher Reihenfolge und mit welchen Risiken.
 
 **Fortschritt:** Schritt 1 bis 4 (Abschnitt 5) sind im Code: die Parts teilen beim Rendern nichts mehr (Schritt 2), die
-Hardware-Schicht für CPU1 ist eingebaut (Schritt 3) und MENU > SYSTEM > 2ND CORE startet sie beim Einschalten (Schritt 4,
-Standard OFF). **Auf einem Gerät ist noch nichts davon gelaufen:** Schritt 5 (Gerätetest) steht aus. Was genau geändert
-wurde: 3.3 (Spalte „Umgesetzt“), Tests: 3.4, Zahlen: Abschnitt 4, Schritt 3 und 4: Abschnitt 9, die Entscheidungen:
-Abschnitt 8.
+Hardware-Schicht für CPU1 ist eingebaut (Schritt 3) und MENU > SYSTEM > 2ND CORE startet sie beim Einschalten (Schritt 4).
+Der erste Gerätetest (Abschnitt 9) ist gelaufen und der zweite Kern läuft auf dem Gerät stabil; **seit Phase 1 des
+Audio-Plans (2026-12) ist 2ND CORE ab Werk ON** (OFF im Menü schaltet ihn ab; der Fallback auf einen Kern bei einem
+gescheiterten Start oder Lesefehler ist unverändert). Was genau geändert wurde: 3.3 (Spalte „Umgesetzt“), Tests: 3.4,
+Zahlen: Abschnitt 4, Schritt 3 und 4 und der Gerätetest: Abschnitt 9, die Entscheidungen: Abschnitt 8.
 
 ## 1. Was es schon gibt
 
@@ -136,7 +137,7 @@ Unsere Plaits-Engines rechnen mit der FPU (`FM1_FPU`). Ob die FPU auf CPU1 genau
 ### 3.7 Menü, Anzeige, Speicher
 
 - MENU > SYSTEM > 2ND CORE: OFF (Standard) / ON (BETA), wirkt ab dem nächsten Einschalten. Neues, nie benutztes Bit in
-  den Settings (append-only).
+  den Settings (append-only). *Seit 2026-12 ON ab Werk, Abschnitt 9.*
 - INFO: Status (an / aus / warum aus), Last von CPU1, Stack-Tiefe; dieselben Werte in der Konsole (`cpu2*`).
 - Stellt sich CPU1 wegen Lesefehlern ab: einmal eine Meldung, Option auf OFF gespeichert.
 - Alles neu Angezeigte in `graph_signature()`.
@@ -173,7 +174,8 @@ Ursprüngliche Schätzung (Zahlen vom 2026-10-27):
 2. **Parts unabhängig machen** (3.3) mit dem Host-Test (3.4), **ohne** CPU1: die Firmware rendert noch mit einem Kern,
    nur die Struktur ist zweikernfähig. Bitgleich, Suite grün. Kann allein ausgeliefert werden. *Erledigt (2026-11-02).*
 3. **HAL und Build** (3.1), noch ohne Start: baut, Budgets passen, `.c1_text` geprüft.
-4. **Start, Halten, Aufteilung** (3.2, 3.5), Menü und INFO (3.7), FPU-Maske (3.6). Standard OFF.
+4. **Start, Halten, Aufteilung** (3.2, 3.5), Menü und INFO (3.7), FPU-Maske (3.6). Standard OFF bis zum Gerätetest,
+   seit 2026-12 Standard ON (Abschnitt 9).
 5. **Gerätetest** nur mit Zustimmung, möglichst mit Wiederherstellungshardware (XIAO RP2040, Flash-Backup):
    Einschalten mit OFF (darf sich nichts ändern), dann ON; Lastszenen messen; 10 Minuten Volllast; Projekt speichern,
    Settings, USB DISK, Update mit CPU1 an; alle Reset-Wege. Ergebnisse in `CHECKLISTE.md`.
@@ -192,7 +194,8 @@ Ursprüngliche Schätzung (Zahlen vom 2026-10-27):
 
 - **Geräte mit Lesefehlern auf CPU1:** abgefangen (Prüfwort, Abschalten, Option OFF), aber auf solchen Geräten bringt
   es nichts.
-- **Boot-Pfad:** ein Fehler beim Start kann das Gerät unbrauchbar machen. Abgesichert durch Standard OFF, Start erst
+- **Boot-Pfad:** ein Fehler beim Start kann das Gerät unbrauchbar machen. Abgesichert durch Standard OFF (bis zum
+  Gerätetest; seit 2026-12 ON, und ein Start nach einem gescheiterten läuft mit einem Kern und stellt OFF), Start erst
   nach dem Boot-Guard-Fenster, Fallback statt Neustart, Halten vor jedem Reset; trotzdem nur mit Wiederherstellung.
 - **Flash:** ein Auftrag läuft aus dem XIP. CPU0 darf den Flash nur abschalten, wenn kein Auftrag offen ist; das ist
   gegeben, solange der Render auf seinen Auftrag wartet, bevor die ISR zurückkehrt. Beim Gerätetest gezielt prüfen.
@@ -232,8 +235,15 @@ CPU1-Fehler mit einem Kern weiter; (3) Wiederherstellungshardware ist vorhanden.
   müsste sonst gespeichert werden, und der Boot-Guard fängt den schlimmsten Fall ab (siehe Start). Konsole: `cpu2_fpu`.
 - **Fehler im Betrieb:** Lesefehler, Fault, verspäteter Auftrag oder keine Antwort: CPU1 wird gehalten, CPU0 rendert
   allein weiter, bis zum Ausschalten gesperrt; `c1_poll` stellt die Option auf OFF und meldet „2ND CORE MISREAD: OFF“.
-- **Menü:** MENU > SYSTEM > 2ND CORE, OFF / ON (BETA), Bit 0 von `ui_prefs3` (`[15][25]`; die ersten Builds nahmen Bit 7
-  von `ui_prefs2`, das ist seit MIDI OUT CLOCK OUT OFF), Editor-Id 33 (nach MIDI OUTs 27..32); wirkt ab dem nächsten
+- **Menü:** MENU > SYSTEM > 2ND CORE, ON / OFF als Schalter wie die anderen Zeilen, **ON ab Werk** (seit 2026-12,
+  Phase 1 des Audio-Plans; davor OFF / ON (BETA) als Text). Gespeichert als Bit 1 von `ui_prefs3` (`[15][25]`,
+  gesetzt = OFF, `PREF_CPU2_OFF`); Bit 0 war das ON der ersten Builds (gesetzt = ON, solange OFF Standard war) und wird
+  nicht mehr gelesen, bleibt aber gespeichert und wird nie neu belegt (append-only, wie alle Setting-Bits: 0 = Standard).
+  Migration: keine Umrechnung nötig. Ein Gerät ohne gespeicherte Settings, eines mit einem Datensatz von vor dieser
+  Änderung mit Bit 0 und eines ohne Bit 0 starten alle mit zwei Kernen (wer Bit 0 nicht gesetzt hatte, hatte nur den
+  alten Standard, nie OFF gewählt); nur ein Datensatz mit Bit 1 (OFF im Menü gewählt, oder `cpu2.c` hat abgeschaltet)
+  läuft mit einem Kern. (Die allerersten Builds nahmen Bit 7 von `ui_prefs2`, das ist seit MIDI OUT CLOCK OUT OFF.)
+  Editor-Id 33 (nach MIDI OUTs 27..32), Wert 0 ON, 1 OFF; wirkt ab dem nächsten
   Einschalten. INFO: die CPU-Zeile heißt „CPU 1+2“, solange CPU1 mitrendert. Konsole: `cpu2_set`, `cpu2`,
   `cpu2_gave_up`, `cpu2_bad`, `cpu2_fpu`, `cpu2_blocks`, `cpu2_stack`. (Last von CPU1 und Stack-Tiefe stehen nur in der
   Konsole, nicht in INFO.)
@@ -265,4 +275,15 @@ CPU1-Fehler mit einem Kern weiter; (3) Wiederherstellungshardware ist vorhanden.
   bis 75 % Last weitere Stimmen zu); nicht nachgemessen, ob mit ON mehr Stimmen klingen.
 - Noch offen aus der Liste oben: Dauerlauf unter Volllast, Speichern und Laden mit ON, die Reset-Wege, der
   Klangvergleich, die Konsolenwerte (`cpu2_fpu`, `cpu2_bad`, `cpu2_stack`).
+
+### Standard ON (2026-12, Phase 1 des Audio-Plans, Branch `claude/audio-correct-cpu2`)
+
+Der zweite Kern lief auf dem Gerät stabil, darum ist 2ND CORE jetzt ab Werk ON (Menü-Details und Migration: oben
+unter „Menü“). Unverändert: der Start nur mit ON und nie nach einem gescheiterten Start (dann ein Kern, Option OFF,
+„2ND CORE OFF: BAD START“), die FPU-Probe auf CPU1 beim Start (bis sie stimmt, bleiben die FPU-Parts auf CPU0), Lesefehler
+oder Fault im Betrieb (Fallback, Option OFF, „2ND CORE MISREAD: OFF“). Neu dadurch: ein Absturz in den ersten 30 s aus
+**irgendeinem** Grund stellt beim nächsten Start 2ND CORE auf OFF (gespeichert); im Menü wieder ON versucht es beim
+übernächsten Start erneut. Host-Tests: `ui_test` (Standard, Zeile, Speichern: kein Datensatz / alter mit und ohne Bit 0
+= ON, Bit 1 = OFF, Round-Trip), `settings_test` (das Byte bleibt wie gespeichert), `editor_test` (Id 33: ON / OFF, 0 ON).
+Die Golden-Hashes (`tests/golden.txt`) sind unverändert: der Host-Harness entscheidet die Aufteilung selbst.
 

@@ -163,16 +163,27 @@ static void fm6_pack(const uint8_t *v, uint8_t *b)
 }
 
 /* ---------------------------------------------------- the track's patch --- */
-/* track tr's patch = v (155 bytes, sanitized). Main loop: the ISR takes it at its next block */
-static void fm6_set_patch(uint32_t tr, const uint8_t *v)
+/* track tr's patch = v (155 bytes, sanitized). Main loop: the ISR takes it at its next block. In two steps, so a
+ * project's restore (project.c) can prepare the four patches with the interrupts on and swap them in with them off:
+ * fm6_patch_prepare: s (FP_SIZE + 1) = v sanitized (not in place: fm6_sync must never copy an unsanitized byte);
+ * fm6_patch_swap: s into the track's patch, the generation up (what the ISR reads: a memcpy and a store) */
+static void fm6_patch_prepare(const uint8_t *v, uint8_t *s)
 {
-    uint8_t s[FP_SIZE + 1u];
-    tr %= NTRK;
     memcpy(s, v, FP_SIZE);
-    fm6_sanitize(s);                                /* not in place: fm6_sync must never copy an unsanitized byte */
+    fm6_sanitize(s);
+}
+static void fm6_patch_swap(uint32_t tr, const uint8_t *s)
+{
+    tr %= NTRK;
     memcpy(fm6_patch[tr], s, FP_SIZE + 1u);
     RING_PUBLISH();
     fm6_pgen[tr]++;
+}
+static void fm6_set_patch(uint32_t tr, const uint8_t *v)
+{
+    uint8_t s[FP_SIZE + 1u];
+    fm6_patch_prepare(v, s);
+    fm6_patch_swap(tr, s);
 }
 
 /* SLOT value s < FM6_NFACTORY: that factory patch into track tr; a bank slot: its voice (0 = loaded; 1 = the bank
@@ -196,6 +207,20 @@ static int fm6_load_slot(uint32_t tr, uint32_t s)
 /* track tr's patch was just put in as its own (a project, a user preset, the editor, a conversion): an FM6 track's
  * SLOT shows the factory patch it equals unchanged (F n; the SLOT it had first), else OWN; nothing reloads over it
  * (fm6_poll) */
+/* the SLOT an FM6 track with patch (sanitized) and SLOT s shows: the factory patch it equals unchanged (looked for
+ * from s on), else OWN. The scan (FM6_NFACTORY unpacks and compares), so a project's restore runs it with the
+ * interrupts on (project.c) */
+static int32_t fm6_adopt_slot(int32_t s, const uint8_t *patch)
+{
+    uint8_t v[FP_SIZE + 1u];
+    uint32_t k, f = s >= 0 && s < (int32_t)FM6_NFACTORY ? (uint32_t)s : 0u;
+    for (k = 0; k < FM6_NFACTORY; k++) {
+        fm6_unpack(FM6_FACTORY[(f + k) % FM6_NFACTORY], v);
+        if (!memcmp(v, patch, FP_SIZE))
+            break;
+    }
+    return k < FM6_NFACTORY ? (int32_t)((f + k) % FM6_NFACTORY) : (int32_t)FM6_OWN;
+}
 static void fm6_adopt(uint32_t tr)
 {
     track_t *t = &trk[tr % NTRK];
@@ -203,14 +228,7 @@ static void fm6_adopt(uint32_t tr)
     tr %= NTRK;
     fm6_own_ok &= (uint8_t)~(1u << tr);
     if (t->eng_req == ENGI_FM6) {
-        uint8_t v[FP_SIZE + 1u];
-        uint32_t k, f = s >= 0 && s < (int32_t)FM6_NFACTORY ? (uint32_t)s : 0u;
-        for (k = 0; k < FM6_NFACTORY; k++) {
-            fm6_unpack(FM6_FACTORY[(f + k) % FM6_NFACTORY], v);
-            if (!memcmp(v, fm6_patch[tr], FP_SIZE))
-                break;
-        }
-        s = k < FM6_NFACTORY ? (int32_t)((f + k) % FM6_NFACTORY) : (int32_t)FM6_OWN;
+        s = fm6_adopt_slot(s, fm6_patch[tr]);
         t->p[P_E7] = (int16_t)s;
     }
     fm6_slot[tr] = (uint8_t)s;
@@ -381,7 +399,7 @@ static void fm6_render(track_t *t, voice_t *v, int32_t *out, uint32_t len, const
     lf = fm6_note_logfreq(m->pitch16 + (p[FP_TRNSP] - 24) * 16, m->fine);
     fb = clamp(fm6_eff[tr].fb + ((m->shape - (64 << 8)) >> 11), 0, 7);
     lvl = clamp(t->p[P_E2], -64, 63) * 24 + clamp(m->cutoff >> 8, -150, 150) * 16;   /* microsteps */
-    if (!fm6_note_compute(n, p, bus, fm6_lfo_v[tr], fm6_lfo_d[tr], lf, fm6_eff[tr].alg, fb, fm6_eff[tr].dt, lvl << 16))
+    if (!fm6_note_compute(n, p, bus, fm6_lfo_v[tr], fm6_lfo_d[tr], lf, fm6_eff[tr].alg, fb, fm6_eff[tr].dt, lvl * 65536))
         return;                                         /* every carrier below the threshold */
     /* the voice's amplitude ramp x VOICE_FS (one carrier at full: VOICE_FS / 2), six voices in unison ~ one */
     k = t->p[P_VOICE] == V_UNISON ? VOICE_FS * 2 / 5 : VOICE_FS;

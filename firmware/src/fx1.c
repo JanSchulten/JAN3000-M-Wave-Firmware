@@ -166,8 +166,8 @@ static __attribute__((noinline)) void cloud_render(const int32_t *in, int32_t *o
                 g->on = 0;
         }
         y = mulq16(m, (uint32_t)gain << 1);       /* (the line's level: half the send's; up to CL_NG x a full one) */
-        out[i] += mulq16(m << 1, (uint32_t)gm << 1);
-        cld.sd[i] = mulq16(s << 1, (uint32_t)gm << 1);
+        out[i] += mulq16(m * 2, (uint32_t)gm << 1);
+        cld.sd[i] = mulq16(s * 2, (uint32_t)gm << 1);
         if (!frozen) {                           /* the send in, and the cloud itself back (FDBK), softened */
             cld.lp += (mulq16(y, (uint32_t)fbk << 1) - cld.lp) >> 2;
             dly_buf[fx.dly_w & (DLY_LEN - 1u)] = (int16_t)clamp((in[i] >> 1) + cld.lp, -32768, 32767);

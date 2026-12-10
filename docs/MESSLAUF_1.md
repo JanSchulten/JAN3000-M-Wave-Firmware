@@ -41,7 +41,8 @@ Bitte die Konsolenausgabe als Text kopieren (nicht abtippen) und mir mit der Num
 
 ### 1. Leerlauf
 
-- [ ] Gerät frisch gestartet, nichts gedrückt, 2ND CORE wie eingestellt (ab Werk OFF). `status`, dann `prof`,
+- [ ] Gerät frisch gestartet, nichts gedrückt, 2ND CORE wie eingestellt (ab Werk OFF auf `claude/audio-measure`; seit
+      Phase 1, `claude/audio-correct-cpu2`, ab Werk ON). `status`, dann `prof`,
       30 s warten, `prof`.
 
 ### 2. Eine Engine, 8 Töne (die Tabelle aus CHECKLISTE.md, Abschnitt 4)
@@ -62,7 +63,7 @@ VDRUM; REVERB SHIMMER, DELAY CLOUD (FDBK 60), CHORUS FLANGER mit FDBK, INSERT an
 dazu FX halten und Punch-ins drücken, KEY live wechseln, am Ende einen großen Akkord auf allen Spuren.
 
 - [ ] **2ND CORE OFF**: `prof`, 5 Minuten spielen, `prof`, `status`.
-- [ ] **2ND CORE ON (BETA)** (MENU > SYSTEM, dann neu starten): dasselbe, `prof`, 5 Minuten, `prof`, `status`.
+- [ ] **2ND CORE ON** (MENU > SYSTEM, dann neu starten): dasselbe, `prof`, 5 Minuten, `prof`, `status`.
 - [ ] Knackt es, fallen Töne weg (`voices_shed` steigt), hakt das Display? Welche Kombination löst es aus?
 
 ### 4. Automation über MIDI-CC (ein Pfad, den der Register-Lint markiert hat)

@@ -6,8 +6,10 @@
  * sound down without changing how it is squeezed (until HOME > MASTER the knob came first: turned down, the limiter
  * hardly worked). USB audio takes the master after the knob as before (USB LEVEL FIXED: before it, audio.c).
  * The settings (params.c dyn_set: COMP RELEASE LIMIT GAIN, the project's) are the main loop's; dyn_poll turns what
- * changed into the ISR's terms (dynx: a few floats and lim_t, written in place: a block that reads half old, half new
- * terms plays a mix of two settings a knob step apart, harmless).
+ * changed into the ISR's terms (a few floats and the limiter's threshold) and hands them over as eq.c hands the EQ's
+ * coefficients: written into dynn while dyn_req is 0, the ISR takes the set whole at the master's start (master_block:
+ * dynx, lim_t) and clears the request. Until M-Vave-OP1 they were written in place: a block could read a project's
+ * terms half old, half new (a GAIN of +12 dB under the threshold of before: a burst; tests/torn_test.c).
  * The compressor: feed-forward, the stereo pair linked, its detector the block's peak (after SPEAKER EQ, before its own
  * gain) in dBFS, a soft knee 6 dB wide, threshold and ratio both from COMP (0 %: none; 50 %: -12 dB at 3.5:1; 100 %:
  * -24 dB at 6:1), the gain reduction smoothed in dB (the attack while it grows, the release while it shrinks: RELEASE
@@ -20,11 +22,15 @@
  * envelope (dyn_lim_pk) since the UI took them last; the UI turns them into dB and starts them again. */
 #define DYN_BLOCK_S (CTL / 44117.647f)                 /* a block's time, s (audio.c: 24 MHz / 544 a frame) */
 #define DYN_KNEE 3.0f                                  /* half the knee, dB */
-static volatile struct {                               /* main: the settings as the ISR uses them (dyn_poll) */
+typedef struct {                                       /* the settings in the ISR's terms */
     float thr, slope, att, rel, mk;                    /* threshold dBFS, 1 / ratio - 1, the smoothing a block (attack,
                                                         * release), GAIN in dB */
+    int32_t lim;                                       /* LIMIT's threshold (fx.c lim_t) */
     uint8_t on;                                        /* COMP or GAIN not 0: master_dyn */
-} dynx;
+} dyn_terms_t;
+static dyn_terms_t dynx;                               /* the ISR's: what the master runs with */
+static volatile dyn_terms_t dynn;                      /* main: the next set (dyn_poll), written while dyn_req is 0 */
+static volatile uint8_t dyn_req;                       /* main: dynn waits; ISR: taken (0) */
 static struct {                                        /* the ISR's */
     float grs, g;                                      /* the reduction, smoothed (dB <= 0); the gain the block ended on */
     int32_t pk;                                        /* the peak of the block before */
@@ -74,22 +80,29 @@ FM1_FPU static void dyn_poll(void)
     }
     if (!memcmp(dyn_was, dyn_set, sizeof dyn_was))
         return;
+    if (dyn_req)
+        return;                                        /* (the ISR has not taken the last set: next pass) */
     memcpy(dyn_was, dyn_set, sizeof dyn_was);
     c = (float)clamp(dyn_set[DYN_COMP], 0, 100);
     rel = (float)dyn_rel_ms(dyn_set[DYN_REL]);
-    dynx.thr = -0.24f * c;
-    dynx.slope = 1.0f / (1.0f + 0.05f * c) - 1.0f;
-    dynx.att = dyn_coef(rel / 20.0f);
-    dynx.rel = dyn_coef(rel);
-    dynx.mk = 0.5f * (float)clamp(dyn_set[DYN_GAIN], 0, DYN_GMAX);
-    lim_t = dyn_lim_t(dyn_set[DYN_LIM]);
-    dynx.on = dyn_set[DYN_COMP] > 0 || dyn_set[DYN_GAIN] > 0;
+    dynn.thr = -0.24f * c;
+    dynn.slope = 1.0f / (1.0f + 0.05f * c) - 1.0f;
+    dynn.att = dyn_coef(rel / 20.0f);
+    ISR_HOOK();                                        /* (a host test: a block here runs with the terms before) */
+    dynn.rel = dyn_coef(rel);
+    dynn.mk = 0.5f * (float)clamp(dyn_set[DYN_GAIN], 0, DYN_GMAX);
+    dynn.lim = dyn_lim_t(dyn_set[DYN_LIM]);
+    dynn.on = dyn_set[DYN_COMP] > 0 || dyn_set[DYN_GAIN] > 0;
+    RING_PUBLISH();                                    /* (the set written before the flag) */
+    dyn_req = 1;
 }
 /* power-on (and the host tests): the settings as a new project's, nothing handed over yet */
 static void dyn_power_on(void)
 {
     dyn_defaults();
-    memset((void *)&dynx, 0, sizeof dynx);
+    memset(&dynx, 0, sizeof dynx);
+    memset((void *)&dynn, 0, sizeof dynn);
+    dyn_req = 0;
     dyna.grs = 0.0f;
     dyna.g = 1.0f;
     dyna.pk = 0;
@@ -142,6 +155,11 @@ static void master_block(int32_t *out, uint32_t n, int32_t q)
 {
     uint32_t i;
     int32_t post = fx_usb_fixed ? MASTER_FULL : (int32_t)song.master_q12;
+    if (dyn_req) {                                     /* a set waiting (dyn_poll): taken whole, once a block */
+        memcpy(&dynx, (const void *)&dynn, sizeof dynx);
+        lim_t = dynx.lim;
+        dyn_req = 0;
+    }
     if (dynx.on) {
         master_dyn(out, n, post, q);
     } else {
