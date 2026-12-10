@@ -37,8 +37,8 @@ static const uint8_t ED_MENU[][2] = {
     {MI_TOUT1, 29}, {MI_TOUT2, 30}, {MI_TOUT3, 31}, {MI_TOUT4, 32},   /* M-Vave-OP1: T1..T4 OUT BOTH / MIDI / FM-1, MIDI:
                                                        * the project's (MI_PROJECT), as MIDI IN */
 #if FELUCCA_CPU2
-    {MI_CPU2, 33},                                     /* M-Vave-OP1: 2ND CORE OFF / ON (BETA), SYSTEM, from the next
-                                                        * power-on (a FELUCCA_CPU2=0 build: 0..32) */
+    {MI_CPU2, 33},                                     /* M-Vave-OP1: 2ND CORE ON / OFF (0 ON, the default), SYSTEM, from
+                                                        * the next power-on (a FELUCCA_CPU2=0 build: 0..32) */
 #endif
 };
 #define ED_MENU_N NELEM(ED_MENU)

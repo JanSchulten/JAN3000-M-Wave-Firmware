@@ -170,6 +170,21 @@ int main(void)
         q = p; settings_export(&q); assert(q.favorites.factory[15][30] == (128u | 64u | 1u));
         p = original; assert(settings_import(&p, sizeof p) == 1);
     }
+    {   /* M-Vave-OP1 2ND CORE (ui.c PREF_CPU2_OFF, bit 1 of MENU's fourth flag byte, favorites.factory[15][25]): clear in
+         * every older record = ON, the default; set = OFF; bit 0 (the first builds' ON) is kept as saved, never read;
+         * nothing to migrate, so a round trip and importing twice change nothing */
+        persist_t q;
+        uint32_t b;
+        p = original; p.magic = 0x50455233u;
+        assert(settings_import(&p, sizeof p - sizeof p.favorites) == 2 && favorites.factory[15][25] == 0u);
+        for (b = 0; b < 4u; b++) {
+            p = original; p.favorites.factory[15][25] = (uint8_t)b;
+            assert(settings_import(&p, sizeof p) == 1 && favorites.factory[15][25] == b && p.favorites.factory[15][25] == b);
+            q = p; assert(settings_import(&q, sizeof q) == 1 && !memcmp(&q, &p, sizeof q));
+            settings_export(&q); assert(q.favorites.factory[15][25] == b);
+        }
+        p = original; assert(settings_import(&p, sizeof p) == 1);
+    }
     {   /* 1.2 the FX layer's key map (ui_layer.c fx_keys, favorites.factory[15][14..23], 16 x 5 bits, 0 = the key's
          * default): 0 in every older record; any bytes kept as saved (codes of a later firmware too), the bytes around
          * them untouched; twice the same */

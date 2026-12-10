@@ -51,8 +51,8 @@ SDK_SHA256 = {
 }
 
 # FELUCCA_CPU2 (firmware/src/felucca.c), unset or 1, the default: the second core is built in, its entry and stack
-# (firmware/hal/fm1_cpu1.S) linked and its waiting loop (.c1_text) checked; MENU > SYSTEM > 2ND CORE starts it (OFF by
-# default: one core). FELUCCA_CPU2=0: none of it is built
+# (firmware/hal/fm1_cpu1.S) linked and its waiting loop (.c1_text) checked; MENU > SYSTEM > 2ND CORE starts it (ON by
+# default; OFF: one core). FELUCCA_CPU2=0: none of it is built
 CPU2 = os.environ.get("FELUCCA_CPU2") != "0"
 
 PRODUCT = "FM-1_953"                # package identity (M-Vave-OP1: JAN3000's own from v0.2; v0.1 and earlier

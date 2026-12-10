@@ -9047,8 +9047,9 @@ static int help_fits(const char *s)
     if (!ok || w > 224) printf("  help: \"%s\" %u hints, %d px of 224\n", s, n, w);
     return ok && w <= 224;
 }
-/* M-Vave-OP1, the second core (docs/DUALCORE_PLAN.md step 4): MENU > SYSTEM > 2ND CORE, OFF by default, a bit of
- * its own, its values as words; what a start does about it and how it turns itself OFF (cpu2.c) */
+/* M-Vave-OP1, the second core (docs/DUALCORE_PLAN.md step 4): MENU > SYSTEM > 2ND CORE, ON by default (a bit of its
+ * own, set = OFF; the first builds' ON bit no longer read), an ON / OFF switch like the other rows; what a start does
+ * about it and how it turns itself OFF (cpu2.c) */
 #if FELUCCA_CPU2
 #include "../firmware/src/cpu2.c"
 static int test_cpu2(void)
@@ -9058,35 +9059,67 @@ static int test_cpu2(void)
     uint8_t before[32];
     ui_power_on();
     memcpy(before, favorites.factory[15], sizeof before);
-    ok = !c1_set() && menu_get(MI_CPU2) == 0u && str_eq(MI_NAME[MI_CPU2], "2ND CORE") && MI_TAB[MI_CPU2] == MTAB_SYSTEM &&
-         MI_CPU2 < MI_VALUES && menu_n(MI_CPU2) == 2u && str_eq(menu_vname(MI_CPU2, 0), "OFF") &&
-         str_eq(menu_vname(MI_CPU2, 1), "ON (BETA)") && MI_TEXT(MI_CPU2) && !MI_TEXT(MI_HELP);
+    ok = !(before[25] & 0x03u) && c1_set() && menu_get(MI_CPU2) == 0u && str_eq(MI_NAME[MI_CPU2], "2ND CORE") &&
+         MI_TAB[MI_CPU2] == MTAB_SYSTEM && MI_CPU2 < MI_VALUES && menu_n(MI_CPU2) == 2u &&
+         str_eq(menu_vname(MI_CPU2, 0), "ON") && str_eq(menu_vname(MI_CPU2, 1), "OFF") &&
+         menu_flag(MI_CPU2)->bit == PREF_CPU2_OFF && PREF_CPU2_OFF == (0x02u << 24) && PREF_CPU2_ON == (0x01u << 24);
     ui.msg_t = 0;
     menu_put(MI_CPU2, 1);
-    ok &= c1_set() && menu_get(MI_CPU2) == 1u && favorites.factory[15][25] == (uint8_t)(before[25] | 0x01u) &&
-          msg_is("2ND CORE ON: RESTART");
+    ok &= !c1_set() && menu_get(MI_CPU2) == 1u && favorites.factory[15][25] == (uint8_t)(before[25] | 0x02u) &&
+          msg_is("2ND CORE OFF: RESTART");
     for (i = 0; i < sizeof before; i++)
         ok &= i == 25u || favorites.factory[15][i] == before[i];
-    ok &= menu_step(MI_CPU2, 1) == 1u && menu_step(MI_CPU2, -1) == 0u;
+    ok &= menu_step(MI_CPU2, 1) == 0u && menu_step(MI_CPU2, -1) == 1u;   /* (a knob right = ON, as USB SERIAL's) */
     menu_put(MI_CPU2, 0);
-    ok &= !c1_set() && favorites.factory[15][25] == before[25] && msg_is("2ND CORE OFF: RESTART");
+    ok &= c1_set() && favorites.factory[15][25] == before[25] && msg_is("2ND CORE ON: RESTART");
+    ok &= menu_step(MI_CPU2, 1) == 0u && menu_step(MI_CPU2, -1) == 1u;
     ui_prefs2 |= 0x80u;                                /* (the first builds' bit: CLOCK OUT OFF now, never the core) */
-    ok &= !c1_set() && menu_get(MI_CPU2) == 0u && menu_get(MI_CLKOUT) == 1u;
+    ok &= c1_set() && menu_get(MI_CPU2) == 0u && menu_get(MI_CLKOUT) == 1u;
     ui_prefs2 &= (uint8_t)~0x80u;
-    bad += check("MENU > SYSTEM > 2ND CORE: OFF by default, ON (BETA) a bit of its own (ui_prefs3 bit 0, [15][25]), said: from the restart", ok);
+    bad += check("MENU > SYSTEM > 2ND CORE: ON by default, OFF a bit of its own (ui_prefs3 bit 1, [15][25]), said: from the restart", ok);
+
+    {   /* the stored record (settings_persist.c): none = ON; one saved before OFF had a bit, with the old ON bit
+         * (0x01) or without = ON, the old bit kept as saved and never read; one saved with the OFF bit = OFF; the row's
+         * choice survives an export / import round trip */
+        persist_t p, q;
+        memset(&p, 0, sizeof p);
+        settings_export(&p);
+        p.favorites.factory[15][25] = 0x01u;
+        ok = settings_import(&p, sizeof p) == 1 && c1_set() && menu_get(MI_CPU2) == 0u && ui_prefs3 == 0x01u;
+        p.favorites.factory[15][25] = 0x00u;
+        ok &= settings_import(&p, sizeof p) == 1 && c1_set() && menu_get(MI_CPU2) == 0u && ui_prefs3 == 0x00u;
+        p.favorites.factory[15][25] = 0x02u;
+        ok &= settings_import(&p, sizeof p) == 1 && !c1_set() && menu_get(MI_CPU2) == 1u && ui_prefs3 == 0x02u;
+        p.favorites.factory[15][25] = 0x03u;                           /* (ON once, then OFF chosen on this firmware) */
+        ok &= settings_import(&p, sizeof p) == 1 && !c1_set() && menu_get(MI_CPU2) == 1u && ui_prefs3 == 0x03u;
+        menu_put(MI_CPU2, 0);                                          /* ON again: the old bit stays as it was */
+        ok &= c1_set() && ui_prefs3 == 0x01u;
+        memset(&q, 0, sizeof q);
+        settings_export(&q);
+        ok &= q.favorites.factory[15][25] == 0x01u;
+        menu_put(MI_CPU2, 1);
+        memset(&q, 0, sizeof q);
+        settings_export(&q);
+        ok &= q.favorites.factory[15][25] == 0x03u && settings_import(&q, sizeof q) == 1 && !c1_set() && menu_get(MI_CPU2) == 1u;
+        p.favorites.factory[15][25] = 0x00u;
+        ok &= settings_import(&p, sizeof p) == 1 && c1_set();
+        ui.msg_t = 0;
+    }
+    bad += check("2ND CORE stored: no record, an old record with or without the first builds' ON bit = ON; the OFF bit = OFF; a round trip keeps it", ok);
 
     ok = c1_boot_plan(0, 0) == C1B_NONE && c1_boot_plan(1, 0) == C1B_NONE && c1_boot_plan(0, 1) == C1B_START &&
          c1_boot_plan(1, 1) == C1B_OFF && c1_boot_plan(2, 1) == C1B_OFF;
     bad += check("second core: started only with 2ND CORE ON and never on a start that follows a failed one", ok);
 
-    menu_put(MI_CPU2, 1); ui.msg_t = 0;
+    menu_put(MI_CPU2, 0); ui.msg_t = 0;
     c1_tell(C1N_GAVE_UP);
-    ok = !c1_set() && msg_is("2ND CORE MISREAD: OFF") && favorites.factory[15][25] == before[25];
-    menu_put(MI_CPU2, 1); ui.msg_t = 0;
+    ok = !c1_set() && msg_is("2ND CORE MISREAD: OFF") && favorites.factory[15][25] == (uint8_t)(before[25] | 0x02u);
+    menu_put(MI_CPU2, 0); ui.msg_t = 0;
     c1_tell(C1N_BAD_START);
-    ok &= !c1_set() && msg_is("2ND CORE OFF: BAD START");
+    ok &= !c1_set() && msg_is("2ND CORE OFF: BAD START") && favorites.factory[15][25] == (uint8_t)(before[25] | 0x02u);
     ok &= str_len(c1_note_text(C1N_GAVE_UP)) <= 23u && str_len(c1_note_text(C1N_BAD_START)) <= 23u;
-    bad += check("second core: a misread or a failed start turns 2ND CORE OFF and says why (23 characters at most)", ok);
+    menu_put(MI_CPU2, 0); ui.msg_t = 0;
+    bad += check("second core: a misread or a failed start turns 2ND CORE OFF (the bit set, saved) and says why (23 characters at most)", ok);
     return bad;
 }
 #endif
