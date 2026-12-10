@@ -264,7 +264,8 @@ in the project extras (`XTRA_V4`) and a page (`GR_KEY`: `key_knob` / `key_poll` 
   or a fault.
 - A part's render (`mix_part` and everything it calls: `track_render`, the engines, SLICER, DRIVE, EQ, `perf_mute`,
   `perf_throw`, `shimmer_send`) may write only its own state: its `track_t` (`t->spread_on`, `t->esync_k`,
-  `t->lfo_wrap`), arrays indexed by its part (`eng_mem`, `sl`, `ins`, `eqa`, `pf.mg`), its copy `[C1_PI(t)]` (`MOD(t)`,
+  `t->lfo_wrap`), arrays indexed by its part (`eng_mem`, `sl`, `ins`, `eqa`, `pf.mg`, `mixg`: the mix's gliding gains,
+  LEVEL / PAN / the sends, `mixg_t`), its copy `[C1_PI(t)]` (`MOD(t)`,
   `SPREAD_BUF(t)`, `PLV(t)`), or the sums `SM(..)` it is handed. Scratch buffers go on the stack (FM6's buses, ACID's
   block, PRTCL's `io`), never in a file-scope `static`. Nothing in it may draw `rng()`: the LFO's S&H is drawn after the
   parts (`track_lfo_end` in `mix_parts_end`), PHYS's reseed has a generator per part (`PHYS_RSEED`).

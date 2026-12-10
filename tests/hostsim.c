@@ -124,6 +124,8 @@ static void host_tracks_init(void)                /* as felucca_init: defaults, 
         for (i = 0; i < NSTEP; i++)
             trk[k].step[i].time = ST_REST;
     }
+    memset(mixg, 0, sizeof mixg);                 /* (M-Vave-OP1: the mix's gliding gains snap to the values first) */
+    fx.cd_set = fx.dm_set = 0;                    /* (.. the CHORUS's DEPTH and the DELAY's MIX too) */
     song.master_q12 = 4096;
 }
 

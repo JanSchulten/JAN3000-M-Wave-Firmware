@@ -90,6 +90,8 @@ cho_side_mix 9
 chain_scale 12
 track_insert 3
 ins_drive 277
+mix_part 3390
+mix_spread 101
 mix_parts_end 63
 cloud_render 305
 cl_spawn 9

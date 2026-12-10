@@ -30,9 +30,9 @@
 #                   the chain's globals. At each step a fork keeps the old value; the two renders' difference jumps at a
 #                   block boundary when the value steps, and not when it glides: flagged over 1.5 x the difference's own
 #                   motion, 1 % of the peak and 8 units (sends at their bus's input). A table (engine, parameter, kind,
-#                   the worst jump of each sweep, where). FAIL only for the kinds that glide today (the DRIVE's MIX,
-#                   SL_SLOPE); LEVEL, PAN and the sends step today (fx.c mix_part reads them once a block) and are
-#                   `note` lines with their numbers until they glide, as are cutoff, the macros and the globals.
+#                   the worst jump of each sweep, where). FAIL for the kinds that glide: LEVEL PAN, the sends, the
+#                   DRIVE's MIX A B C and the chain's globals (fx.c mixg_t: a ramp a sample, the swing in a few blocks;
+#                   the DRIVE's MIX SL_SLOPE); cutoff, the envelope and the macros are `note` lines with their numbers.
 # REGISTERS (tools/reg_lint.py on build/felucca.s, M-Vave-OP1): every function of the image saves what it writes
 #                   beyond r0..r3, so the ISR wrappers (hal/fm1_isr.S) that save only psr, rets, reti, r0..r3 are
 #                   sound; the special registers and any sti the ISRs reach are listed.
@@ -640,7 +640,7 @@ if [ -f build/gen/felucca_tables.h ]; then
     run "DAC bounds: the full mix with the click, PO, USB LEVEL FIXED and the scope never leaves the word (the bounds chain)" \
         "$OUT/dac_bounds_test"
     $CC -O2 $HW -Ibuild/gen -Ifirmware/src -Itests -pthread -o "$OUT/zipper_test" tests/zipper_test.c -lm
-    run "zipper: a parameter turned while a note sounds, every engine (LEVEL PAN, the sends, ENV, E0..E7, the DRIVE, the chain): the DRIVE's MIX glides, the rest noted" \
+    run "zipper: a parameter turned while a note sounds, every engine (LEVEL PAN, the sends, ENV, E0..E7, the DRIVE, the chain): LEVEL PAN, the sends, the DRIVE and the chain glide, the rest noted" \
         "$OUT/zipper_test"
     if [ "${UBSAN_DSP:-1}" != 0 ] && san_ok; then   # the render path with every UBSan check on (see the top); UBSAN_DSP=0 skips
         UB_CC="cc -O1 -g $HW -Ibuild/gen -Ifirmware/src -Itests -pthread -ffp-contract=off"
