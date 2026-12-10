@@ -227,13 +227,25 @@ static __attribute__((noinline)) void sl_pump_seg(const track_t *t, sl_t *s, int
     }
 }
 
+/* M-Vave-OP1: the SLICER idle (OFF or a retired END with no ramp left, or the track silent: b 0), the usual block lies
+ * inside the step: the clock is one compare and the add (SL_IDLE_BLOCK; before, the loop below ran its step arithmetic
+ * for every part every block). A block with a boundary inside takes the loop, as before. The clock ticks on every
+ * block either way: the step's length is read at every boundary (BPM, RATE, SWING as they are then), so it cannot be
+ * caught up later from a count of samples */
+#define SL_IDLE_BLOCK(s, n) ((s)->pos < (s)->len && (s)->len - (s)->pos >= (n))
+
 /* the step clock over n samples and the SLICER on b (0: the clock only, the track is silent). A track on GATE STUT PUMP
- * (or a ramp still running) slices b; a retired END value (4, 5) does not */
-static void slicer_track(const track_t *t, int32_t *b, uint32_t n)
+ * (or a ramp still running) slices b; a retired END value (4, 5) does not. (noinline: slicer_track_sd's, so the compiler
+ * never folds it into mix_part's two calls) */
+static __attribute__((noinline)) void slicer_track(const track_t *t, int32_t *b, uint32_t n)
 {
     uint32_t k = (uint32_t)(t - trk), i = 0, mode = (uint32_t)t->p[P_SLCR];
     sl_t *s = &sl[k];
     int act = b && (mode - 1u < SL_NMODE - 1u || s->gc || s->w);
+    if (!act && SL_IDLE_BLOCK(s, n)) {
+        s->pos += n;
+        return;
+    }
     while (i < n) {
         uint32_t m;
         if (s->pos >= s->len)
@@ -258,6 +270,10 @@ static __attribute__((noinline)) void slicer_track_sd(const track_t *t, int32_t 
     uint32_t k = (uint32_t)(t - trk), i = 0, mode = (uint32_t)t->p[P_SLCR];
     sl_t *s = &sl[k];
     int act = mode - 1u < SL_NMODE - 1u || s->gc || s->w;
+    if (!act && SL_IDLE_BLOCK(s, n)) {
+        s->pos += n;
+        return;
+    }
     while (i < n) {
         uint32_t m;
         if (s->pos >= s->len)

@@ -456,41 +456,55 @@ static uint32_t delay_samples(void)
     return s < 16u ? 16u : s >= DLY_LEN ? DLY_LEN - 1u : s;
 }
 
-/* ROOM (G_RTYPE 0): 4 damped combs + 2 allpasses (Freeverb-like, mono), added to out */
+/* ROOM's allpass stage k on x: the line c at index *ai (Freeverb: out = buf - in; o - v is a notch comb) */
+static inline int32_t rev_ap1(int16_t *c, uint32_t *ai, uint32_t len, int32_t x)
+{
+    uint32_t j = *ai;
+    int32_t o = c[j], v = x + ((o + (int32_t)((uint32_t)o >> 31)) >> 1);   /* (halved towards zero: a -1 floored
+                                                                          * stayed for ever) */
+    c[j] = (int16_t)clamp(v, -32768, 32767);
+    *ai = j + 1u >= len ? 0u : j + 1u;
+    return o - x;
+}
+
+/* ROOM (G_RTYPE 0): 4 damped combs + 2 allpasses (Freeverb-like, mono), added to out. M-Vave-OP1: each comb runs
+ * over the whole block with its index and low-pass in registers (a comb reads and writes only its own line and
+ * state: comb after comb over the block is the sample by sample order's arithmetic step for step, their sum the same
+ * integers), then the two allpasses a sample, their indices in registers too; before, the loop a sample took the four
+ * combs' and the two allpasses' indices and low-passes from fx and wrote them back, 5 loads and stores a comb a sample */
 static __attribute__((noinline)) void rev_room(const int32_t *rev_in, int32_t *out, uint32_t n)
 {
-    uint32_t i, k;
+    uint32_t i, k, a0 = fx.ap_i[0], a1 = fx.ap_i[1];
     int32_t size = 25000 + song.g[G_RSIZE] * 50, damp = 32767 - song.g[G_RDAMP] * 200;
-    for (i = 0; i < n; i++) {
-        int32_t a = 0;
-        int16_t *c = rev_comb;
-        int32_t in = mulq15(rev_in[i], 2580);           /* 1/8 at -4 dB: level as before the allpass fix */
-        for (k = 0; k < 4u; k++) {
-            int32_t o = c[fx.comb_i[k]], f = (fx.comb_lp[k] - o) * (32767 - damp);
-            fx.comb_lp[k] = o + ((f + ((f >> 31) & 32767)) >> 15);
-            f = fx.comb_lp[k] * size;                   /* the low-pass and the feedback rounded towards zero
+    int32_t a[CTL];                                     /* the combs' sum */
+    int16_t *c = rev_comb;
+    uint16_t *cip = fx.comb_i;
+    int32_t *lpp = fx.comb_lp;
+    memset(a, 0, n * sizeof a[0]);
+    for (k = 0; k < 4u; k++, cip++, lpp++) {
+        uint32_t ci = *cip, len = REV_COMB[k];
+        int32_t lp = *lpp;
+        for (i = 0; i < n; i++) {
+            int32_t in = mulq15(rev_in[i], 2580);       /* 1/8 at -4 dB: level as before the allpass fix */
+            int32_t o = c[ci], f = (lp - o) * (32767 - damp);
+            lp = o + ((f + ((f >> 31) & 32767)) >> 15);
+            f = lp * size;                              /* the low-pass and the feedback rounded towards zero
                                                          * (floored, at DAMP 0 a pattern of small negatives went
                                                          * round for ever, a hum of 32 .. 40 Hz near -60 dBFS, on
                                                          * USB too; at other DAMPs an offset): the tail ends in 0 */
-            c[fx.comb_i[k]] = (int16_t)clamp(in + ((f + ((f >> 31) & 32767)) >> 15), -32768, 32767);
-            if (++fx.comb_i[k] >= REV_COMB[k])
-                fx.comb_i[k] = 0;
-            a += o;
-            c += REV_COMB[k];
+            c[ci] = (int16_t)clamp(in + ((f + ((f >> 31) & 32767)) >> 15), -32768, 32767);
+            if (++ci >= len)
+                ci = 0;
+            a[i] += o;
         }
-        c = rev_ap;
-        for (k = 0; k < 2u; k++) {
-            int32_t o = c[fx.ap_i[k]];
-            int32_t v = a + ((o + (int32_t)((uint32_t)o >> 31)) >> 1);   /* (halved towards zero: a -1 floored
-                                                                          * stayed for ever) */
-            c[fx.ap_i[k]] = (int16_t)clamp(v, -32768, 32767);
-            a = o - a;                                  /* Freeverb: out = buf - in (o - v is a notch comb) */
-            if (++fx.ap_i[k] >= REV_AP[k])
-                fx.ap_i[k] = 0;
-            c += REV_AP[k];
-        }
-        out[i] += a;
+        *cip = (uint16_t)ci;
+        *lpp = lp;
+        c += len;
     }
+    for (i = 0; i < n; i++)
+        out[i] += rev_ap1(rev_ap + REV_AP[0], &a1, REV_AP[1], rev_ap1(rev_ap, &a0, REV_AP[0], a[i]));
+    fx.ap_i[0] = (uint16_t)a0;
+    fx.ap_i[1] = (uint16_t)a1;
 }
 
 /* SPRING (see the top), added to out */
@@ -1509,18 +1523,24 @@ static __attribute__((noinline)) uint32_t mix_fpu_parts(void)
 #define C1_HAND 40u
 static uint32_t mix_split(void)
 {
-    uint32_t m, i, best = 0, all = 0, lo, keep = C1_FPU() ? 0u : mix_fpu_parts();
+    uint32_t m, i, best = 0, all, lo, top, keep = C1_FPU() ? 0u : mix_fpu_parts();
+    uint32_t a[1u << NPART];                            /* every set's cost: a[m] = a[m less its top part] + that part's
+                                                         * (15 adds; before, the four parts tested and summed for each of
+                                                         * the 14 masks a block) */
+    a[0] = 0;
     for (i = 0; i < NPART; i++)
-        all += part_cost[i];
+        for (m = 0; m < 1u << i; m++)
+            a[m | 1u << i] = a[m] + part_cost[i];
+    all = a[(1u << NPART) - 1u];
     lo = all;
-    for (m = 1; m < (1u << NPART) - 1u; m++) {
-        uint32_t a = 0, w;
+    /* a mask and its complement weigh the same (the busier core is the same core): with nothing kept here the
+     * complement of each of 8 .. 14 is one of 1 .. 7 and was seen before it, so none of them wins (a strict <) */
+    top = keep ? (1u << NPART) - 1u : 1u << (NPART - 1u);
+    for (m = 1; m < top; m++) {
+        uint32_t w;
         if (m & keep)
             continue;
-        for (i = 0; i < NPART; i++)
-            if (m >> i & 1u)
-                a += part_cost[i];
-        w = (a > all - a ? a : all - a) + C1_HAND;
+        w = (a[m] > all - a[m] ? a[m] : all - a[m]) + C1_HAND;
         if (w < lo) {
             lo = w;
             best = m;
