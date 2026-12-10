@@ -60,6 +60,11 @@
 #                   its complement, guard bytes untouched, the forward overlap as memmove; memcmp's order.
 # ENGINE MEMORY (tests/union_test.c, 1.5): engine switches on a part (every pair and A -> B -> A of the engines that
 #                   share the part's state region, with others), hashed against 1.4's (tests/union_golden.txt).
+# IDLE PATHS (tests/idle_test.c, audio plan 2.5): the SLICER OFF / GATE / OFF / STUT / END / PUMP / OFF under a chord
+#                   (the tempo and SWING turned while OFF), on a SPREAD part too; GRAIN's voices coming and going, SRC
+#                   and engine switches under them; ROOM's send, SIZE, DAMP, the tail, the model switched: each scene
+#                   one hash against the code before (tests/idle_golden.txt); the second core's split against the
+#                   enumeration of before for every keep mask and 64 000 random costs.
 # UI renders (tests/ui_render.c): every screen in every palette from the real drawing code: the layout lint (no text
 #                   off the screen, cut, hidden, overlapping or spilling out of its cell / card; only free text
 #                   ellipsised), GREY gray, MONO neutral, the draw cost, the text audit (build/ui_new/text_audit.tsv);
@@ -602,6 +607,9 @@ if [ -f build/gen/felucca_tables.h ]; then
     $CC -O2 -w -Ibuild/gen -Ifirmware/src -o "$OUT/slicer_test" tests/slicer_test.c -lm
     mkdir -p build/slicer_demo
     run "SLICER: no clicks, timing, sync with the sequencer, STUT, cost, demos" "$OUT/slicer_test" build/slicer_demo
+    $CC -O2 -w -Ibuild/gen -Ifirmware/src -o "$OUT/idle_test" tests/idle_test.c -lm
+    run "idle paths (audio plan 2.5): SLICER off / on / off, GRAIN's grain lists, ROOM comb by comb, the split's table: as the code before" \
+        "$OUT/idle_test" tests/idle_golden.txt
     $CC -O2 -w -Ibuild/gen -Ifirmware/src -o "$OUT/swing_test" tests/swing_test.c -lm
     run "SWING: track + stored global at most 100, sequencer and SLICER step lengths, the SWG display" "$OUT/swing_test"
     $CC -O1 -w -Ibuild/gen -Ifirmware/src -Itests -o "$OUT/swingfold_test" tests/swingfold_test.c -lm

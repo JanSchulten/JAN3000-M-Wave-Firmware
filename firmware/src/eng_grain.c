@@ -97,6 +97,12 @@ typedef struct {
     uint32_t stamp;              /* what the index was built for (user slots: smp_user_gen) */
     uint8_t src;                 /* SRC + 1 the index holds, 0 = none */
     uint8_t nz;
+    uint16_t vm[NVOICE];         /* M-Vave-OP1: each voice's grains, bit i = g[i] is its (owner == voice + 1 while the
+                                  * voice sounds: kept with the owners by gr_spawn, gr_run's end, gr_reset and
+                                  * grain_note_on; a voice that ended keeps stale bits, it is not rendered and its next
+                                  * note starts fresh), so a voice's render touches its own grains and not the twelve.
+                                  * In the part's region, not voice_t.s[]: another engine on the part writes s[] and a
+                                  * switch back finds the owners */
 } gr_part_t;
 ENG_MEM_FITS("GRAIN", sizeof(gr_part_t));
 static int32_t gr_rng[NPART];
@@ -156,6 +162,7 @@ static void gr_reset(gr_part_t *P, uint32_t src, uint32_t stamp)
     P->nz = (uint8_t)(nz < GR_MAXZ ? nz : GR_MAXZ);
     for (i = 0; i < GR_NG; i++)
         P->g[i].owner = 0;
+    memset(P->vm, 0, sizeof P->vm);
     for (i = 0; i < P->nz; i++) {
         uint32_t c = (gr_zone(src, i)->n + GR_SEG - 1u) >> GR_SEG_LOG2;
         if (tot + c > GR_NIDX)
@@ -226,14 +233,14 @@ static void gr_spawn(gr_part_t *P, const track_t *t, uint32_t vi, uint32_t zl, u
 {
     const int16_t *p = t->p;
     const smp_zone_t *z = gr_zone(P->src - 1u, zl);
-    gr_grain_t *g = 0;
-    uint32_t i, n = z->n, len, step, span, c, sp, r1 = gr_rnd(t), r2 = gr_rnd(t), ov, rev;
+    gr_grain_t *g;
+    uint32_t i, gi, n = z->n, len, step, span, c, sp, r1 = gr_rnd(t), r2 = gr_rnd(t), ov, rev;
     int32_t d16, amt, posq, pos;
-    for (i = 0; i < GR_NG && !g; i++)
-        if (!P->g[i].owner)
-            g = &P->g[i];
-    if (!g || n < 8u || !P->zcnt[zl])
+    for (gi = 0; gi < GR_NG && P->g[gi].owner; gi++)   /* the first free grain */
+        ;
+    if (gi == GR_NG || n < 8u || !P->zcnt[zl])
         return;
+    g = &P->g[gi];
     /* length: 441 * 2^(SIZE / 24) output samples (10 ms .. 390 ms) */
     len = (441u * pow2_q16(p[P_E2] * 8)) >> 16;
     /* rate: the note against the zone's root, PITCH, the random detune (RAND^2, up to +-1 oct) */
@@ -276,8 +283,9 @@ static void gr_spawn(gr_part_t *P, const track_t *t, uint32_t vi, uint32_t zl, u
     ov = len / (iv ? iv : 1u);
     g->gain = GR_NORM[ov < 1u ? 1u : ov > GR_NG ? GR_NG : ov];
     g->owner = (uint8_t)(vi + 1u);
+    P->vm[vi] |= (uint16_t)(1u << gi);
     if (rev) {
-        int16_t *rb = P->rb[g - P->g];
+        int16_t *rb = P->rb[gi];
         g->pos = (uint32_t)pos;
         gr_fill(P, g, rb, zl, (uint32_t)pos + 1u);
         g->a = rb[g->pos - g->rlo];
@@ -296,10 +304,11 @@ static inline int32_t gr_win(uint32_t wph)         /* the Hann window, Q15 */
     return GR_HANN[wi] + (((GR_HANN[wi + 1u] - GR_HANN[wi]) * (int32_t)((wph >> 9) & 0x7FFFu)) >> 15);
 }
 
-/* one grain into acc; returns 0 when it ended. The window (times the grain's level) is a
+/* grain gi into acc; returns 0 when it ended. The window (times the grain's level) is a
  * linear ramp over the block between its exact values at the block's ends. */
-static int gr_run(gr_part_t *P, gr_grain_t *g, int32_t *acc, uint32_t n)
+static int gr_run(gr_part_t *P, uint32_t gi, int32_t *acc, uint32_t n)
 {
+    gr_grain_t *g = &P->g[gi];
     uint32_t i, m = n < g->left ? n : g->left, step = g->step, pos = g->pos;
     int32_t a = g->a, b = g->b, frac = g->frac, w0, w1, wq, dq;
     const smp_zone_t *z = g->z;
@@ -325,7 +334,7 @@ static int gr_run(gr_part_t *P, gr_grain_t *g, int32_t *acc, uint32_t n)
         g->pred = pred;
         g->idx = idx;
     } else {
-        int16_t *rb = P->rb[g - P->g];
+        int16_t *rb = P->rb[gi];
         for (i = 0; i < m; i++) {
             int32_t s = a + (((b - a) * (frac >> 1)) >> 15);
             acc[i] += (s * (wq >> 10)) >> 15;
@@ -363,6 +372,7 @@ static void grain_note_on(track_t *t, voice_t *v)
         for (i = 0; i < GR_NG; i++)
             if (P->g[i].owner == vi + 1u)
                 P->g[i].owner = 0;
+        P->vm[vi] = 0;
         v->s[2] = 0;
     }
 }
@@ -383,7 +393,8 @@ static void grain_block(track_t *t)
     }
     for (i = 0; i < GR_NG; i++)
         if (P->g[i].owner && !t->v[(P->g[i].owner - 1u) % NVOICE].active)
-            P->g[i].owner = 0;
+            P->g[i].owner = 0;                      /* (its voice's vm keeps the bits: an inactive voice is not
+                                                     * rendered, and its next note starts fresh: grain_note_on) */
     gr_build(P, t);
 }
 
@@ -391,12 +402,12 @@ static void grain_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const
 {
     gr_part_t *P = gr_of(t);
     const int16_t *p = t->p;
-    uint32_t vi = (uint32_t)(v - t->v) % NVOICE, i, mine = 0, nact = 0, iv;
+    uint32_t vi = (uint32_t)(v - t->v) % NVOICE, i, mine = 0, nact = 0, iv, live, kept = 0;
     int32_t zl = v->s[0], acc[CTL], lp, y = v->s[2];
     if (n > CTL)
         n = CTL;
+    lp = 4000 + ((clamp((p[P_E7] << 8) + m->cutoff, 0, 127 << 8) * 28767) >> 15);   /* TONE (+ the FLT modulation) */
     if (zl == GR_SINE) {                            /* no data: a plain sine at the note's pitch + PTCH, TONE */
-        lp = 4000 + ((clamp((p[P_E7] << 8) + m->cutoff, 0, 127 << 8) * 28767) >> 15);
         smp_sine(out, n, m, p[P_E4] * 16, lp, &v->ph[0], &v->s[2]);
         return;
     }
@@ -409,9 +420,12 @@ static void grain_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const
         acc[i] = 0;
     for (i = 0; i < GR_POLY; i++)
         nact += t->v[i].active;
-    for (i = 0; i < GR_NG; i++)
-        if (P->g[i].owner == vi + 1u)
-            mine += gr_run(P, &P->g[i], acc, n);
+    for (i = 0, live = P->vm[vi]; live; i++, live >>= 1)   /* its grains (vm), in their order as before */
+        if ((live & 1u) && gr_run(P, i, acc, n)) {
+            mine++;
+            kept |= 1u << i;                        /* (the others ended: gr_run freed them) */
+        }
+    P->vm[vi] = (uint16_t)kept;
     /* the next grain: DENS a second, 1..98 /s (SPRD jitters the interval) */
     iv = (44100u * pow2_q16(-p[P_E3] * 10)) >> 16;
     v->s[1] -= (int32_t)n;
@@ -424,7 +438,6 @@ static void grain_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const
         if (mine < (nact > 1u ? (GR_NG / nact > 2u ? GR_NG / nact : 2u) : GR_NG))
             gr_spawn(P, t, vi, (uint32_t)zl, iv, m);
     }
-    lp = 4000 + ((clamp((p[P_E7] << 8) + m->cutoff, 0, 127 << 8) * 28767) >> 15);
     for (i = 0; i < n; i++) {
         y += mulq15(clamp(acc[i], -65535, 65535) - y, lp);
         out[i] += voice_amp(y, m, i) * 2;
