@@ -78,12 +78,17 @@ and confirm it goes red.
   takes `(int64_t)a * b` (one multiply on the pi32v2); `mulq15`'s contract is in dsp.c.
 - **Torn reads** (`tests/torn_test.c`, M-Vave-OP1): a set of values the main loop writes and the audio ISR reads a block
   at a time must reach it whole: a preset's parameters (ui.c `preset_load_to`), HOME > MASTER's terms (dyn.c `dyn_poll`,
-  `dyn_req`), FX1's eight and the CHORUS's two from a project's extras (opstore.c `xtra_fx1`, `xtra_misc`). core.h
-  `ISR_HOOK()` is a seam between two of those writes (nothing on the target); the test defines it to run one `mix_block`
-  there, as persistence_test.c runs the ISR inside `fm1_irq_off`, and compares the block with the same block of a run
-  where the set was written whole (OLD, NEW): the block at the seam must be OLD whole, the block after it NEW. Three runs
-  start from the same boot state (`audio_fresh`: the lines, the master, the seeds, the engines' memory) so every block
-  compares bit for bit. A new hand-over gets a seam and a case here; with the writes in place every case went red.
+  `dyn_req`), FX1's eight, the CHORUS's two, the SHIMMER's four, SCL > CSET's ON / SET / VOICE and GLO > KEY's run from
+  a project's extras (opstore.c `xtra_fx1`, `xtra_misc`). core.h `ISR_HOOK()` is a seam between two of those writes
+  (nothing on the target); the test defines it to run one `mix_block` there, as persistence_test.c runs the ISR inside
+  `fm1_irq_off`, and compares the block with the same block of a run where the set was written whole (OLD, NEW): the
+  block at the seam must be OLD whole, the block after it NEW. Three runs start from the same boot state (`audio_fresh`:
+  the lines, the master, the seeds, the engines' memory) so every block compares bit for bit. A function with several
+  seams (`xtra_misc`: one a set) arms the hook for the n-th. A set that only tells when a note starts is changed under a
+  block that starts one: the CSET case leaves a key down for the block at the seam to take (`before()`: not the
+  harness's `key_down`, which runs `keyboard_block` itself), the KEY case finds the next block in which a step starts
+  (`step_block`) with the transport running. A new hand-over gets a seam and a case here; with the writes in place
+  every case went red.
 - **Zipper noise** (`tests/zipper_test.c`, M-Vave-OP1): every engine holds a chord (kits: hits) while one parameter at
   a time is swept in knob-sized steps every 2.9 ms (a detent, then a flick of 8): LEVEL, PAN, the sends, ATK DEC REL,
   E0..E7, the DRIVE's MIX A B C TYPE, the chain's globals on ANALOG. At each step a fork keeps the old value; the

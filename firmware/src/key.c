@@ -20,7 +20,8 @@
  * REC on the page (key_arm) records it too: into the bar playing, or the next one in its last quarter (a key played a
  * little early is meant for the bar coming), and KEY goes ON.
  * Kept with the project (its extras, opstore.c). The ISR reads key, the UI writes it (bytes: a root or LEN changes
- * whole).
+ * whole); a project loaded brings the whole run at once, built in a keyt_t and swapped in with the interrupts off
+ * (opstore.c xtra_misc: KEY ON with no root yet would move a step to no project's key, tests/torn_test.c).
  * Each scene has its own (M-Vave-OP1, scene.c): keyt is the scene playing's, as the tracks hold its steps; GLO > KEY
  * edits it. A scene packed into the bank keeps its KEY when it holds anything, or when its KEY was set for it (key_own:
  * edited on GLO > KEY, or the scene came with one). A scene with none of its own (empty, or packed before KEY was a
@@ -28,12 +29,13 @@
  * scene's run at bar 1, as its tracks start at step 1 (key_scene). */
 #define KEY_BARS 16u
 #define KEY_NONE 0xFFu                          /* a bar with no root of its own */
-static volatile struct {
+typedef struct {
     uint8_t on;                                 /* KEY ON */
     uint8_t len;                                /* LEN: bars 1..KEY_BARS */
     uint8_t root[KEY_BARS];                     /* each bar's root, 0..11 (C..B), or KEY_NONE */
-} keyt = {0, 4, {KEY_NONE, KEY_NONE, KEY_NONE, KEY_NONE, KEY_NONE, KEY_NONE, KEY_NONE, KEY_NONE, KEY_NONE, KEY_NONE,
-                 KEY_NONE, KEY_NONE, KEY_NONE, KEY_NONE, KEY_NONE, KEY_NONE}};
+} keyt_t;
+static volatile keyt_t keyt = {0, 4, {KEY_NONE, KEY_NONE, KEY_NONE, KEY_NONE, KEY_NONE, KEY_NONE, KEY_NONE, KEY_NONE,
+                                      KEY_NONE, KEY_NONE, KEY_NONE, KEY_NONE, KEY_NONE, KEY_NONE, KEY_NONE, KEY_NONE}};
 static struct {
     uint32_t pos;                               /* samples into the 1/16 */
     uint16_t step;                              /* sixteenths into the run (0 .. LEN x 16) */
@@ -45,24 +47,27 @@ static volatile uint8_t key_arm;                /* REC on GLO > KEY: the keys re
 static volatile uint8_t key_own;                /* M-Vave-OP1: the scene playing has a KEY of its own (see the top) */
 _Static_assert(sizeof keyt == 2u + KEY_BARS, "a scene's KEY: ON, LEN, the roots (scene.c packs these bytes)");
 
-static void key_defaults(void)
+/* no KEY into k: OFF, 4 bars, no roots (a project's load builds its run in a copy, opstore.c xtra_misc) */
+static void key_defaults_to(keyt_t *k)
 {
     uint32_t i;
-    keyt.on = 0;
-    keyt.len = 4;
+    k->on = 0;
+    k->len = 4;
     for (i = 0; i < KEY_BARS; i++)
-        keyt.root[i] = KEY_NONE;
+        k->root[i] = KEY_NONE;
 }
+static void key_defaults(void) { key_defaults_to((keyt_t *)&keyt); }
 
-/* the run as key_defaults leaves it (no KEY: OFF, 4 bars, no roots) */
-static int key_is_default(void)
+/* k as key_defaults leaves it (no KEY: OFF, 4 bars, no roots) */
+static int key_is_default_of(const keyt_t *k)
 {
     uint32_t i;
     for (i = 0; i < KEY_BARS; i++)
-        if (keyt.root[i] != KEY_NONE)
+        if (k->root[i] != KEY_NONE)
             return 0;
-    return !keyt.on && keyt.len == 4u;
+    return !k->on && k->len == 4u;
 }
+static int key_is_default(void) { return key_is_default_of((const keyt_t *)&keyt); }
 
 /* seq_start / seq_stop: from bar 1 with the transport */
 static void key_start(void)

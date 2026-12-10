@@ -33,8 +33,8 @@ Everything is `static`. Names are short and prefixed by subsystem (`key_`, `seq_
   in a block, the main loop builds it in a copy and hands it over in one piece: a request flag the ISR takes once a block
   (`eqx.req`, dyn.c `dyn_req` for the MASTER's terms, fm6.c's patch generation) when the main loop need not read the
   result at once; else a copy swapped in with the interrupts off, short (ui.c `preset_load_to`: P_COUNT values, as
-  `fm4_apply`; opstore.c `xtra_fx1`, `xtra_misc`: two words, one). Never the interrupts off around a long loop. Put core.h
-  `ISR_HOOK()` between two of the writes and a case in torn_test.c.
+  `fm4_apply`; opstore.c `xtra_fx1`, `xtra_misc`: two words, one, four, the KEY's 18 bytes, each set its own guard). Never
+  the interrupts off around a long loop. Put core.h `ISR_HOOK()` between two of the writes and a case in torn_test.c.
 
 ## Tracks, parameters, the song
 

@@ -11,7 +11,9 @@
  * CSET ON makes the track POLY (a chord needs its voices), keeping the VOICE it had (cset_voice) for OFF to give back
  * (if VOICE is still POLY then); a sound loaded while it is on (ui.c load_end: cset_loaded) is made POLY too, its
  * own VOICE kept instead. A track set to MONO / LEGATO / UNISON by hand plays the chord's lowest note.
- * The ISR builds the chords (keyboard_block, midi_play); the UI sets cset_en / cset_set a byte at a time. */
+ * The ISR builds the chords (keyboard_block, midi_play); the UI sets cset_en / cset_set a byte at a time, a project
+ * loaded brings all of them whole (opstore.c xtra_misc: a block that found a track ON with the set of before played
+ * the wrong chord, tests/torn_test.c). */
 #include "cset_data.h"
 #define CSET_WIN 53                              /* F3: the first key that plays the list's own voicing */
 #define CSET_VNONE 0xFFu

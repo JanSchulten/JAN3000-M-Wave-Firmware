@@ -573,7 +573,8 @@ static const page_ops_t *page_ops(const page_t *pg)
     return pg->ops ? pg->ops : &none;
 }
 
-/* Global SHIMMER settings live in the project extras; G_* ids stay fixed on the wire. */
+/* Global SHIMMER settings live in the project extras; G_* ids stay fixed on the wire. The ISR reads the four a block at
+ * a time (fx.c shimmer_bus): a knob writes one, a project all four whole (opstore.c xtra_misc, tests/torn_test.c). */
 static int16_t shim_p[4] = {90, 60, 12, 127};          /* SIZE, DAMP, semitones, feedback */
 /* M-Vave-OP1: MIX 2, the serial chain's levels (fx.c chain_g), kept with the project's extras (opstore.c): 0 CHORUS,
  * 1 SHIMMER, 3 REVERB; the DELAY's is its MIX (G_DMIX: slot 2 shows it, fx_lvl[2] is not read). The ISR reads them a
