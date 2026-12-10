@@ -10,6 +10,12 @@
  *   TIME   TIMER4 (24 MHz) round each run, the shortest of several (the audio ISR interrupts some): a float
  *          multiply-add, an integer one, a float divide (ns, a dependent chain each); one voice of the waveshaper, a
  *          32-sample block, as per mille of the audio's time (32 samples at 44.1 kHz: 17 415 ticks)
+ *   DEN    (the audio plan, Phase 1.4) the multiply-add chain again with a subnormal operand (2^-132, x 1 + 0 keeps it
+ *          subnormal): its ns a link against the normal chain's says whether the FPU slows down on denormals (many do,
+ *          by 10 to 100 x), flushes them to zero (the result 0: tails end a little early, no cost) or treats them as
+ *          IEEE at full speed. The filters' and reverbs' float states decay into that range after a sound stops, so
+ *          the answer decides whether they need a floor (eq.c, the HALL, Plaits, dyn.c). The host's number is its own
+ *          CPU's; only the unit's counts (the console's `fpu`, MENU > SYSTEM > INFO's OCT+ message)
  * Its functions are noinline: the chains are measured as compiled, not folded into the caller. */
 /* (plaits_ws.c: included by engines.c with the WSHAPE engine) */
 
@@ -18,9 +24,12 @@
 #define FPB_RUNS 16u
 #define FPB_BLOCK_TICKS 17415u                /* 32 samples at 44.1 kHz in TIMER4 ticks */
 enum { FPB_NONE, FPB_OK, FPB_WS_DIFF, FPB_WRONG };
+enum { FPB_DEN_IEEE, FPB_DEN_FTZ, FPB_DEN_ODD };   /* the subnormal chain's result: kept, flushed to zero, something else */
 static struct {
     uint8_t state;                            /* FPB_*: NONE not run */
+    uint8_t den;                              /* FPB_DEN_* */
     uint16_t f_ns10, i_ns10, d_ns10;          /* ns x 10: float multiply-add, integer multiply-add, float divide */
+    uint16_t den_ns10;                        /* ns x 10: the multiply-add with a subnormal operand */
     uint16_t ws_pm;                           /* one waveshaper voice: per mille of the audio's time */
     uint32_t ws_hash, runs;
 } fpb;
@@ -86,10 +95,20 @@ static void fpu_probe(void)
     static volatile const int32_t IV[1] = {7};
     static volatile float sink;
     static volatile int32_t isink;
-    uint32_t r, t0, d, best_f = ~0u, best_i = ~0u, best_d = ~0u, best_w = ~0u;
+    static volatile const union { uint32_t u; float f; } DEN = {0x00020000u};   /* 2^-132: subnormal (the least normal
+                                                                                  * is 2^-126) */
+    static volatile const float ONE = 1.0f, ZERO = 0.0f;
+    union { float f; uint32_t u; } dr;
+    uint32_t r, t0, d, best_f = ~0u, best_i = ~0u, best_d = ~0u, best_w = ~0u, best_n = ~0u;
     int ok = fpb_check(IN, IV);
     fpb.ws_hash = fpb_ws_hash();
+    dr.f = fpb_fmac(DEN.f, ONE, ZERO, FPB_N);
+    fpb.den = (uint8_t)(dr.u == DEN.u ? FPB_DEN_IEEE : dr.u == 0u ? FPB_DEN_FTZ : FPB_DEN_ODD);
     for (r = 0; r < FPB_RUNS; r++) {
+        t0 = fm1_ticks();
+        sink = fpb_fmac(DEN.f, ONE, ZERO, FPB_N);
+        d = fm1_ticks() - t0;
+        best_n = d < best_n ? d : best_n;
         t0 = fm1_ticks();
         sink = fpb_fmac(IN[0], 0.999f, 0.001f, FPB_N);
         d = fm1_ticks() - t0;
@@ -113,6 +132,7 @@ static void fpu_probe(void)
     fpb.f_ns10 = (uint16_t)fpb_ns10(best_f, FPB_N);
     fpb.i_ns10 = (uint16_t)fpb_ns10(best_i, FPB_N);
     fpb.d_ns10 = (uint16_t)fpb_ns10(best_d, FPB_N);
+    fpb.den_ns10 = (uint16_t)fpb_ns10(best_n, FPB_N);
     fpb.ws_pm = (uint16_t)((best_w * 1000u + FPB_BLOCK_TICKS / 2u) / FPB_BLOCK_TICKS);
     fpb.state = (uint8_t)(!ok ? FPB_WRONG : fpb.ws_hash != FPB_WS_HASH ? FPB_WS_DIFF : FPB_OK);
     fpb.runs++;
@@ -136,5 +156,16 @@ static void fpu_probe_go(void)
         return;
     }
     fpu_probe();
-    ui_message(fpb.state == FPB_OK ? "FPU OK" : fpb.state == FPB_WS_DIFF ? "FPU: WAVESHAPER DIFFERS" : "FPU WRONG");
+    if (fpb.state != FPB_OK) {
+        ui_message(fpb.state == FPB_WS_DIFF ? "FPU: WAVESHAPER DIFFERS" : "FPU WRONG");
+        return;
+    }
+    if (fpb.den == FPB_DEN_FTZ) {
+        ui_message("FPU OK DEN FLUSHED");
+    } else {                                  /* the subnormal chain's time over the normal one's, one decimal */
+        char m[28];
+        str_cpy(m, fpb.den == FPB_DEN_IEEE ? "FPU OK DEN x" : "FPU OK DEN? x", sizeof m);
+        fpb_fix1(m + str_len(m), fpb.f_ns10 ? (fpb.den_ns10 * 10u + fpb.f_ns10 / 2u) / fpb.f_ns10 : 0u);
+        ui_message(m);
+    }
 }
