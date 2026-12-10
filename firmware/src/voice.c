@@ -48,8 +48,9 @@ static uint32_t lfo_rand(track_t *t)
  * advances 2^32 x CTL / cycle a block (two 32-bit divides; the 1-bit truncation of 0xFFFFFFFF drifts by less than a
  * millionth of a cycle a cycle). OFF: RATE's table, as before */
 static uint32_t div_samples(uint32_t div);         /* (fx.c) */
-static __attribute__((noinline)) uint32_t lfo_sync_inc(const track_t *t)   /* (not inlined: its divides stay out of
-                                                                           * the audio ISR's loop over the tracks) */
+static uint32_t beat_samples(void);                /* (fx.c) */
+static __attribute__((noinline)) uint32_t lfo_sync_calc(const track_t *t)   /* (not inlined: its divides stay out of
+                                                                            * the audio ISR's loop over the tracks) */
 {
     uint32_t cyc, q, r;
     cyc = div_samples(LSYNC_DIV[(uint32_t)t->p[P_LSYNC] % NELEM(LSYNC_DIV)]);
@@ -57,6 +58,22 @@ static __attribute__((noinline)) uint32_t lfo_sync_inc(const track_t *t)   /* (n
     q = 0xFFFFFFFFu / cyc;
     r = 0xFFFFFFFFu % cyc;
     return q * CTL + (r * CTL + CTL) / cyc;
+}
+/* M-Vave-OP1 (the audio plan, Phase 2.2): the step is a function of SYNC and the quarter alone, so it is made once a
+ * change of either (three divides a part a block before, the index's modulo and the two of 2^32 / cycle): lsync_c, the
+ * part's own (indexed by its part: the second core), keyed on both. At boot q 0 and sync 0: never a key (SYNC 0 is OFF,
+ * and lfo_sync_inc is not asked; the quarter is never 0) */
+static struct { uint32_t q, inc; int16_t sync; } lsync_c[NTRK];
+static __attribute__((noinline)) uint32_t lfo_sync_inc(const track_t *t)   /* (out of line: off the ISR's loop budget) */
+{
+    uint32_t q = beat_samples(), k = trk_index(t) % NTRK;
+    int16_t sync = t->p[P_LSYNC];
+    if (lsync_c[k].q != q || lsync_c[k].sync != sync) {
+        lsync_c[k].inc = lfo_sync_calc(t);
+        lsync_c[k].q = q;
+        lsync_c[k].sync = sync;
+    }
+    return lsync_c[k].inc;
 }
 
 #if FELUCCA_CPU2
@@ -576,20 +593,35 @@ static uint32_t esync_one(uint32_t quarter, int32_t v, uint32_t i)
     x = x - x2 / 2u + x3 / 6u - x4 / 24u;
     return x < 1u ? 1u : x > 65535u ? 65535u : x;
 }
-static __attribute__((noinline)) void esync_coef(track_t *t)   /* (not inlined: its divides stay out of the audio
+/* M-Vave-OP1 (the audio plan, Phase 2.2): the three steps are a function of the quarter and the three times' note values
+ * (esync_idx: 25 of them) alone, so they are made once a change of any (six divides a part a block before): esync_c
+ * holds what the part's T_ESYNC(t) was made from, the part's own (indexed by its part: the second core). OFF puts q 0
+ * (never a quarter), so ON again computes; the matrix (mod.c) moving a time a block misses a block, as it cost before */
+static struct { uint32_t q, idx; } esync_c[NTRK];
+static __attribute__((noinline)) void esync_calc(uint32_t *k, uint32_t q, const int16_t *p)   /* (not inlined: its
+                                                              * divides stay out of the audio ISR's loop over the voices) */
+{
+    k[0] = esync_one(q, p[P_ATK], 0);
+    k[1] = esync_one(q, p[P_DEC], 1);
+    k[2] = esync_one(q, p[P_REL], 2);
+}
+static __attribute__((noinline)) void esync_coef(track_t *t)   /* (out of line, as before: the key's work off the
                                                               * ISR's loop over the voices) */
 {
     const int16_t *p = t->p;
-    uint32_t *k = T_ESYNC(t);
+    uint32_t *k = T_ESYNC(t), part = trk_index(t) % NTRK;
     if (p[P_ESYNC]) {
-        uint32_t q = beat_samples();
-        k[0] = esync_one(q, p[P_ATK], 0);
-        k[1] = esync_one(q, p[P_DEC], 1);
-        k[2] = esync_one(q, p[P_REL], 2);
+        uint32_t q = beat_samples(), idx = esync_idx(p[P_ATK]) | esync_idx(p[P_DEC]) << 5 | esync_idx(p[P_REL]) << 10;
+        if (esync_c[part].q != q || esync_c[part].idx != idx) {
+            esync_calc(k, q, p);
+            esync_c[part].q = q;
+            esync_c[part].idx = idx;
+        }
     } else {                                            /* OFF: the tables, as always */
         k[0] = ENV_LIN[p[P_ATK] & 127];
         k[1] = ENV_EXP[p[P_DEC] & 127];
         k[2] = ENV_EXP[p[P_REL] & 127];
+        esync_c[part].q = 0;
     }
 }
 

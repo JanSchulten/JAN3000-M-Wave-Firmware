@@ -61,7 +61,8 @@
 # ENGINE MEMORY (tests/union_test.c, 1.5): engine switches on a part (every pair and A -> B -> A of the engines that
 #                   share the part's state region, with others), hashed against 1.4's (tests/union_golden.txt).
 # DIVIDES (tests/divcache_test.c, M-Vave-OP1 audio plan phase 2.2): the audio ISR's per-block divides cached (the
-#                   tempo's quarter, TUNE's terms, the sends' clamps a part) or replaced by identities (a note value's
+#                   tempo's quarter, TUNE's terms, the sends' clamps, LFO 2 SYNC's step and ENV SYNC's three a part) or
+#                   replaced by identities (a note value's
 #                   denominator, SWG's / 250, the bend's terms, a fade's / 4, a step's successor, a track's and a voice's
 #                   index): scenes that move every input under a render hashed against the sources before the caches
 #                   (tests/divcache_golden.txt), and the identities against the divides over their ranges.

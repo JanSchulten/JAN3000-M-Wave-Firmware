@@ -4,7 +4,8 @@
  * either cached, keyed on the inputs it is made from, or replaced by an identity, and the output has to stay bit for bit
  * what the divides gave while those inputs move under a render. The caches: the quarter's samples FS x 60 / BPM
  * (fx.c tempo_c, refreshed at a block's start, the divide again when the key misses), MENU > AUDIO TUNE's two terms
- * (voice.c tune_c), the sends' clamps 0x7FFFFFFF / m a part (fx.c mixg_t xm_d / xm_lim, sh_d / sh_lim: send_lim). The
+ * (voice.c tune_c), the sends' clamps 0x7FFFFFFF / m a part (fx.c mixg_t xm_d / xm_lim, sh_d / sh_lim: send_lim), LFO 2
+ * SYNC's step and ENV SYNC's three a part (voice.c lsync_c, esync_c). The
  * identities: a note value's denominator by shifts and a multiply (fx.c div_den), SWG's / 250 (core.h div250), the bend's
  * terms by shifts and a table (voice.c BEND_FINE), an engine fade's / 4 (voice.c track_render), a step's successor by a
  * compare (core.h seq_next), a track's and a voice's index without the pointer difference's divide (core.h trk_index,
@@ -16,7 +17,8 @@
  *        TEMPO    the four parts' sequencer (SWG on two, LFO 2 SYNC and ENV SYNC on, the arp with its SWG on one, the
  *                 click) while BPM jumps every 24 blocks (120 .. 240 .. 40), a LEN cut to 3 under a step past 6 and put
  *                 back, SWG turned under it;
- *        CLOCK    held chords with LFO 2 SYNC and ENV SYNC on the external clock, its measured beat moving every 24 blocks;
+ *        CLOCK    held chords with LFO 2 SYNC and ENV SYNC on the external clock, its measured beat moving every 24 blocks,
+ *                 SYNC's note value, ATK and REL moved under it, ENV SYNC off and on again;
  *        SENDS    an 8-voice chord at LEVEL 127 through a full DRIVE (the part's block far above the sends' clamp, which
  *                 bites every block a send is up) with CHO DLY REV SHIM stepping every 8 blocks, LEVEL with them; SPREAD
  *                 the same through mix_spread;
@@ -150,6 +152,15 @@ static void sc_clock(void)
     for (k = 0; k < sizeof BEAT / sizeof BEAT[0]; k++) {
         midi_beat_samples = BEAT[k];
         dblocks(24);
+        if (k == 1u) {                                  /* SYNC's note value and a time moved under the beat */
+            trk[0].p[P_LSYNC] = 5;
+            trk[1].p[P_ATK] = 70;
+            dblocks(12);
+            trk[1].p[P_ESYNC] = 0;                      /* ENV SYNC off and on again: the tables between */
+            dblocks(12);
+            trk[1].p[P_ESYNC] = 1;
+            trk[1].p[P_REL] = 90;
+        }
     }
     midi_beat_samples = 0;                              /* (the BPM again) */
     dblocks(24);
