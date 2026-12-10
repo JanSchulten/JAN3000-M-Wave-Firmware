@@ -26,11 +26,15 @@
  * grains) lands off a block boundary and counts as motion, so a macro of those engines can read smoother than it is.
  *
  * Verdict: a kind of parameter that is meant to be smooth FAILs when its flick steps; every other finding is a
- * `note` line, the work list for the glides. Of the kinds that should be smooth (fx.c mix_part: LEVEL, the sends,
- * the DRIVE's MIX), the DRIVE's MIX is the only one slewed today (fx.c track_insert, SL_SLOPE: a flick glides over
- * 2.9 ms); LEVEL, PAN and the sends are read from t->p once a block, unslewed, and step the signal (their numbers in
- * the table): they are listed as notes until they glide (KIND_FAIL below), not hidden under a looser threshold.
- * Cutoff is a note on every engine: no engine slews its cutoff today (the filters' states carry over, so a step in
+ * `note` line, the work list for the glides. The kinds that glide (KIND_FAIL below): LEVEL and PAN, the sends, the
+ * DRIVE's MIX A B C and the chain's globals. The DRIVE's MIX slews with SL_SLOPE (fx.c ins_drive, a flick over 2.9 ms);
+ * LEVEL, PAN, the sends, the DRIVE's LEVEL (C), the CHORUS's DEPTH and the DELAY's MIX ramp a sample towards the
+ * value, the whole swing in a few blocks (fx.c mixg_t: GL_LVL, GL_PAN, GL_SEND, GL_CD; before them the mix read t->p
+ * once a block and a flick stepped the signal by 13 .. 68 % of its peak, DEPTH 64 %). The DRIVE's A and B and the
+ * other globals (BPM, TIME, CRT, TUNE) do not glide: their step reaches the output through a filter's state or a
+ * delay (TIME crossfades, dly_glide) and reads under 1.5 x the motion here; a detent can still flag a glide on a
+ * signal with steps of its own on the block grid (LOFI's held samples, the kits), so only the flick FAILs. Cutoff is
+ * a note on every engine: no engine slews its cutoff today (the filters' states carry over, so a step in
  * the coefficient is small on an LP, but it is a step). Prints a table: engine, parameter, kind, for the detent and
  * the flick the worst jump (16-bit units, % of the peak, x the motion), where (s, from > to, the signal), the
  * verdict: ok, note, FAIL, or unseen (the value had no effect inside the window: taken at the next note, as DRUM's
@@ -59,9 +63,10 @@ static const char *const SIG_NAME[NSG] = {"outL", "outR", "busCHO", "busDLY", "b
 
 enum { K_LEVEL, K_SEND, K_MIX, K_CUTOFF, K_ENV, K_MACRO, K_SWITCH, K_INSERT, K_GLOBAL, K_N };
 static const char *const KIND_NAME[K_N] = {"level", "send", "mix", "cutoff", "env", "macro", "switch", "insert", "global"};
-/* the kinds whose flick FAILs the test: only what glides today (see the top). LEVEL and the sends belong here and
- * are demoted to notes until fx.c slews them: K_LEVEL 0, K_SEND 0 */
-static const uint8_t KIND_FAIL[K_N] = {0, 0, 1, 0, 0, 0, 0, 0, 0};
+/* the kinds whose flick FAILs the test: what glides (see the top): LEVEL and PAN, the sends, the DRIVE's MIX, the
+ * DRIVE's A B C (C glides; A and B read smooth by the measure), the chain's globals (DEPTH and MIX glide, TIME
+ * crossfades, the rest read smooth or arrive later). Cutoff, the envelope and the macros are notes */
+static const uint8_t KIND_FAIL[K_N] = {1, 1, 1, 0, 0, 0, 0, 1, 1};
 
 typedef struct {                   /* one sweep's worst step */
     int32_t jump, own, peak;       /* 16-bit units */
