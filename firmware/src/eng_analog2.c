@@ -138,12 +138,13 @@ static const uint8_t A2_OSC2_PRESET[NELEM(ANALOG2_PRESETS)][4] = {
     {100, 0, 0, 60}, {90, 80, 30, 90}, {80, 40, 60, 72}, {70, 110, 50, 33},
 };
 
-/* preset pi's WAVE 2 values into the track (ui.c apply_preset_to, after the rest of the preset), ANALOG2 only */
-static void a2_preset(track_t *t, uint32_t pi)
+/* preset pi's WAVE 2 values into p, the sound a load builds (ui.c preset_load_to: the track takes it whole, with the
+ * rest of the preset), ANALOG2 only */
+static void a2_preset(int16_t *p, uint32_t pi)
 {
     uint32_t k;
     for (k = 0; k < 4u; k++)
-        t->p[P_A2_CUT2 + k] = A2_OSC2_PRESET[pi % NELEM(ANALOG2_PRESETS)][k];
+        p[P_A2_CUT2 + k] = A2_OSC2_PRESET[pi % NELEM(ANALOG2_PRESETS)][k];
 }
 
 static const engine_t ENG_ANALOG2 = {

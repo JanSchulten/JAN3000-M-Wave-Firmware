@@ -7,21 +7,25 @@
  * Mono buses (the CHORUS, HALL, SHIMMER and the CLOUD add a side), stereo dry mix. */
 #define DLY_LEN 65536u           /* 1.49 s: 1/4 fits from 41 BPM, 1/4D from 61, 1/2 from 81 */
 /* M-Vave-OP1: the delay bus is FX1, of a TYPE (fx1.c): DELAY, or CLOUD (granular, in the delay's line). Its settings:
- * the main loop's (FX1 and CLOUD pages), kept with the project's extras (opstore.c); bytes the ISR reads a block at a time */
+ * the main loop's (FX1 and CLOUD pages), kept with the project's extras (opstore.c); bytes the ISR reads a block at a
+ * time: a knob writes one (a block with the step before is the same sound), a project all eight in one piece (opstore.c
+ * xtra_fx1) */
 enum { FX1_DELAY, FX1_CLOUD, FX1_NTYPE };
-static volatile struct {
+typedef struct {
     uint8_t type;                        /* FX1_* */
     uint8_t size, dens, spread;          /* CLOUD: the grains' length, rate and spread, 0..100 */
     int8_t pitch;                        /* .. their pitch, -24..+24 semitones */
     uint8_t rnd, fdbk, mix;              /* .. RAND (detune, reversed), FDBK, MIX, 0..100 */
-} fx1s = {FX1_DELAY, 50, 50, 30, 0, 10, 0, 80};
-/* M-Vave-OP1: the chorus bus's TYPE and FDBK (the CHORUS page; kept with the project's extras, opstore.c; the ISR reads
- * them a block at a time). TYPE CHORUS with FDBK 0 is Felucca's chorus bit for bit */
+} fx1s_t;
+static volatile fx1s_t fx1s = {FX1_DELAY, 50, 50, 30, 0, 10, 0, 80};
+/* M-Vave-OP1: the chorus bus's TYPE and FDBK (the CHORUS page; kept with the project's extras, opstore.c: both in one
+ * piece; the ISR reads them a block at a time). TYPE CHORUS with FDBK 0 is Felucca's chorus bit for bit */
 enum { CHO_CHORUS, CHO_FLANGER, CHO_VIBRATO, CHO_NTYPE };
-static volatile struct {
+typedef struct {
     uint8_t type;                        /* CHO_* */
     uint8_t fdbk;                        /* 0..100 */
-} chos;
+} chos_t;
+static volatile chos_t chos;
 static int32_t cho_wet[CTL], cho_sd[CTL], shim_wet[CTL], chain_rev[CTL];
 static uint8_t cho_on;                   /* the CHORUS gave something this block (cho_bus): it feeds the stages after it */
 /* MIX 2's level of stage k (0 CHORUS, 1 SHIMMER, 3 REVERB; params.c fx_lvl), Q15 */

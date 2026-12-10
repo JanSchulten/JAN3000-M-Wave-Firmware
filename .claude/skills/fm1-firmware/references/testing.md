@@ -67,6 +67,14 @@ and confirm it goes red.
   `WC_NOCLOUD`, `WC_NOHALL`, `WC_NODYN`, `WC_NOSHIM`, `WC_FDBK=n` take a stage out to find a culprit.
 - **UBSan over the render path** (`UBSAN_DSP=1 sh tests/run_tests.sh`): regress, worst case and dual core with
   every UBSan check on. Opt-in while the Rote Liste of the audio plan is open; then the default.
+- **Torn reads** (`tests/torn_test.c`, M-Vave-OP1): a set of values the main loop writes and the audio ISR reads a block
+  at a time must reach it whole: a preset's parameters (ui.c `preset_load_to`), HOME > MASTER's terms (dyn.c `dyn_poll`,
+  `dyn_req`), FX1's eight and the CHORUS's two from a project's extras (opstore.c `xtra_fx1`, `xtra_misc`). core.h
+  `ISR_HOOK()` is a seam between two of those writes (nothing on the target); the test defines it to run one `mix_block`
+  there, as persistence_test.c runs the ISR inside `fm1_irq_off`, and compares the block with the same block of a run
+  where the set was written whole (OLD, NEW): the block at the seam must be OLD whole, the block after it NEW. Three runs
+  start from the same boot state (`audio_fresh`: the lines, the master, the seeds, the engines' memory) so every block
+  compares bit for bit. A new hand-over gets a seam and a case here; with the writes in place every case went red.
 - **Register lint** (`tools/reg_lint.py build/felucca.s`, M-Vave-OP1): the ISR wrappers in `firmware/hal/fm1_isr.S`
   save only psr, rets, reti and r0..r3 around the C bodies, so every function the compiler emits must save in its
   prolog whatever else it writes (r4..r15, the FPU's floats live there too). The lint reads `clang -S` of the image's

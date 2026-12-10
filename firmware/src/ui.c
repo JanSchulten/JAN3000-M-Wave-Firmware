@@ -1607,11 +1607,17 @@ static int preset_fx(uint32_t i) { return (i >= P_DIST && i <= P_REV) || i == P_
 /* preset pi of the engine the track asked for: the sound only (not the steps, not param_kept); sends: also the
  * preset's sends (or 0 0 28 36; CHO 24 before the serial chain) and the DRIVE OFF, as every load set them before M-Vave-OP1. The preset's old DIST
  * (retired, fx.c track_insert) becomes a SOFT DRIVE of about its gain (DIST d: 1 + d^2 / 2048, DRIVE a: 1 + 3 a^2 /
- * 4096, so a = 0.82 d), at the drives' default TONE and LEVEL */
+ * 4096, so a = 0.82 d), at the drives' default TONE and LEVEL.
+ * The sound is built in a copy and the track takes it in one piece with the interrupts off (a copy of P_COUNT values,
+ * as fm4_apply's; the release of what sounds, panic_req, goes with it): the audio ISR renders every block with the old
+ * sound or the new one, never a block with the old engine values under the new filter and envelope (a click, a burst:
+ * tests/torn_test.c). The main loop reads the track's values at once (the undo copy, motion_rebase, the cards), which a
+ * request the ISR takes at a block's start would make a block stale */
 static void preset_load_to(track_t *t, uint32_t pi, uint32_t sends)
 {
     const engine_t *e = ENGINES[t->eng_req % NENGINES];
-    uint32_t i;
+    int16_t p[P_COUNT];
+    uint32_t i, f;
 #if !FELUCCA_FM4
     if (t->eng_req % NENGINES == ENGI_DIGITAL) {
         fm4_load_preset(t, pi);
@@ -1625,51 +1631,60 @@ static void preset_load_to(track_t *t, uint32_t pi, uint32_t sends)
         return;
     }
     load_begin(t, UNDO_SOUND);
-    panic_req |= (uint8_t)(1u << trk_index(t));       /* MONO/POLY may change: release what sounds */
     t->user = 0;
     if (t == TSEL)
         sync_reload = 1;
     if (!e->npresets) {
+        panic_req |= (uint8_t)(1u << trk_index(t));   /* MONO/POLY may change: release what sounds */
         load_end(t);
         return;
     }
     pi = preset_orig(e, pi % e->npresets);
-    t->preset = (uint8_t)pi;
+    memcpy(p, t->p, sizeof p);
     for (i = 0; i < P_E0; i++)                        /* the rest of the sound to its defaults: a preset */
         if (!param_kept(i) && (sends || !preset_fx(i)))   /* sounds the same after any edit */
-            t->p[i] = TP[i].def;
+            p[i] = TP[i].def;
+    ISR_HOOK();                                       /* (a host test: a block here sees the old sound whole) */
     for (i = 0; i < 8u; i++)
-        t->p[P_E0 + i] = (int16_t)e->presets[pi].e[i];
-    t->p[P_ATK] = e->presets[pi].env[0];
-    t->p[P_DEC] = e->presets[pi].env[1];
-    t->p[P_SUS] = e->presets[pi].env[2];
-    t->p[P_REL] = e->presets[pi].env[3];
-    t->p[P_ED_FLT] = e->presets[pi].fenv;
-    t->p[P_VOICE] = e->presets[pi].mono ? V_LEGATO : V_POLY;   /* mono presets keep the legato feel */
+        p[P_E0 + i] = (int16_t)e->presets[pi].e[i];
+    p[P_ATK] = e->presets[pi].env[0];
+    p[P_DEC] = e->presets[pi].env[1];
+    p[P_SUS] = e->presets[pi].env[2];
+    p[P_REL] = e->presets[pi].env[3];
+    p[P_ED_FLT] = e->presets[pi].fenv;
+    p[P_VOICE] = e->presets[pi].mono ? V_LEGATO : V_POLY;   /* mono presets keep the legato feel */
     if (sends) {   /* the power-on sounds' sends */
         static const uint8_t FX_DEF[4] = {0, 0, 28, 36};   /* (CHO 24 before the serial chain: a SHIMMER on all) */
         const preset_t *pr = &e->presets[pi];
         for (i = 0; i < 4u; i++)
-            t->p[P_DIST + i] = (int16_t)(pr->fx[i] ? pr->fx[i] - 1 : FX_DEF[i]);
-        if (t->p[P_DIST]) {
-            t->p[P_ITYPE] = IT_SOFT;
-            t->p[P_IA] = (int16_t)(t->p[P_DIST] * 13 / 16);
-            t->p[P_DIST] = 0;
+            p[P_DIST + i] = (int16_t)(pr->fx[i] ? pr->fx[i] - 1 : FX_DEF[i]);
+        if (p[P_DIST]) {
+            p[P_ITYPE] = IT_SOFT;
+            p[P_IA] = (int16_t)(p[P_DIST] * 13 / 16);
+            p[P_DIST] = 0;
         }
     }
-    fm6_track_loaded(t);                              /* FM6: the preset's patch (its SLOT) */
-    if (e == &ENG_ANALOG2)                            /* .. ANALOG2: WAVE 2's values (eng_analog2.c) */
-        a2_preset(t, pi);
+    if (e == &ENG_ANALOG2)                            /* ANALOG2: WAVE 2's values (eng_analog2.c) */
+        a2_preset(p, pi);
+    f = motion_guard();                               /* the audio ISR sees the old sound or the new one */
+    memcpy(t->p, p, sizeof p);
+    t->preset = (uint8_t)pi;
+    panic_req |= (uint8_t)(1u << trk_index(t));       /* MONO/POLY may change: release what sounds */
+    motion_unguard(f);
+    fm6_track_loaded(t);                              /* FM6: the preset's patch (its SLOT; fm6_set_patch hands it
+                                                       * over by a generation of its own) */
     load_end(t);
 }
 static void apply_preset_to(track_t *t, uint32_t pi) { preset_load_to(t, pi, 0); }
 
-/* the engine's defaults and its first preset. With the audio IRQ off: the ISR sees the old engine with
- * its values or the new one with its own (voice.c engine_block), never one with the other's */
+/* the engine's defaults and its first preset. The engine asked for and its own values go to the track in one piece
+ * with the interrupts off (eight values): the ISR sees the old engine with its values or the new one with its own
+ * (voice.c engine_block), never one with the other's, which index its tables; the preset comes after it, whole as
+ * well (preset_load_to). Until M-Vave-OP1 the interrupts were off around the whole load, undo and motion included */
 static void set_engine_of(track_t *t, uint32_t ei)
 {
     const engine_t *e;
-    uint32_t i;
+    uint32_t i, f;
     ei = eng_successor(ei % NENGINES);               /* (M-Vave-OP1: a retired engine asked for: its successor) */
     e = ENGINES[ei];
 #if !FELUCCA_FM4
@@ -1679,12 +1694,12 @@ static void set_engine_of(track_t *t, uint32_t ei)
     }
 #endif
     load_begin(t, UNDO_SOUND);
-    fm1_irq_off();
+    f = motion_guard();
     t->eng_req = (uint8_t)(ei % NENGINES);
     for (i = 0; i < 8u; i++)
         t->p[P_E0 + i] = e->edit[i].def;
+    motion_unguard(f);
     apply_preset_to(t, 0);
-    fm1_irq_on();
     load_end(t);
 }
 

@@ -229,33 +229,46 @@ static void xtra_lanes(fxt_lane_t *dst, const proj_xtra_t *x, uint32_t proj, con
     }
 }
 /* FX1's settings x holds (fx1s); x of another project, an older one without them, or none: Felucca's DELAY, the CLOUD's
- * defaults */
+ * defaults. Built in a copy and swapped in whole with the interrupts off (two words): the audio ISR reads the eight a
+ * block at a time (fx1.c) and a knob writes one of them, but a project brings all eight, and a block that took a new
+ * TYPE and SIZE with the old PITCH and MIX played a cloud of neither project (tests/torn_test.c) */
 static void xtra_fx1(const proj_xtra_t *x, uint32_t proj)
 {
     static const uint8_t DEF[8] = {FX1_DELAY, 50, 50, 30, 0, 10, 0, 80};
     const uint8_t *v = xtra_ok(x, proj) && x->size >= XTRA_V2 ? x->fx1 : DEF;
-    fx1s.type = v[0] < FX1_NTYPE ? v[0] : FX1_DELAY;
-    fx1s.size = v[1] > 100u ? 100u : v[1];
-    fx1s.dens = v[2] > 100u ? 100u : v[2];
-    fx1s.spread = v[3] > 100u ? 100u : v[3];
-    fx1s.pitch = (int8_t)clamp((int8_t)v[4], -24, 24);
-    fx1s.rnd = v[5] > 100u ? 100u : v[5];
-    fx1s.fdbk = v[6] > 100u ? 100u : v[6];
-    fx1s.mix = v[7] > 100u ? 100u : v[7];
+    fx1s_t n;
+    uint32_t f;
+    n.type = v[0] < FX1_NTYPE ? v[0] : FX1_DELAY;
+    n.size = v[1] > 100u ? 100u : v[1];
+    n.dens = v[2] > 100u ? 100u : v[2];
+    n.spread = v[3] > 100u ? 100u : v[3];
+    ISR_HOOK();                                     /* (a host test: a block here plays the settings before, whole) */
+    n.pitch = (int8_t)clamp((int8_t)v[4], -24, 24);
+    n.rnd = v[5] > 100u ? 100u : v[5];
+    n.fdbk = v[6] > 100u ? 100u : v[6];
+    n.mix = v[7] > 100u ? 100u : v[7];
+    f = motion_guard();
+    memcpy((void *)&fx1s, &n, sizeof n);
+    motion_unguard(f);
 }
 /* SCL > CSET's ON, SET and VOICE before it of each track (cset.c), the CHORUS's TYPE and FDBK (fx.c) and GLO > KEY's
  * run (key.c) x holds; x of another project, an older one, or none: off (set 1), Felucca's chorus, no KEY. An older
  * one's ORCHID (gone): nothing */
 static void xtra_misc(const proj_xtra_t *x, uint32_t proj)
 {
-    uint32_t k, ok = xtra_ok(x, proj) && x->size >= XTRA_V3, ok4 = ok && x->size >= XTRA_V4, ok6 = ok && x->size >= XTRA_V6, sh;
+    uint32_t k, ok = xtra_ok(x, proj) && x->size >= XTRA_V3, ok4 = ok && x->size >= XTRA_V4, ok6 = ok && x->size >= XTRA_V6, sh, f;
+    chos_t c;
     cset_en = ok6 ? (uint8_t)(x->cset_en & ((1u << NTRK) - 1u)) : 0u;
     for (k = 0; k < NTRK; k++) {
         cset_set[k] = ok6 && x->cset_set[k] < CSET_N ? x->cset_set[k] : 0u;
         cset_voice[k] = ok6 && ((cset_en >> k) & 1u) && x->cset_voice[k] <= V_UNISON ? x->cset_voice[k] : CSET_VNONE;
     }
-    chos.type = ok && x->cho[0] < CHO_NTYPE ? x->cho[0] : CHO_CHORUS;   /* (the CHORUS's: fx.c) */
-    chos.fdbk = ok && x->cho[1] <= 100u ? x->cho[1] : 0u;
+    c.type = ok && x->cho[0] < CHO_NTYPE ? x->cho[0] : CHO_CHORUS;   /* (the CHORUS's: fx.c; the two swapped in whole, */
+    ISR_HOOK();                                     /* as FX1's: a FLANGER with the CHORUS's FDBK of before is neither) */
+    c.fdbk = ok && x->cho[1] <= 100u ? x->cho[1] : 0u;
+    f = motion_guard();
+    memcpy((void *)&chos, &c, sizeof c);
+    motion_unguard(f);
     sh = ok6 && (x->fx_serial & 0x80u);             /* (the SHIMMER page's; extras of before: the defaults. The */
     shim_p[0] = sh ? (int16_t)(x->shim_size & 0x7Fu) : 90;      /* chain is serial in every project) */
     shim_p[1] = sh ? (int16_t)(x->shim_damp & 0x7Fu) : 60;

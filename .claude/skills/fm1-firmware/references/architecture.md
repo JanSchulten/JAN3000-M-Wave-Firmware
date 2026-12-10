@@ -29,6 +29,12 @@ Everything is `static`. Names are short and prefixed by subsystem (`key_`, `seq_
   `panic_req`, `aud_req`, the scenes' `scn.req`); the ISR consumes them at a block start. Plain
   settings the ISR only reads (a parameter, the KEY's roots) may be written directly if a torn read is
   harmless. A UI that reads ISR data structures (the arp's note list, a lane) must tolerate a frame of inconsistency.
+- **A set of values goes over whole** (M-Vave-OP1, tests/torn_test.c): where several words make one set the ISR reads
+  in a block, the main loop builds it in a copy and hands it over in one piece: a request flag the ISR takes once a block
+  (`eqx.req`, dyn.c `dyn_req` for the MASTER's terms, fm6.c's patch generation) when the main loop need not read the
+  result at once; else a copy swapped in with the interrupts off, short (ui.c `preset_load_to`: P_COUNT values, as
+  `fm4_apply`; opstore.c `xtra_fx1`, `xtra_misc`: two words, one). Never the interrupts off around a long loop. Put core.h
+  `ISR_HOOK()` between two of the writes and a case in torn_test.c.
 
 ## Tracks, parameters, the song
 
