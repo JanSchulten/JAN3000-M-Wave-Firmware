@@ -24,7 +24,7 @@ static inline int32_t sine_i(uint32_t ph)
     int32_t a = SINE[i], b = SINE[(i + 1u) & 1023u];
     return a + (((b - a) * (int32_t)((ph >> 7) & 0x7FFFu)) >> 15);
 }
-static inline int32_t osc_sine(uint32_t ph) { return sine_i(ph); }
+#define osc_sine sine_i          /* (as a function of its own it was outlined twice: 40 bytes each) */
 
 /* polyBLEP residual (Q15) around a wrap of a phase accumulator */
 static inline int32_t blep(uint32_t ph, uint32_t inc)

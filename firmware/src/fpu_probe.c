@@ -89,10 +89,13 @@ static uint32_t fpb_ws_hash(void)
 }
 
 static uint32_t fpb_ns10(uint32_t ticks, uint32_t n) { return (ticks * 10000u / 24u + n / 2u) / n; }   /* ticks of n -> ns x 10 a link */
+/* the probe's inputs (volatile: computed at run time, not by the compiler); core 1's check reads the same (cpu2.c) */
+static volatile const float FPB_IN[6] = {1.5f, 2.25f, 0.125f, 1.0f, 3.0f, -2.75f};
+static volatile const int32_t FPB_IV[1] = {7};
 static void fpu_probe(void)
 {
-    static volatile const float IN[6] = {1.5f, 2.25f, 0.125f, 1.0f, 3.0f, -2.75f};
-    static volatile const int32_t IV[1] = {7};
+    const volatile float *IN = FPB_IN;
+    const volatile int32_t *IV = FPB_IV;
     static volatile float sink;
     static volatile int32_t isink;
     static volatile const union { uint32_t u; float f; } DEN = {0x00020000u};   /* 2^-132: subnormal (the least normal

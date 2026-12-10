@@ -104,6 +104,10 @@ and confirm it goes red.
   `(the detent only)` notes), so only the flick decides. `ZIPPER_ENGINE=NAME`, `ZIPPER_PARAM=LABEL`, `VERBOSE=1` (every
   flagged step), `JOBS=n`. ~10 s on 4 cores. To prove it bites: drop the `SL_SLOPE` clamp on `s->w` in `fx.c
   ins_drive` and the `mix` kind goes red; set a `GL_*` to its gain's whole range (a step in one sample) and its kind.
+- **Flash audit** (`python3 tools/flash_audit.py` after `./build.sh`, M-Vave-OP1): the image by file and by kind (code,
+  tables, fonts, icons, keycaps, samples, presets, strings), the largest symbols, and what nothing reaches from `_start`,
+  the vectors and core 1 through calls and data pointers. `docs/FLASH_AUDIT.md` has the tables, what was freed and what
+  each option or feature would free (`FELUCCA_UAC=0 ./build.sh` measures an option).
 - **Register lint** (`tools/reg_lint.py build/felucca.s`, M-Vave-OP1): the ISR wrappers in `firmware/hal/fm1_isr.S`
   save only psr, rets, reti and r0..r3 around the C bodies, so every function the compiler emits must save in its
   prolog whatever else it writes (r4..r15, the FPU's floats live there too). The lint reads `clang -S` of the image's
