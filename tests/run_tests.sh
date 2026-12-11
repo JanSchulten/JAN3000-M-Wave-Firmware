@@ -70,6 +70,11 @@
 #                   (the tempo and SWING turned while OFF), on a SPREAD part too; GRAIN's voices coming and going, SRC
 #                   and engine switches under them; ROOM's send, SIZE, DAMP, the tail, the model switched: each scene
 #                   one hash against the code before (tests/idle_golden.txt); the second core's split against the
+# IDLE PATHS 2 (tests/idle2_test.c, audio plan 2.5): the buses and the master asleep while they have nothing to do (fx.c
+#                   idl, dyn.c master_block): a scene a stage (the CHORUS, the DELAY, ROOM, SPRING, HALL, the master, the
+#                   sums' clear), each silence, a burst, the tail to 0, the sleep, the knobs and the TYPE turned while
+#                   asleep, the wake, the send off under a held chord; one hash of the mix and of the stages' states after
+#                   against the code before (tests/idle2_golden.txt)
 #                   enumeration of before for every keep mask and 64 000 random costs.
 # UI renders (tests/ui_render.c): every screen in every palette from the real drawing code: the layout lint (no text
 #                   off the screen, cut, hidden, overlapping or spilling out of its cell / card; only free text
@@ -616,6 +621,9 @@ if [ -f build/gen/felucca_tables.h ]; then
     $CC -O2 -w -Ibuild/gen -Ifirmware/src -o "$OUT/idle_test" tests/idle_test.c -lm
     run "idle paths (audio plan 2.5): SLICER off / on / off, GRAIN's grain lists, ROOM comb by comb, the split's table: as the code before" \
         "$OUT/idle_test" tests/idle_golden.txt
+    $CC -O2 -w -Ibuild/gen -Ifirmware/src -o "$OUT/idle2_test" tests/idle2_test.c -lm
+    run "idle paths, round 2 (audio plan 2.5): the CHORUS, DELAY, ROOM / SPRING / HALL, chain_reverb, the master and the sums asleep on silence, awake on a burst, the knobs turned meanwhile: the mix and the states as the code before" \
+        "$OUT/idle2_test" tests/idle2_golden.txt
     $CC -O2 -w -Ibuild/gen -Ifirmware/src -o "$OUT/swing_test" tests/swing_test.c -lm
     run "SWING: track + stored global at most 100, sequencer and SLICER step lengths, the SWG display" "$OUT/swing_test"
     $CC -O1 -w -Ibuild/gen -Ifirmware/src -Itests -o "$OUT/swingfold_test" tests/swingfold_test.c -lm

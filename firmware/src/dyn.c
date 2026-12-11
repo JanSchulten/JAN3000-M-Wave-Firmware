@@ -163,12 +163,22 @@ static void master_block(int32_t *out, uint32_t n, int32_t q)
     if (dynx.on) {
         master_dyn(out, n, post, q);
     } else {
-        for (i = 0; i < n; i++) {
-            int32_t l = (mix_l[i] + wet[i]) & q, r = (mix_r[i] + wet[i]) & q;
-            master_out(&l, &r);
-            out[2u * i] = (l * post) >> 12;
-            out[2u * i + 1u] = (r * post) >> 12;
-        }
+        /* M-Vave-OP1 (fx.c idl): asleep when the mix and the wet are 0 and the master is at rest: the limiter's envelope
+         * at or under its threshold (there it holds), the DC blocker's and SPEAKER EQ's states at work at 0 (fx.c mst,
+         * mst_n: a state at 0 with any remainder stays, and gives 0; a low cut's remainder must be under its step,
+         * 32 with BASS+, 64 with LOWCUT: one left by the other setting's step is drained first); then the loop would
+         * write zeros and move nothing. The compressor on: its gain and reduction are floats on their way, never asleep */
+        if (lim_env <= lim_t && !idl_any32((const int32_t *)&mst, mst_n[fx_lowcut & 3u]) &&
+            !((lce[0] | lce[1] | lce[2] | lce[3]) >> (fx_lowcut == 2u ? 5u : 6u)) &&
+            !(idl_any32(mix_l, n) | idl_any32(mix_r, n) | idl_any32(wet, n)))
+            memset(out, 0, 2u * n * sizeof out[0]);
+        else
+            for (i = 0; i < n; i++) {
+                int32_t l = (mix_l[i] + wet[i]) & q, r = (mix_r[i] + wet[i]) & q;
+                master_out(&l, &r);
+                out[2u * i] = (l * post) >> 12;
+                out[2u * i + 1u] = (r * post) >> 12;
+            }
         dyna.grs = 0.0f;                               /* (the compressor off: it starts from rest when it comes on) */
         dyna.g = 1.0f;
     }
