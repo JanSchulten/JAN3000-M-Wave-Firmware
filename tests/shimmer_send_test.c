@@ -183,7 +183,8 @@ static void test_stored(void)
     up_params(&u, v, defs); ck("user preset keeps the SHIM send", v[P_SHIM] == 20);
     /* Recreate the previous FUN10 layout: 111 parameters, no SHIM field (nor the J-6's STYLE VAR SNAP after it, M-Vave-OP1);
      * engine ids and their motion are old. */
-    for (i = 0; i < NTRK; i++) motion_clear(&trk[i]); motion_set_event(&trk[0], 1, P_E0, param_desc_of(trk[0].eng_req, P_E0)->def); project_capture(&a); proj_pack(&st, &a);
+    for (i = 0; i < NTRK; i++) motion_clear(&trk[i]);
+    motion_set_event(&trk[0], 1, P_E0, param_desc_of(trk[0].eng_req, P_E0)->def); project_capture(&a); proj_pack(&st, &a);
     for (i = 0; i < NTRK; i++) {
         pos = 68 + i * span; dst = 68 + i * (span - 4);
         memmove(st.raw + dst, st.raw + pos, P_SHIM);
@@ -196,7 +197,8 @@ static void test_stored(void)
     ck("old 111-parameter project: SHIM zero, engine values and automation retain their meaning",
        proj_import(&q, &st, sizeof st) && !q.t[0].p[P_SHIM] && !q.t[0].p[P_ASTYLE] && q.t[0].p[P_AVAR] == 1 && !q.t[0].p[P_J6SNAP] &&
        q.t[0].p[P_E0] == a.t[0].p[P_E0] && MOTION_ID(&q.motion.event[0]) == P_E0);
-    for (i = 0; i < NTRK; i++) motion_clear(&trk[i]); motion_set_event(&trk[0], 1, P_E0, param_desc_of(trk[0].eng_req, P_E0)->def); motion_set_lock(&trk[1], 2, P_SHIM, 37);
+    for (i = 0; i < NTRK; i++) motion_clear(&trk[i]);
+    motion_set_event(&trk[0], 1, P_E0, param_desc_of(trk[0].eng_req, P_E0)->def); motion_set_lock(&trk[1], 2, P_SHIM, 37);
     scn_view_trk(&view); n = scn_encode(&view, bytes, sizeof bytes);
     ck("scene codec keeps original engine wire ids and new SHIM locks", scn_param_put(P_E0) == 103 && scn_param_get(103) == P_E0 &&
        scn_param_put(P_SHIM | MOTION_LOCK) == (111 | MOTION_LOCK) && motion.count == 2 && scn_decode(bytes, n, &pat, view.tm) && !memcmp(&pat.motion, &motion, sizeof motion));
