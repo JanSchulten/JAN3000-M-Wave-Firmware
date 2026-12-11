@@ -42,6 +42,8 @@ FUNCS = ["analog_render", "analog_loop", "analog2_render", "a2_osc", "digital_re
          "perf_duck", "perf_stereo",                        # .. DUCK, STEREO (M-Vave-OP1 E2), while held or fading
          "rev_room", "rev_spring", "hall_block", "hall_down", "hall_up", "rev_side_mix",   # the reverb bus (fx.c): REVERB TYPE ROOM / SPRING / HALL (and its stereo)
          "dly_glide",                                       # .. M-Vave-OP1: the delay's taps crossfading after a TIME change
+         "dly_block", "mix_clear",                          # .. M-Vave-OP1 (the audio plan 2.5): the DELAY's own loop with its
+                                                            # sleep, the sums' clear (out of mix_block, each a line of its own)
          "aud_fade_half",                                   # .. M-Vave-OP1 (audio.c): the DAC faded around a flash erase
          "shimmer_pitch", "shimmer_send", "shimmer_bus", "chain_shimmer_in", "chain_delay_in", "chain_reverb", "shimmer_return",
          "cho_bus", "cho_side_mix", "chain_scale",          # .. M-Vave-OP1: the CHORUS, the chain's first stage (stereo); a level

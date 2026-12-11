@@ -211,6 +211,8 @@ static __attribute__((noinline)) void fx1_block(const int32_t *dly_in, int32_t *
 {
     uint32_t i, want = fx1s.type < FX1_NTYPE ? fx1s.type : FX1_DELAY;
     int32_t cfb = fx1s.fdbk * 295;
+    idl.dly_nz = DLY_LEN;                        /* (M-Vave-OP1, fx.c idl: the line is in use or being cleared; empty
+                                                  * once the clearing is done, below) */
     for (i = 0; i < n; i++)                      /* the chorus's (fx_buses' own) */
         wet[i] = cho_wet[i];
     if (pf.ew1 && cfb < THR_FB)
@@ -226,6 +228,7 @@ static __attribute__((noinline)) void fx1_block(const int32_t *dly_in, int32_t *
             cld.dcs = 0;
             cld.sw = 0;
             fx.dly_lp = 0;
+            idl.dly_nz = 0;                      /* (the whole line is zeros now, the low-pass 0: the DELAY may sleep) */
             memset(cld.g, 0, sizeof cld.g);
         }
         return;
