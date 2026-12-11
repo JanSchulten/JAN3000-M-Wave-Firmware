@@ -47,9 +47,11 @@ package needs. Linux x86-64 runs the JieLi toolchain natively; macOS needs Docke
    `tests/run_tests.sh`). Prove the test can fail: break the code on purpose once and watch it go red.
 4. **Build:** `./build.sh`. It refuses an image over its limits and reports RAM, pool and image size.
    `sh .claude/skills/fm1-firmware/scripts/budget_report.sh` prints those plus the audio ISR cost.
-5. **Run the whole suite** in the background (about 15 minutes): `tests/run_tests.sh`. It keeps going after a
-   failure; the last line is `ALL HOST TESTS PASSED` or `HOST TESTS FAILED`. Find failures with
-   `grep -nE " FAIL$|off by 1 px or more|HOST TESTS" <log>`: the UI alignment lint fails without printing FAIL.
+5. **Run the whole suite** in the background (about 25 minutes on 4 cores; `TSAN=0` saves 8 of them while
+   iterating): `tests/run_tests.sh`. It keeps going after a failure; the last line is `ALL HOST TESTS PASSED` or
+   `HOST TESTS FAILED`. Find failures with
+   `grep -nE "FAIL|OVER BUDGET|runtime error|ThreadSanitizer|off by 1 px or more|HOST TESTS" <log>`: the UI
+   alignment lint and a sanitizer abort fail without printing FAIL (testing.md, "How to read a failure").
 6. **Look at it:** screenshots from the test harness (`screen_save`) and the browser emulator
    (`sh web/emu/build.sh`, then `scripts/emu_drive.js`). Check the colour palette in the emulator, the grey one
    in the harness.
@@ -75,6 +77,24 @@ package needs. Linux x86-64 runs the JieLi toolchain natively; macOS needs Docke
   screen will not update.
 - **Do not touch `firmware/loader/`, the boot guard in main.c, the package identity or the OTA path** without the
   user asking: they decide whether a bad image can still be replaced over USB.
+
+## Measuring
+
+- **On the unit:** the audio ISR keeps a profile of its stages (`firmware/src/aprof.c`, always on). Over the USB
+  serial console (MENU > SYSTEM > USB SERIAL): `prof` (a line a stage, average and worst half, then a fresh count:
+  `prof`, play, `prof`), `status` (`cpu_pct`, `cpu2_pct`, `audio_late`, the second core's `cpu2_*` words,
+  `cpu2_stack`), `fpu` (the FPU probe's numbers). MENU > SYSTEM > INFO shows the CPU row as `this core+the second`
+  and runs the probe on OCT+. The protocol of a device run and the figures so far: `docs/MESSLAUF_1.md`; what they
+  mean: testing.md "Profiling on the unit", hardware.md (the second core, the FPU).
+- **On the host:** `./build.sh` prints image, RAM and pool; `python3 tests/target_budget.py` the static loop cost of
+  every ISR and render function against `tests/target_budget.txt` (+10 %); `tests/regress.c` the instructions per
+  sample where the host has a counter; `tools/flash_audit.py` the image by file and kind; `tools/reg_lint.py` the
+  registers; `tests/worstcase_test.c` the heaviest scene's cost. `sh .claude/skills/fm1-firmware/scripts/budget_report.sh`
+  prints the first two together. The host's ns figures compare on one machine only.
+- **The rule:** every speed-up on the audio path proves bit-identity (the goldens, the worst case and the second core
+  unchanged, a golden of its own written by the code before where it moves state the ISR reads at times) or
+  re-baselines a golden with its reason and the hashes before and after in the commit; the budget lines move the same
+  way (`BUDGET_UPDATE=1`, the numbers in the commit). testing.md, "The rule for a speed-up".
 
 ## Safety: installing and recovering
 
