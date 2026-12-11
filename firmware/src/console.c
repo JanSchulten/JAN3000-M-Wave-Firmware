@@ -256,14 +256,14 @@ static void con_prof(void)
     con_kv("prof_half_us", (int32_t)(HALF_FRAMES * 1000000u / FS));
     con_puts("stage avg_us max_us max_pct\r\n");
     for (i = 0; i < AP_N; i++) {
-        uint32_t avg = halves ? (uint32_t)(ap.sum[i] / halves) / FM1_TICKS_PER_US : 0u, mx = ap.max[i];
+        uint32_t avg = halves ? (uint32_t)(ap.sum[i] / halves) / FM1_TICKS_PER_US : 0u, top = ap.max[i];
         con_puts(NAMES[i]);
         con_putc(' ');
         con_dec((int32_t)avg);
         con_putc(' ');
-        con_dec((int32_t)(mx / FM1_TICKS_PER_US));
+        con_dec((int32_t)(top / FM1_TICKS_PER_US));
         con_putc(' ');
-        con_dec((int32_t)(mx / (HALF_TICKS / 100u)));
+        con_dec((int32_t)(top / (HALF_TICKS / 100u)));
         con_puts("\r\n");
     }
     ap.reset = 1;

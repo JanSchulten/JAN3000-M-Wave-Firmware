@@ -133,19 +133,19 @@ static void dsk_line(char *b, uint32_t n, const char *s)   /* append s to b (n i
 static void dsk_make(void)
 {
     static const char *const FN[DISK_NF] = {"CURRENT.FM1", "PROJ_A.FM1", "PROJ_B.FM1", "PROJ_C.FM1", "PROJ_D.FM1"};
-    char *r = dsk.readme, nm[4][PROJ_NAME_LEN + 1u];
+    char *r = dsk.readme, pn[4][PROJ_NAME_LEN + 1u];
     uint32_t k, n = sizeof dsk.readme, used = 0;
-    memset(nm, 0, sizeof nm);
+    memset(pn, 0, sizeof pn);
     for (k = 0; k < 4u; k++)
         if (project_used(k)) {                  /* (its name: proj_scratch, as project_used leaves it) */
             used |= 1u << k;
-            memcpy(nm[k], proj_scratch.name, PROJ_NAME_LEN);
+            memcpy(pn[k], proj_scratch.name, PROJ_NAME_LEN);
         }
     r[0] = 0;
     dsk_line(r, n, "M-Vave-OP1 " FELUCCA_VERSION " (based on Felucca): USB DISK, read only\r\n\r\n");
     dsk_line(r, n, "CURRENT.FM1  the music as it is now");
     for (k = 0; k < 5u; k++) {
-        const char *p = k ? nm[k - 1u] : proj_name;
+        const char *p = k ? pn[k - 1u] : proj_name;
         char l[24] = "PROJ_A.FM1   project A";
         if (k && !((used >> (k - 1u)) & 1u))
             continue;
@@ -168,7 +168,7 @@ static void dsk_make(void)
     dsk_file(0, FN[0], proj_name);
     for (k = 0; k < 4u; k++)
         if ((used >> k) & 1u)
-            dsk_file(k + 1u, FN[k + 1u], nm[k]);
+            dsk_file(k + 1u, FN[k + 1u], pn[k]);
     dsk.made = 1;
 }
 #endif

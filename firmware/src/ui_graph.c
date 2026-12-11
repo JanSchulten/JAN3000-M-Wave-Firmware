@@ -271,10 +271,10 @@ static void graph_grid(const track_t *t, uint16_t c)
 {
     uint32_t l, i, len = (uint32_t)t->p[P_SLEN], base = ui.bank * 16u, mute = drum_mute[trk_index(t) % NPART];
     uint32_t lanes = kit_track(t), e = t->eng_req;
-    uint8_t sl[16], sa[16];                          /* each step's lanes and accents, once (kitlane.c) */
+    uint8_t stl[16], sta[16];                          /* each step's lanes and accents, once (kitlane.c) */
     for (i = 0; i < 16u && base + i < len; i++) {
-        sl[i] = (uint8_t)step_lanes(e, &seq_steps(t)[base + i]);
-        sa[i] = (uint8_t)step_accents(e, &seq_steps(t)[base + i]);
+        stl[i] = (uint8_t)step_lanes(e, &seq_steps(t)[base + i]);
+        sta[i] = (uint8_t)step_accents(e, &seq_steps(t)[base + i]);
     }
     stepset_t locks = motion_lock_steps(trk_index(t));
     int32_t y0 = 6;
@@ -302,10 +302,10 @@ static void graph_grid(const track_t *t, uint16_t c)
             const step_t *st = &seq_steps(t)[base + i];
             uint32_t b = 1u << l;
             int32_t x = 40 + (int32_t)i * 12;
-            if ((sl[i] & b) && step_ratchet(st) > 1u)
-                pr_split(x, y + 2, 10, 10, (sa[i] & b) ? ac : hc, step_ratchet(st));
-            else if (sl[i] & b)
-                cv_rrect(x, y + 2, 10, 10, 2, (sa[i] & b) ? ac : hc, row);
+            if ((stl[i] & b) && step_ratchet(st) > 1u)
+                pr_split(x, y + 2, 10, 10, (sta[i] & b) ? ac : hc, step_ratchet(st));
+            else if (stl[i] & b)
+                cv_rrect(x, y + 2, 10, 10, 2, (sta[i] & b) ? ac : hc, row);
             else
                 cv_rect(x + 4, y + 6, 2, 2, i % 4u == 0u || sel ? T_MID : T_DIM);
             if (sel && base + i == ui.cursor)          /* the cursor: a 1 px frame */
@@ -2238,7 +2238,7 @@ static void trk_short_name(uint32_t c, char *b)      /* the track's sound, b hol
 static void track_strip(uint32_t c, uint32_t sel, uint32_t st, uint32_t mute, uint32_t arm, uint32_t hot, uint32_t lvl,
                         const char *b)
 {
-    int32_t gw = CARD_W - 10, m = ts.meter[c] * gw / (TS_MH - 2), fx = (int32_t)lvl * gw / 127;
+    int32_t gw = CARD_W - 10, m = ts.meter[c] * gw / (TS_MH - 2), fw = (int32_t)lvl * gw / 127;
     uint16_t vc = mute ? T_DIM : T_THEME;
     cv_begin(CARD_W, graph_h(), T_BG);
     cv_rrect(0, 0, CARD_W, (int32_t)graph_h(), 5, T_SURF, T_BG);
@@ -2257,7 +2257,7 @@ static void track_strip(uint32_t c, uint32_t sel, uint32_t st, uint32_t mute, ui
     else
         cv_free_text(5, 22, &AF_S, b, mute ? T_DIM : sel ? T_TEXT : T_MID, T_SURF, CARD_W - 10);
     cv_rrect(5, TSS_GY, gw, 3, 1, ux.style ? T_LINE : T_BG, T_SURF);
-    cv_rrect(5, TSS_GY, fx < 3 ? 3 : fx, 3, 1, hot == 1u ? T_ACCENT : vc, T_BG);
+    cv_rrect(5, TSS_GY, fw < 3 ? 3 : fw, 3, 1, hot == 1u ? T_ACCENT : vc, T_BG);
     cv_rrect(5, TSS_MY, gw, 3, 1, T_RAISE, T_SURF);
     if (m)
         cv_rrect(5, TSS_MY, m < 3 ? 3 : m, 3, 1, T_MID, T_RAISE);

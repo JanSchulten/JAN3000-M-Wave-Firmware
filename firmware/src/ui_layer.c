@@ -1225,7 +1225,7 @@ static void layer_seq(void)
         return;
     }
     uint32_t p, st = chain_busy() ? LS_DIM : LS_OFF, c = 0;
-    char n[4] = {0, 0, 0, 0}, nm[12];
+    char n[4] = {0, 0, 0, 0}, tn[12];
     for (p = 0; p < SCN_N; p++) {                       /* the scenes 1..16 */
         int32_t x = 6 + (LS_SC_W + 4) * (int32_t)(p % 8u), y = 4 + (LS_SC_H + 4) * (int32_t)(p / 8u);
         uint32_t sst = chain_busy() ? LS_DIM : p == scn.cur ? LS_SEL : scene_used(p) ? LS_OFF : LS_DIM;
@@ -1245,14 +1245,14 @@ static void layer_seq(void)
         uint16_t ink, fill;
         if (!tl_cell(TSEL, t))
             continue;
-        str_cpy(nm, TL_NAME[t], sizeof nm);
+        str_cpy(tn, TL_NAME[t], sizeof tn);
         if (t >= TL_LCLR && t <= TL_LRND) {             /* the lane's: "CLR BD" */
-            str_cpy(nm + str_len(nm), " ", 2);
-            str_cpy(nm + str_len(nm), drum_lane_abbr(TSEL, ui.lane), sizeof nm - str_len(nm));
+            str_cpy(tn + str_len(tn), " ", 2);
+            str_cpy(tn + str_len(tn), drum_lane_abbr(TSEL, ui.lane), sizeof tn - str_len(tn));
         }
         fill = lc_box(x, y, LC_W, LS_SC_H, lc_fill(st, &ink));
         GFX_HOOK_ALIGN(x, y, x + LC_W, y + LS_SC_H, AL_HV, "seq layer tool cell name centred");
-        cv_text_in(x, y + CAP_IN(S, LS_SC_H), LC_W, &AF_S, nm, ink, fill);
+        cv_text_in(x, y + CAP_IN(S, LS_SC_H), LC_W, &AF_S, tn, ink, fill);
         c++;
     }
 }

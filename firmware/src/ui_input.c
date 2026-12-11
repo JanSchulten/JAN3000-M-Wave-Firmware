@@ -552,7 +552,7 @@ static uint32_t key_leds(uint32_t *br)                 /* (*br: a layer's keys t
 static void ui_leds(void)
 {
     uint8_t nl[FM1_NCOL] = {0}, nd[FM1_NCOL] = {0}, own[FM1_NCOL] = {0}, og[FM1_NCOL] = {0}, nb[FM1_NCOL] = {0};
-    uint8_t nm[FM1_NCOL] = {0}, sg[FM1_NCOL] = {0}, sm[FM1_NCOL] = {0};
+    uint8_t nmid[FM1_NCOL] = {0}, sg[FM1_NCOL] = {0}, sm[FM1_NCOL] = {0};
     uint32_t k, c, g, br, beat, sc, sr = 0;
     uint32_t fam = cur_fam(), mode = settings_leds;
     int keys_map = keys_own();
@@ -585,7 +585,7 @@ static void ui_leds(void)
     sc = keys_map ? 0u : scale_leds(&sr);               /* SCALE LEDS: the scale's keys glow, the root's brighter */
     for (k = 0; k < 27u; k++) {
         uint32_t in = (sc >> k) & 1u, rt = (sr >> k) & 1u, idle = !((c >> k) & 1u);
-        led_put(nm, 14u + k, (int)((beat >> k) & 1u));
+        led_put(nmid, 14u + k, (int)((beat >> k) & 1u));
         led_put(keys_map ? own : nl, 14u + k, (int)((c >> k) & 1u));
         led_put(keys_map ? og : nd, 14u + k, keys_map ? (int)((g >> k) & 1u) : !sc || (mode == LEDS_INV && rt));
         led_put(nb, 14u + k, (int)((br >> k) & 1u));
@@ -601,12 +601,12 @@ static void ui_leds(void)
     for (c = 0; c < FM1_NCOL; c++) {
         if (mode == LEDS_INV)                           /* INV: the active ones dark, the rest lit */
             nl[c] = (uint8_t)(nd[c] & ~nl[c]);
-        nd[c] = mode == LEDS_DIM || mode == LEDS_DIM_LO ? (uint8_t)(nd[c] | og[c]) : nm[c];   /* OFF, INV: no glow but */
+        nd[c] = mode == LEDS_DIM || mode == LEDS_DIM_LO ? (uint8_t)(nd[c] | og[c]) : nmid[c];   /* OFF, INV: no glow but */
         if (mode != LEDS_DIM && mode != LEDS_DIM_LO)    /* the grid's beats (the one level above dark there); DIM HI */
-            nm[c] = 0;                                  /* / LO: the beats at the mid level over the glow */
+            nmid[c] = 0;                                  /* / LO: the beats at the mid level over the glow */
         nd[c] |= sg[c];                                 /* SCALE LEDS: in every mode (INV: inverted above) */
-        nm[c] |= sm[c];
-        nm[c] &= (uint8_t)~(nb[c] | own[c]);
+        nmid[c] |= sm[c];
+        nmid[c] &= (uint8_t)~(nb[c] | own[c]);
         nl[c] |= own[c];
         nl[c] &= (uint8_t)~nb[c];                       /* breathing: neither lit (INV's idle) nor the glow */
         nd[c] &= (uint8_t)~nb[c];
@@ -617,7 +617,7 @@ static void ui_leds(void)
     for (c = 0; c < FM1_NCOL; c++) {
         fm1_led_dim[c] = nd[c];
         fm1_led_breath[c] = nb[c];
-        fm1_led_mid[c] = nm[c];
+        fm1_led_mid[c] = nmid[c];
     }
     for (c = 0; c < FM1_NCOL; c++)
         fm1_led[c] = nl[c];
@@ -829,10 +829,10 @@ static int live_rec_sel(void)
 }
 
 /* the OCT- / OCT+ dialog (ui_draw.c draws it); trk: the track or the slot it is about */
-static void confirm_open(uint32_t kind, uint32_t trk)
+static void confirm_open(uint32_t kind, uint32_t tr)
 {
     ui.confirm = (uint8_t)kind;
-    ui.confirm_trk = (uint8_t)trk;
+    ui.confirm_trk = (uint8_t)tr;
     ui.act = 0;
     ui.force = 1;
 }
@@ -1273,7 +1273,7 @@ static void edit_param(uint32_t slot, int32_t steps)
         return;
     }
     if (pg->graph == GR_FX1 || pg->graph == GR_CLOUD) {   /* DELAY (fx1.c): TYPE, then TIME FDBK MIX or SIZE PITCH DENS; CLOUD */
-        volatile uint8_t *v;
+        volatile uint8_t *pv;
         if (pg->graph == GR_FX1 && slot == 0u) {
             uint32_t t = (uint32_t)clamp((int32_t)fx1s.type + (steps > 0 ? 1 : -1), 0, FX1_NTYPE - 1);
             if (t != fx1s.type) {
@@ -1297,9 +1297,9 @@ static void edit_param(uint32_t slot, int32_t steps)
             fx1s.pitch = (int8_t)clamp(fx1s.pitch + steps, -24, 24);
             return;
         }
-        v = pg->graph == GR_CLOUD ? (slot == 0u ? &fx1s.size : slot == 1u ? &fx1s.dens : &fx1s.spread)
+        pv = pg->graph == GR_CLOUD ? (slot == 0u ? &fx1s.size : slot == 1u ? &fx1s.dens : &fx1s.spread)
                                   : (slot == 1u ? &fx1s.size : &fx1s.dens);
-        *v = (uint8_t)clamp((int32_t)*v + accel(EN_K1 + slot, steps, 100), 0, 100);
+        *pv = (uint8_t)clamp((int32_t)*pv + accel(EN_K1 + slot, steps, 100), 0, 100);
         return;
     }
     if (chain_busy() && (pg->scope == SC_STEP || pg->graph == GR_STEPS ||
@@ -1316,8 +1316,8 @@ static void edit_param(uint32_t slot, int32_t steps)
     }
     if (pg->graph == GR_DLANE) {                          /* M-Vave-OP1, EDIT > SOUNDS: the lane's TUNE DECAY TONE SOUND */
         if (drum_track(TSEL)) {
-            uint32_t v = dl_get(TSEL->p, ui.lane, slot);
-            int32_t n = clamp((int32_t)v + (steps > 0 ? 1 : -1), 0, DL_MAX[slot]);   /* (a step a detent: few steps) */
+            uint32_t dv = dl_get(TSEL->p, ui.lane, slot);
+            int32_t n = clamp((int32_t)dv + (steps > 0 ? 1 : -1), 0, DL_MAX[slot]);   /* (a step a detent: few steps) */
             dl_set(TSEL->p, ui.lane, slot, (uint32_t)n);
             TSEL->user = 0;
             ui.hot_col = (uint8_t)slot;
@@ -1894,9 +1894,9 @@ static void ui_input(void)
                 t->nheld = 0;                           /* and the latched arp chord */
                 t->arp_phys = 0;
                 if (kind == CF_CLEAR_TRK) {
-                    char b[12] = "1 CLEARED";
-                    b[0] = (char)('1' + ui.confirm_trk);
-                    ui_say("TRACK ", b);
+                    char cb[12] = "1 CLEARED";
+                    cb[0] = (char)('1' + ui.confirm_trk);
+                    ui_say("TRACK ", cb);
                 } else {
                     ui_message("PATTERN CLEARED");
                 }
