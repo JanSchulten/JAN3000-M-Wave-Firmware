@@ -5,13 +5,35 @@
 ```sh
 ./build.sh                       # first: build/gen (tables, fonts, icons, samples) is needed by every test
 . ~/emsdk/emsdk_env.sh           # optional: then run_tests.sh also builds and tests the browser emulator
-tests/run_tests.sh > /tmp/t.log 2>&1   # ~15 min; run it in the background
-grep -nE " FAIL$|off by 1 px or more|HOST TESTS" /tmp/t.log
+tests/run_tests.sh > /tmp/t.log 2>&1   # ~25 min on 4 cores; run it in the background
+grep -nE "FAIL|OVER BUDGET|runtime error|ThreadSanitizer|off by 1 px or more|HOST TESTS" /tmp/t.log
 ```
 
 `run_tests.sh` runs everything even after a failure and ends with `ALL HOST TESTS PASSED` or `HOST TESTS FAILED`.
-Most checks print `<suite>: <what> ... ok|FAIL`. The UI render lint reports its alignment as
-`alignment: N measurements of M places, K off by 1 px or more`: any K > 0 fails the run without a FAIL line.
+It took about 15 minutes before the audio plan; the ThreadSanitizer run of the second core (7.7 min measured on 4
+cores, Phase 1.7) and the UBSan render pass (~1 min) are in it since, so count on 25. `TSAN=0` leaves the first out,
+`UBSAN_DSP=0` the second, `SANITIZE=0` the ASan fuzz runs (only while iterating; the full suite before a push).
+
+How to read a failure: each stage is `run "<description>" <command>`, which prints `== <description>` and then the
+stage's own output; the stage's exit code sets the verdict (the runner prints nothing of its own on a failure, so a
+stage that crashed or aborted shows only as the missing `ok` before the next `==`). Most checks print
+`<suite>: <what> ... ok|FAIL`, with a summary line (`torn: all ok` / `FAILED`, `idle2: 8 scenes against ...: ok`,
+`union_test: ... 0 differ from 1.4: ok`). The ones that read differently:
+
+- The UI render lint reports its alignment as `alignment: N measurements of M places, K off by 1 px or more`: any
+  K > 0 fails the run without a FAIL line.
+- `regress` on a changed sound: `regress: the sound changed. If that is intended: GOLDEN_UPDATE=1 ...` with the list
+  of renders whose hash moved; on cost `regress: CPU OVER BUDGET  <scene>: ... baseline B (+n %, limit +25 %)` where
+  the host counts instructions, `regress: CPU over the time baseline (a note: time is noisy)` where it counts time.
+- `tests/target_budget.py`: a line per function, `cost N (budget M) ok`, or `OVER BUDGET (+n %, limit +10 %)` (fails),
+  or `note: -n % (BUDGET_UPDATE=1 to keep it)` for a cost that dropped (passes: tighten the line on purpose).
+- `tools/reg_lint.py`: a finding is `reg_lint: FAIL <function> writes rN ...` or `... writes <special register>`
+  with its call chain from the ISR, exit 1; its last line counts the functions and the special registers the ISRs
+  reach (`icfg` from motion's guard is expected, listed as a note).
+- UBSan and the sanitizer builds abort at the first `runtime error:` (`-fno-sanitize-recover`); ThreadSanitizer at the
+  first `WARNING: ThreadSanitizer` (`halt_on_error=1`), the report names both accesses and their stacks.
+- The golden-hash stages (idle, idle2, divcache, union) print the scene, its hash, `as before` and `ok`, or the hash
+  the file expected and `FAIL`: a hash that moved means the change is not bit for bit (see "The rule for a speed-up").
 
 One test on its own (the HAL's inline assembly needs optimisation on, so keep `-O1`):
 
@@ -56,12 +78,26 @@ and confirm it goes red.
 - **UI renders** (`tests/ui_render.c`): every page, every palette; text clipping, overlap, ink on its own colour,
   GREY / MONO purity, and alignment by ink: a centred glyph off by 1 px fails (odd cushion sizes do this).
 - **Target budget** (`tests/target_budget.py`): static cost of the render loops and ISRs from the pi32v2
-  disassembly (`build/felucca.dis`), +10 % allowed. Run it alone after `./build.sh`.
+  disassembly (`build/felucca.dis`), +10 % allowed. Run it alone after `./build.sh`. What it counts (its docstring):
+  for each function in its `FUNCS` list, the instructions inside loops (every address range closed by a backward
+  branch), each weighted x4 per level of nesting, a hardware divide 1 + 8 (the pi32v2 has no fast divide), calls
+  counted but not followed; compared with `tests/target_budget.txt`. It is exact run to run (no noise), so it catches a
+  render loop that grew, a new divide or something no longer inlined. `BUDGET_UPDATE=1 python3 tests/target_budget.py`
+  rewrites the file at the measured costs: do that on purpose, with the reason in the commit (Phase 2 did it for every
+  line, f3a7ec3, after `fm1_alnk0_irq` had sat at 40 736 against a measured 10 090 for months). The trap: the
+  compiler sinks a cold branch (a sleep, a rare case) behind the function's epilogue with a jump back, and the script
+  reads that jump as a loop round everything between, tripling a line (`slicer_track_sd`, `dv_setup`, `perf_buf`
+  did it). The cure is in the code's shape, not the script: a sleep is its function's tail after the loop's own
+  return (fx.c's `idl` comment), a rare case goes to a `noinline` function, a new engine's render gets a line of its
+  own in `FUNCS` and the file (recipes.md).
 - **Regression renders** (`tests/regress.c`): golden hashes of every engine and preset, voice budget, routing.
   Its CPU budget counts instructions per sample where the host can (macOS `proc_pid_rusage`, Linux
-  `perf_event_open`) against `tests/cpu_baseline_<os>_<arch>.txt` for that host kind; a host without a counter (a
-  container without a PMU) measures CPU time instead and only notes an overrun. `BUDGET_UPDATE=1` writes the
-  baseline for the host it runs on (the Mac's, `cpu_baseline_darwin_arm64.txt`, is the one that gates).
+  `perf_event_open` since Phase 0) against `tests/cpu_baseline_<os>_<arch>.txt` for that host kind, +25 % (and at
+  least a slack of instructions, for the light presets) fails, far under only warns (`CPU note ... faster?`); a host
+  without a counter (a container without a PMU) measures CPU time instead (perf task-clock, else the process clock)
+  and only notes an overrun, and a baseline in the other unit is reported and not checked. `BUDGET_UPDATE=1` writes
+  the baseline for the host it runs on (the Mac's, `cpu_baseline_darwin_arm64.txt`, is the one that gates; this
+  container has none, so its lines are information: compare them on one machine, before and after).
 - **Worst case** (`tests/worstcase_test.c`, M-Vave-OP1): the heaviest scene the unit can be asked for, every FX
   on, punch-ins, the health checks of regress.c, the cost per sample, and bit for bit with the second core.
   `WC_NOCLOUD`, `WC_NOHALL`, `WC_NODYN`, `WC_NOSHIM`, `WC_FDBK=n` take a stage out to find a culprit.
@@ -116,6 +152,67 @@ and confirm it goes red.
   special registers (icfg) the ISRs reach and any `sti` on an ISR path. Proven with mutated listings (its docstring).
   What it cannot see: a hidden FP status register; only `fpu_probe.c` on the unit can.
 
+## The stages the audio plan added (Phases 0 to 3, 2026-12)
+
+Each has its full description in the comment block at the top of `tests/run_tests.sh` and in its own file's header;
+this is the map. Every one keeps going after a failure and prints `ok` / `FAIL` per check.
+
+- **Second core** (`tests/dualcore_test.c`, `tests/c1_host.h`; `regress -DC1_HOST`, a `FELUCCA_CPU2=0` build of
+  regress): a thread plays CPU1 and renders the parts `mix_block` hands it, 4 parts of every preset of every engine
+  and mixes with the DRIVE, EQ, SLICER, SPREAD, SHIMMER send, THROW, mutes, the matrix's S&H, ENV SYNC and a PHYS
+  model change, bit for bit on one core and on two at every split; `DUALCORE_BREAK` (the parts' copies put back into
+  one) must differ, and the runner checks that it does. **TSAN**: the same binary under ThreadSanitizer, part of the
+  suite since Phase 1.7 (7.7 min on 4 cores; `TSAN=0` leaves it out): no state two parts share while they render.
+  A new engine or track stage that keeps state of its own gets a scene here (architecture.md, the second core).
+- **Interrupt mask** (`tests/irq_test.c`, Phase 1.6): `fm1_irq_save / restore` nest (an inner section's end leaves
+  the mask on); a project load's and an engine change's own nesting; the load's section with the interrupts off a
+  fraction of a half buffer's render (the fitting and the patch scans before the mask). Built with the plain pair
+  (`-DIRQ_OLD_PAIR`, `irq_break`) the test must fail.
+- **libc** (`tests/libc_test.c`, Phase 2.1, built `-fno-builtin`): the firmware's memset / memcpy word loops at every
+  alignment pair and every length 0..64 and whole sectors against the host's, guard bytes, the forward overlap, memcmp.
+- **Divides** (`tests/divcache_test.c`, Phase 2.2): the ISR's per-block divides cached (the tempo's quarter, TUNE's
+  terms, the sends' clamps, LFO 2 SYNC's and ENV SYNC's) or replaced by identities (`div_den`, `div250`, `BEND_FINE`,
+  `seq_next`, `trk_index` / `voice_index`): seven scenes that move every input under a render hashed against
+  `tests/divcache_golden.txt`, written by the same test built against the sources before the caches, and the
+  identities against the divides over their ranges.
+- **Idle paths** (`tests/idle_test.c`, Phase 2.5, `tests/idle_golden.txt`): the SLICER's clock through OFF / GATE /
+  STUT / END / PUMP under a chord, GRAIN's grain lists under voices coming and going, ROOM comb by comb, the split
+  from a table against the enumeration of before. **Idle paths 2** (`tests/idle2_test.c`, `tests/idle2_golden.txt`):
+  the CHORUS, the DELAY, ROOM / SPRING / HALL, `chain_reverb`, the master and the sums' clear asleep on silence: a
+  scene a stage, silence, a burst, the tail to 0, the sleep, the knobs and the TYPE turned while asleep, the wake;
+  one hash of the mix and of the stages' states against the code before. The goldens of both were written once by
+  the code before the change (a worktree of it) and are never rewritten by the new code.
+- **CLOUD** (`tests/cloud_test.c`, the red list's R1): FX1's TYPE, the grains inside what was written, FDBK bounded
+  and dying away ("the loop's gain": the coherent sum of the grains normalised, a DC blocker in the loop), FREEZE.
+- **Worst case, DAC bounds, torn reads, zipper, UBSan, the register lint, the flash audit**: above, under lints.
+- **The profile** (`firmware/src/aprof.c`): below, "Profiling on the unit"; `tests/audio_test.c` checks its counting.
+
+### Warnings: the target and the host
+
+- The target build is `-Wall -Wextra -Wshadow -Werror` (`tools/build.py` CFLAGS, the app's and the loader's) since
+  Phase 3.2, at 0 warnings: a warning fails the build. `-Wno-unused-function` stays: the host tests' entry points and a
+  build option's functions live in the unity build and cost no bytes (docs/FLASH_AUDIT.md). `FELUCCA_WARN=1` lists
+  the warnings a build would otherwise count. A shadowed name is fixed by a rename, a missing field initialiser by
+  spelling the field (both change no code: the image stayed byte for byte, commits 002a22f and 6881827).
+- The host harnesses build with `HW` (`tests/run_tests.sh`): `-Wall -Wno-unused-function -Wno-unused-variable
+  -Wno-int-to-pointer-cast -Wno-pointer-to-int-cast -Wno-maybe-uninitialized -Wno-unused-but-set-variable`, each
+  silence with its reason beside it (the HAL's register casts, the variables only other files use, gcc's guesses).
+  Eleven lines keep `-w`, each with its reason in the script: the nine harnesses that compile a part of the firmware
+  without `ui_input.c` / `ui_draw.c` (persistence, vdisk, opstore, backup, fm6bank, editor, robust, irq, irq_break:
+  what their part declares and never defines is dead code there, and gcc says so), `fm4_div0` (gcc's `-O2`
+  array-bounds analysis over a 0.9 project, a smaller struct cast to a buffer) and the sanitizer builds' `SAN`; the
+  C++ reference of PHYS (third-party) keeps its own. A new test line takes `$HW`, not `-w`.
+
+### The rule for a speed-up
+
+Every change on the audio path proves one of two things in its commit: **bit-identity** (`tests/golden.txt`'s
+renders, `union_golden.txt`, the worst case and the second core unchanged, and where the change moves state the ISR
+only reads at times, a golden of its own written by the code before: idle, idle2, divcache) or, where the sound is
+meant to move, **a re-baselined golden with the reason** (`GOLDEN_UPDATE=1` and the hashes before -> after in the
+message: Phase 1.1's four 808 / VDRUM hashes after the wrapped products, the glides' 412 union sequences after the
+sends started to ramp). A speed-up that only "sounds the same" is not done. The budget lines move the same way:
+`BUDGET_UPDATE=1` with the numbers before and after in the commit, never silently.
+
 ## Profiling on the unit (M-Vave-OP1)
 
 The audio ISR keeps a profile of its stages in TIMER4 ticks (`firmware/src/aprof.c`, always on, ~1 % of the ISR's
@@ -123,10 +220,14 @@ budget): the events, this core's parts, the wait for the second core, the FX bus
 `audio_block`, and each part's render on whichever core it ran. Over the USB serial console (MENU > SYSTEM > USB
 SERIAL): `prof` prints a line a stage, the average half and the worst half in us and the worst as a share of a 2.9 ms
 half, then starts a fresh count. So: `prof`, play the scene, `prof` again. `status` has `cpu_pct` (this core, the wait
-included), `cpu2_pct` (the second core's parts), `audio_late` (halves the DMA overtook: a glitch each) and
-`cpu2_stack`. INFO's CPU row shows `61+38` with the second core on: this core's share + its share. The host harnesses
-have no timer (`AP_TICKS` 0 in hostsim.c), so the profile measures nothing there; `tests/audio_test.c` checks the
-counting.
+included), `cpu2_pct` (the second core's parts), `audio_late` (halves the DMA overtook: a glitch each),
+`audio_max_us`, `voices_shed`, and the second core's `cpu2`, `cpu2_gave_up`, `cpu2_bad`, `cpu2_fpu`, `cpu2_blocks`
+and `cpu2_stack` (its stack's high-water mark in bytes, of 2 816). `fpu` runs the FPU probe (fpu_probe.c; INFO's OCT+)
+and prints its numbers as `name value` lines: the chains in ns x 10, the waveshaper voice in per mille of the audio's
+time, the subnormal chain and what became of its operand (hardware.md has the device's figures). INFO's CPU row shows
+`61+38` with the second core on: this core's share + its share. The host harnesses have no timer (`AP_TICKS` 0 in
+hostsim.c), so the profile measures nothing there; `tests/audio_test.c` checks the counting. The protocol of a device
+run and its results so far: `docs/MESSLAUF_1.md`.
 
 ## The browser emulator
 

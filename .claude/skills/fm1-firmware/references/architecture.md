@@ -36,6 +36,58 @@ Everything is `static`. Names are short and prefixed by subsystem (`key_`, `seq_
   `fm4_apply`; opstore.c `xtra_fx1`, `xtra_misc`: two words, one, four, the KEY's 18 bytes, each set its own guard). Never
   the interrupts off around a long loop. Put core.h `ISR_HOOK()` between two of the writes and a case in torn_test.c.
 
+## The audio path after the audio plan (Phases 1 to 3, 2026-12)
+
+Each item below has its full account in a comment block in the code; read that before touching the path. The rule
+that ties them together: a change here renders bit for bit as before or re-baselines a golden with its reason
+(testing.md, "The rule for a speed-up").
+
+- **The mix's gains glide** (`fx.c`, the block above `mixg_t`): LEVEL, PAN, the four sends, the DRIVE's LEVEL
+  (`ins_t.lvl`), the CHORUS's DEPTH and the DELAY's MIX (`fx.cd`, `fx.dmix`) are linear ramps a sample from the gain of
+  the block before towards the value, at most `GL_LVL` / `GL_PAN` / `GL_SEND` / `GL_CD` of it a block; the state holds
+  the gain `<< GL_SH`, so a block lands exactly on the value and a value that holds renders as before. Per part in
+  `mixg[]` (pool; the part's own: the second core's rule), snapped to the values when a part starts from silence (`set`
+  0). `tests/zipper_test.c` is the measure (testing.md).
+- **The divides are cached or replaced** (Phase 2.2): the quarter `fx.c tempo_c` (`tempo_block` at the block's start on
+  this core, from `events_block`; `div_den` for a note value's denominator), TUNE's terms `voice.c tune_c`
+  (`tune_block`), the sends' clamps in `mixg_t` (`xm_d` / `xm_lim`, `sh_d` / `sh_lim`), LFO 2 SYNC's and ENV SYNC's
+  `voice.c lsync_c` / `esync_c` (indexed by part), and the identities `core.h div250`, `seq_next`, `trk_index` /
+  `voice_index`, `voice.c BEND_FINE`. A cache a render reads is refreshed before the parts render, never inside one; a
+  miss computes the divide out of line, so the value is the divide's in every case. `tests/divcache_test.c`.
+- **One loop per mode** (Phase 2.4): ANALOG (`eng_analog.c analog_run` / `analog_loop`, the LP path; BP / HP keep one
+  copy), LOFI (`lofi_run` / `lofi_loop`) and NOISE (`noise_run` / `noise_loop`) follow ANALOG2's `a2_osc`: the loop
+  body is an `always_inline` helper that takes the wave or mode as a constant, a `noinline` dispatcher picks the copy
+  once a block, the block's constants are settled once into a struct (`an_blk_t`, `lf_blk_t`, `nz_blk_t`) and the
+  voice's state goes through locals around the loop. The arithmetic is the loop of before step for step (the goldens
+  say so); the cost is flash (ANALOG +1.5 KB, LOFI +0.7, NOISE +1.6), so weigh a fourth against the image's headroom.
+- **The idle sleeps** (Phase 2.5; `fx.c`, the block above `idl`): a stage skips its loop only when its input block is
+  all 0 (a scan: `idl_any32`) and its state is proven empty, so its output is the zeros the loop would have written and
+  its state after is what the loop would have left (the lines' indices and the LFOs' phases move on). The proofs' shape:
+  a count of samples that may still hold sound for the CHORUS's and the DELAY's lines (`idl.cho_nz`, `dly_nz`: the
+  line's length after any non-zero, down by a quiet block), a rest count plus a scan of the lines and states for the
+  REVERB (`rev_nz`, `rev_cnt`, `rev_scan`; `shimmer_bus`'s `shim_quiet` was the model), `chain_rev` left as zeros
+  (`chain_rev_nz`), the master at rest (`dyn.c master_block`: the limiter's envelope under its threshold, the DC
+  blocker's and SPEAKER EQ's states in `fx.c mst` at 0, a low cut's remainder under its step), the sums cleared only
+  after a block that wrote them (`mix_dirty`, `mix_clear`). All 0 at boot is every stage's empty state. The first round
+  of 2.5 is the same idea inside the parts: the SLICER's usual idle block as one compare (`slicer.c SL_IDLE_BLOCK`),
+  GRAIN's per-voice grain mask (`gr_part_t.vm`), ROOM comb by comb with the state in registers (`rev_room`), the split's
+  costs from a table (`mix_split`). `tests/idle_test.c`, `tests/idle2_test.c`. Trap: where the sleep's branch sits
+  decides what `tests/target_budget.py` counts (testing.md, the target budget).
+- **libc's word loops** (`libc.c`, Phase 2.1): memset and memcpy move 32-bit words once the pointers allow (memcpy only
+  when both sit the same distance from a word boundary); the build is `-fno-builtin`, so every struct copy and zeroing
+  goes through them, the HALL's half-band histories every block among them. `tests/libc_test.c`.
+- **The nestable interrupt mask** (`hal/fm1_irq.h fm1_irq_save / fm1_irq_restore`, Phase 1.6): any section that calls
+  into other code uses the pair (a project load, `set_engine_of`, motion's guard, the flash driver's); the plain
+  `fm1_irq_off / on` stay for the main loop's leaf sections. A project load prepares every value with the interrupts on
+  and swaps under the mask (`project_restore_runtime`). `tests/irq_test.c`.
+- **The profile** (`aprof.c`, included by `fx.c`; `AP_BEGIN` / `AP_MARK` / `AP_PART` in `mix_block` and `audio.c`):
+  TIMER4 ticks a stage of each block (the events, this core's parts, the wait, the FX, the master, the rest) and a part's
+  render on whichever core ran it, summed a half, the halves summed and the worst kept. The second core writes its parts'
+  ticks into a line of its own. Always on, about eight timer reads a block.
+- **The console** (`console.c con_exec`; MENU > SYSTEM > USB SERIAL): `help`, `status` (the load meters, `audio_late`,
+  the second core's words), `prof` (the profile, then a fresh count), `fpu` (the FPU probe's numbers), `dbg`, `inp`,
+  `crash`, `params`, `memr`, `flr`, `uboot yes`. What each line means: testing.md, "Profiling on the unit".
+
 ## Tracks, parameters, the song
 
 - `core.h`: `NTRK` = 4 tracks, each a synth part with its own engine, preset, `p[P_COUNT]` parameters, 8 voices
@@ -257,11 +309,14 @@ in the project extras (`XTRA_V4`) and a page (`GR_KEY`: `key_knob` / `key_poll` 
 
 - `FELUCCA_CPU2` (core.h, default 1): the four parts render into sums of their own (fx.c `mixsum_t mx[2]`: dry mix, the
   five sends, the part's block, a SHIMMER flag) and share no state while they render, so CPU1 can take some of them
-  (`mix_parts2`, `c1_parts`, `mix_split`). Until CPU1 is started (plan step 4) `C1_ON()` is 0: the plain loop renders
-  all four on CPU0, bit for bit as before, and the hand-over code is not in the image. `cpu2.c` starts it at power-on
-  (plan step 4; MENU > SYSTEM > 2ND CORE, ON by default: `ui.c PREF_CPU2_OFF` set = OFF, the bit a user or a fallback
-  sets; the first builds' ON bit is kept as saved and not read) and falls back to one core on a failed start, a misread
-  or a fault.
+  (`mix_parts2`, `c1_parts`, `mix_split`). With `C1_ON()` 0 (the option OFF, a fallback, a `FELUCCA_CPU2=0` build) the
+  plain loop renders all four on CPU0, bit for bit the same. `cpu2.c` starts it at power-on (plan step 4; MENU >
+  SYSTEM > 2ND CORE, ON by default: `ui.c PREF_CPU2_OFF` set = OFF, the bit a user or a fallback sets; the first
+  builds' ON bit is kept as saved and not read), checks its FPU with the probe's results first (until they are right the
+  FPU parts stay on CPU0: `mix_fpu_parts`) and falls back to one core on a failed start, a misread, a fault or a late
+  job. The mailbox's barriers are a numbered protocol in `hal/fm1_cpu1.h`'s comment (the audio plan's 1.7): the wait
+  returns behind a `csync`, so `c1_add` reads the sums after the flag. The device figures (load, stack, blocks) are in
+  hardware.md.
 - A part's render (`mix_part` and everything it calls: `track_render`, the engines, SLICER, DRIVE, EQ, `perf_mute`,
   `perf_throw`, `shimmer_send`) may write only its own state: its `track_t` (`t->spread_on`, `t->esync_k`,
   `t->lfo_wrap`), arrays indexed by its part (`eng_mem`, `sl`, `ins`, `eqa`, `pf.mg`, `mixg`: the mix's gliding gains,
