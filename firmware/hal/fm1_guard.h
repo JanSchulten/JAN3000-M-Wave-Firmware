@@ -96,11 +96,3 @@ static void fm1_guard_lock_top(void)
     FM1_C0_WR_LIMIT_EN |= 4u;
     fm1__dbg_lock();
 }
-
-/* reopen the reserved top of RAM (mailbox write before a UBOOT reset) */
-static void fm1_guard_unlock_top(void)
-{
-    fm1__dbg_unlock();
-    FM1_C0_WR_LIMIT_EN &= ~4u;
-    fm1__dbg_lock();
-}

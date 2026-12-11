@@ -49,7 +49,7 @@ static struct {
                                               * all zero is no song, as at power-on) */
 /* a silent lane: its steps (empty: nothing plays) and its timing (a 4/4 bar of 1/16: the section's length when every
  * track is silent) */
-static const step_t chain_silent[NSTEP] = {{{0}}};
+static const step_t chain_silent[NSTEP] = {{.n = 0}};
 #define CHAIN_SIL_LEN 16
 #define CHAIN_SIL_DIV 2                      /* 1/16 */
 

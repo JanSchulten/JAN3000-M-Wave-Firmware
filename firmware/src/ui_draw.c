@@ -315,13 +315,13 @@ static void draw_head(void)
     head_geo_t g;
     int32_t beat = -1;                                 /* the metronome stands still (its swing removed in 1.1.5) */
     uint32_t rec = (song.rec >> song.sel) & 1u ? 2u : song.rec != 0u;   /* 2 the selected track armed, 1 another */
-    char sl[3];
-    int slot = head_slot(sl);
+    char slt[3];
+    int slot = head_slot(slt);
     uint32_t sig = (uint32_t)song.playing * 3u + rec * 5u + (uint32_t)(song.octave + 8) * 11u + song.sel * 13131u +
                    (ui.msg_t ? str_hash(7u, ui.msg) : ui.layer * 7919u + (uint32_t)layer_locked() * 3u) + (uint32_t)song.g[G_BPM] * 101u + (ui.bpm_t != 0) * 31u +
                    (uint32_t)seq_counting() * 7u +
                    (uint32_t)batt_shown() * 7777u + (chain.running ? (chain.row + 1u) * 104729u : 0u) +
-                   (slot ? str_hash(11u, sl) : 0u);
+                   (slot ? str_hash(11u, slt) : 0u);
     int msg = ui.msg_t || ui.layer;
     int centre = !msg || ui.bpm_t || ui.layer == LAYER_GLO;   /* the BPM being changed: it stays, the message right */
     int32_t rx = HEAD_REC_X;
@@ -358,10 +358,10 @@ static void draw_head(void)
     cv_begin(240, H_HEAD, T_BG);
     cv_icon_mid(HEAD_TRK_X, H_HEAD / 2, 16, trk_icon(song.sel, 1), T_ACCENT, T_BG);
     if (slot && (centre || !msg)) {                    /* the slot letter (not under a message centred: its room) */
-        char l[2] = {sl[0], 0};
+        char l[2] = {slt[0], 0};
         GFX_HOOK_ALIGN(0, 0, 0, H_HEAD, AL_V, "header text on its middle");
-        rx = cv_text(HEAD_SLOT_X, HEAD_MY, &AF_M, l, sl[0] == '-' ? T_MID : T_THEME);
-        if (sl[1])                                     /* edited since: the mark, up by the letter's top */
+        rx = cv_text(HEAD_SLOT_X, HEAD_MY, &AF_M, l, slt[0] == '-' ? T_MID : T_THEME);
+        if (slt[1])                                     /* edited since: the mark, up by the letter's top */
             rx = cv_text(rx, HEAD_MY, &AF_M, "*", T_MID);
         rx += 1;                                       /* (the REC mark's cell after it, its ink 3 px on) */
     }
@@ -537,9 +537,9 @@ static void draw_column_tall(uint32_t c, const char *label, const char *val, con
         cv_text_in(0, LG_UY, COL_W, &AF_S, unit, T_MID, T_SURF);
     }
     if (ratio >= 0) {
-        int32_t gw = COL_W - 10, fx = ratio * gw / 1000;
+        int32_t gw = COL_W - 10, fw = ratio * gw / 1000;
         cv_rrect(5, LG_GY, gw, 3, 1, ux.style ? T_LINE : T_BG, T_SURF);
-        cv_rrect(5, LG_GY, fx < 3 ? 3 : fx, 3, 1, hot ? T_ACCENT : vc == T_DIM ? T_DIM : T_THEME, T_BG);
+        cv_rrect(5, LG_GY, fw < 3 ? 3 : fw, 3, 1, hot ? T_ACCENT : vc == T_DIM ? T_DIM : T_THEME, T_BG);
     }
     cv_blit((uint32_t)CARD_X(c), Y_LABEL);
 }
@@ -745,9 +745,9 @@ static void draw_foot(void)
                    (uint32_t)t->p[P_SLEN] * 13u;
     }
     if (act_cols()) {                                  /* the hint, and whether OCT+ would act */
-        char ha[16], hb[16];
-        foot_hint(ha, hb);
-        sig += str_hash(str_hash(act_ready() ? 7u : 3u, ha), hb) + foot_rename() * 7717u;
+        char hp[16], hm[16];
+        foot_hint(hp, hm);
+        sig += str_hash(str_hash(act_ready() ? 7u : 3u, hp), hm) + foot_rename() * 7717u;
     }
     if (grid_on())
         sig += 0x51EDu + (uint32_t)black_held(GK_ACC) * 977u;
@@ -780,12 +780,12 @@ static void draw_foot(void)
     } else if (help) {                                       /* row 1: the hint in place of the steps or the OCT+ / OCT- hint */
         help_row(help, 2);
     } else if (act_cols()) {                          /* row 1: the OCT+ / OCT- hint in place of the steps */
-        char ha[16], hb[16];
+        char hp[16], hm[16];
         khint_t kh[3];
         uint32_t rn = foot_rename();
-        foot_hint(ha, hb);                            /* "OCT+ LOAD", "OCT- BACK": keycaps and their words */
-        kh[0] = (khint_t){KC_OCTUP, ha + 5};
-        kh[1] = (khint_t){KC_OCTDN, hb + 5};
+        foot_hint(hp, hm);                            /* "OCT+ LOAD", "OCT- BACK": keycaps and their words */
+        kh[0] = (khint_t){KC_OCTUP, hp + 5};
+        kh[1] = (khint_t){KC_OCTDN, hm + 5};
         if (rn) {                                     /* USER / PROJECT: "EDIT NAME" between them */
             kh[2] = kh[1];
             kh[1] = (khint_t){KC_EDIT, page_ops(cur_page())->edit_word ? page_ops(cur_page())->edit_word : "NAME"};
@@ -1080,11 +1080,11 @@ static void draw_columns(void)
         const step_t *st = &seq_steps(TSEL)[ui.cursor];
         uint32_t b = 1u << ui.lane, on = (step_lanes(TSEL->eng_req, st) & b) != 0u;
         uint32_t ac = (step_accents(TSEL->eng_req, st) & b) != 0u;
-        char sn[8], sl[8];
+        char sn[8], sof[8];
         fmt_int(sn, (int32_t)ui.cursor + 1);
-        str_cpy(sl, "/", 8);
-        fmt_int(sl + 1, TSEL->p[P_SLEN]);
-        draw_column(0, "STEP", sn, sl, VAL(0u), -1, ICON_AUTO);
+        str_cpy(sof, "/", 8);
+        fmt_int(sof + 1, TSEL->p[P_SLEN]);
+        draw_column(0, "STEP", sn, sof, VAL(0u), -1, ICON_AUTO);
         draw_column(1, "LANE", drum_lane_name(TSEL, ui.lane), "", VAL(1u), -1, ICON_AUTO);
         draw_column(2, "HIT", on ? "ON" : "--", "", on ? VAL(2u) : T_DIM, -1, ICON_AUTO);
         draw_column(3, "ACC", ac ? "ON" : "--", "", ac ? VAL(3u) : T_DIM, -1, ICON_AUTO);
@@ -1114,11 +1114,11 @@ static void draw_columns(void)
         }
         {
             static const char *const FLAG_N[4] = {"-", "ACC", "SLD", "A+S"};
-            char sn[8], sl[8];
+            char sn[8], sof[8];
             fmt_int(sn, (int32_t)ui.cursor + 1);
-            str_cpy(sl, "/", 8);
-            fmt_int(sl + 1, TSEL->p[P_SLEN]);
-            draw_column(0, "STEP", sn, sl, VAL(0u), -1, ICON_AUTO);
+            str_cpy(sof, "/", 8);
+            fmt_int(sof + 1, TSEL->p[P_SLEN]);
+            draw_column(0, "STEP", sn, sof, VAL(0u), -1, ICON_AUTO);
             draw_column(1, "NOTE", val, u, step_on(st) ? VAL(1u) : T_DIM, -1, ICON_AUTO);
             if (step_on(st)) {                            /* a note: its LEN (1.5, KNOB 3: the TIEs after it) */
                 fmt_int(sn, (int32_t)note_len(TSEL, ui.cursor));

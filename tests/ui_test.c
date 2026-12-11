@@ -2406,11 +2406,16 @@ static int test_roll(void)
  * changes, the transport and REC (motion recorded and played back), LFO rates, uneven frame times, ui.frame
  * and fm1_ms wrapping. After every frame no roll is older than ROLL_FRAMES; at random quiet moments (no
  * roll, nothing hot) the cards are pixel-identical to a forced redraw (what a page change would show). */
+static uint32_t soak_rnd(uint32_t *seed, uint32_t n)
+{
+    *seed = *seed * 1103515245u + 12345u;
+    return (*seed >> 8) % n;
+}
 static int test_soak_cards(void)
 {
     uint32_t seed = 63u, f, quiet = 0, old = 0, stale = 0, cmp = 0, c;
     static uint16_t shot[240 * CARD_H];
-#define SOAK_RND(n) ((seed = seed * 1103515245u + 12345u) >> 8) % (n)
+#define SOAK_RND(n) soak_rnd(&seed, n)
     ui_power_on();
     ui.frame = 0xFFFFFF00u;
     fm1_ms = 0xFFFFFFFFu - 60000u;
@@ -2919,7 +2924,11 @@ static int test_page_cycles(void)
     return bad;
 }
 
-static int led_of(const uint8_t *l, uint32_t id);
+static int led_of(const uint8_t *l, uint32_t id)    /* (here: test_product_ux is in the part every harness builds) */
+{
+    uint8_t q = led_pos[id];
+    return q != 0xFF && ((l[q >> 3] >> (q & 7u)) & 1u);
+}
 static int test_product_ux(void)
 {
     int bad = 0, ok = 1;
@@ -5464,11 +5473,6 @@ static uint32_t lit_keys(const uint8_t *l)
     }
     return m;
 }
-static int led_of(const uint8_t *l, uint32_t id)
-{
-    uint8_t q = led_pos[id];
-    return q != 0xFF && ((l[q >> 3] >> (q & 7u)) & 1u);
-}
 static int test_breath(void)
 {
     static const uint8_t LB[4] = {B_FX, B_GLO, B_SCL, B_EDIT};
@@ -6131,7 +6135,7 @@ static int test_screen_off(void)
     scr_idle(20u * 60000u);
     ok = host_pw_n == n && host_bl;
     ui.confirm = 0; ui.force = 1;
-    cin_left = 1000u;                                 /* the count-in */
+    cin_left = 255u;                                  /* the count-in (beats to come: the byte's most) */
     scr_idle(20u * 60000u);
     ok &= host_pw_n == n && host_bl;
     cin_left = 0;
@@ -6462,7 +6466,8 @@ static void rc_take(rc_state_t *st)
         st->mot[i] = motion_count(&trk[i]);
     }
     memcpy(st->g, song.g, sizeof st->g);
-    memcpy(st->k, perf_k, sizeof st->k);
+    for (i = 0; i < 4u; i++)
+        st->k[i] = perf_k[i];                         /* (volatile: no memcpy) */
     st->sel = song.sel;
     st->home = ui.home;
     st->page = ui.page;

@@ -222,10 +222,13 @@ given where the file changed.
 - **The compiler's view** (the unity build with `-Wunused-function -Wunused-const-variable -Wunused-variable`,
   which build.py silences): 19 unused static functions, 0 unused const tables. The 19 cost nothing: clang's global
   dead code elimination drops an unreferenced static before the object is written (the linker has no `--gc-sections`
-  for the app and needs none). They are harness entry points or leftovers: `eq_power_on`, `dyn_power_on`,
-  `key_defaults`, `key_is_default` (the host tests call them), `track_lfo_tick`, `arp_tick`, `click_beat_now`,
-  `leds_step`, `panel_alert`, `fm_loop`, `cv_blit_from`, `up_rename`, `fl_verify_xip`, and in hal/ `fm1_wdt_stop`,
-  `fm1_irq_mask`, `fm1_guard_unlock_top`, `fm1_cpu1_bar_build`, `fm1_input_scan`, `fm1_led_key`. Left in place: 0 B.
+  for the app and needs none). 9 are entry points of the host tests or of a build option, kept: `eq_power_on`,
+  `dyn_power_on`, `key_defaults`, `key_is_default`, `arp_tick`, `click_beat_now`, `up_rename` (the host tests call
+  them), `track_lfo_tick` (FELUCCA_CPU2=0's block), `fm_loop` (FELUCCA_FM4's chart). The other 10 were named by
+  nothing in any build (target, every option, host tests, the browser emulator) and are gone since the audio plan's
+  Phase 3.1, the image byte for byte the same: `leds_step`, `panel_alert`, `cv_blit_from`, and in hal/ `fl_verify_xip`,
+  `fm1_wdt_stop`, `fm1_irq_mask`, `fm1_guard_unlock_top`, `fm1_cpu1_bar_build`, `fm1_input_scan` (and `fm1__wait`,
+  which only it called), `fm1_led_key`.
 - **The linker's view** (`tools/flash_audit.py`: from `_start`, the vectors and core 1's entry through every `call`,
   every address an instruction loads and every pointer word inside a const object): 3 of 1 763 sized symbols are
   not reached, 500 B, and all three are reached in ways the scan does not follow: `fl_status_ram` (.ram_text, called
@@ -269,7 +272,7 @@ union_golden.txt unchanged, every screen the same (the cells and pills removed w
 | alignment | ~10 | |
 
 Not freed, though found: the two fonts' identical 10-byte extra-code lists (AF_S_EX, AF_M_EX: the generator writes one
-per font); the 19 unused functions (0 B).
+per font); the 19 unused functions (0 B; 10 of them removed at the source level since, see above).
 
 RAM .data+.bss 43 744 B and the pool 389 964 B are unchanged. `fm1_alnk0_irq` and every budget line of
 tests/target_budget.txt unchanged (no OVER); `.ram_text: 916 insns, no calls`; tools/reg_lint.py 0 findings.

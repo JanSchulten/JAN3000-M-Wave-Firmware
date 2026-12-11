@@ -41,9 +41,9 @@ static const layer_t LAYERS[LAYER_N] = {
 };
 static const uint8_t LY_KC[LAYER_N] = {0, KC_FX, KC_GLO, KC_SCL, KC_EDIT, KC_SEQ, KC_REC};
 /* SCL's knobs: the key and its chord (cur_page() while the layer edits or draws them: page_over) */
-static const page_t LY_SCL = {"SCL", FAM_SCL, SC_TRACK, GR_SCALE, {P_ROOT, P_SCALE, P_CHRD, P_VOIC}};
+static const page_t LY_SCL = {"SCL", FAM_SCL, SC_TRACK, GR_SCALE, {P_ROOT, P_SCALE, P_CHRD, P_VOIC}, 0};
 /* SEQ TOOLS' knobs: LEN DIV SWING GATE (the length the tools work in; up to 1.1.5 the PATTERN page's) */
-static const page_t LY_SEQ = {"PATTERN", FAM_SEQ, SC_TRACK, GR_STEPS, {P_SLEN, P_SDIV, P_SSWING, P_SGATE}};
+static const page_t LY_SEQ = {"PATTERN", FAM_SEQ, SC_TRACK, GR_STEPS, {P_SLEN, P_SDIV, P_SSWING, P_SGATE}, 0};
 static const page_t *ly_page(uint32_t l) { return l == LAYER_SCL ? &LY_SCL : l == LAYER_SEQ ? &LY_SEQ : 0; }
 #define LY_OPEN 2u                     /* ui.ly_t0: the map opened (no tap any more) */
 #define LY_COMBO 4u                    /* .. by a combo */
@@ -1225,7 +1225,7 @@ static void layer_seq(void)
         return;
     }
     uint32_t p, st = chain_busy() ? LS_DIM : LS_OFF, c = 0;
-    char n[4] = {0, 0, 0, 0}, nm[12];
+    char n[4] = {0, 0, 0, 0}, tn[12];
     for (p = 0; p < SCN_N; p++) {                       /* the scenes 1..16 */
         int32_t x = 6 + (LS_SC_W + 4) * (int32_t)(p % 8u), y = 4 + (LS_SC_H + 4) * (int32_t)(p / 8u);
         uint32_t sst = chain_busy() ? LS_DIM : p == scn.cur ? LS_SEL : scene_used(p) ? LS_OFF : LS_DIM;
@@ -1245,14 +1245,14 @@ static void layer_seq(void)
         uint16_t ink, fill;
         if (!tl_cell(TSEL, t))
             continue;
-        str_cpy(nm, TL_NAME[t], sizeof nm);
+        str_cpy(tn, TL_NAME[t], sizeof tn);
         if (t >= TL_LCLR && t <= TL_LRND) {             /* the lane's: "CLR BD" */
-            str_cpy(nm + str_len(nm), " ", 2);
-            str_cpy(nm + str_len(nm), drum_lane_abbr(TSEL, ui.lane), sizeof nm - str_len(nm));
+            str_cpy(tn + str_len(tn), " ", 2);
+            str_cpy(tn + str_len(tn), drum_lane_abbr(TSEL, ui.lane), sizeof tn - str_len(tn));
         }
         fill = lc_box(x, y, LC_W, LS_SC_H, lc_fill(st, &ink));
         GFX_HOOK_ALIGN(x, y, x + LC_W, y + LS_SC_H, AL_HV, "seq layer tool cell name centred");
-        cv_text_in(x, y + CAP_IN(S, LS_SC_H), LC_W, &AF_S, nm, ink, fill);
+        cv_text_in(x, y + CAP_IN(S, LS_SC_H), LC_W, &AF_S, tn, ink, fill);
         c++;
     }
 }

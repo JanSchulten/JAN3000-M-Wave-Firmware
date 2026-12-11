@@ -262,10 +262,10 @@ static void sym_band(const int32_t *px, const int32_t *py, int32_t n, int32_t w,
         len[i] = (int32_t)sym_isqrt((uint32_t)((px[i] - px[j]) * (px[i] - px[j]) + (py[i] - py[j]) * (py[i] - py[j])));
     for (y = SYM_Y; y < SYM_Y + SYM_H; y++)
         for (x = SYM_X; x < SYM_X + SYM_W; x++) {
-            int32_t mx = x * 16 + 8, my = y * 16 + 8, dmin = 0x7FFFFFFF;
+            int32_t cx = x * 16 + 8, cy = y * 16 + 8, dmin = 0x7FFFFFFF;
             for (i = 0, j = n - 1; i < n; j = i++)
                 if (len[i] > 0) {                       /* (a corner met by its neighbour: no edge) */
-                    int32_t d = ((px[i] - px[j]) * (my - py[j]) - (py[i] - py[j]) * (mx - px[j])) / len[i];
+                    int32_t d = ((px[i] - px[j]) * (cy - py[j]) - (py[i] - py[j]) * (cx - px[j])) / len[i];
                     if (d < dmin) dmin = d;             /* the distance inwards, 1/16 px (negative: outside) */
                 }
             if (dmin >= 0 && dmin < w)

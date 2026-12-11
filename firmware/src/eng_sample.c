@@ -94,8 +94,13 @@ static void smp_user_scan(uint32_t k)
             z->off += base;
         }
     }
+    /* ({0} under a pragma: the one spelling the target's clang lowers as it did; every field spelled, a designator
+     * or {} give smp_user_scan another frame, and the image stays byte for byte, audio plan 3.2) */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
     for (i = 0; i < 16u; i++)
         usr_zone[k][i] = i < nz ? zt[i] : (smp_zone_t){0};
+#pragma GCC diagnostic pop
     if (!nz)
         return;
     usr_nz[k] = (uint8_t)nz;

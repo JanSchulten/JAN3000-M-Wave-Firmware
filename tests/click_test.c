@@ -26,7 +26,8 @@ static void fm1_audio_ack_half(void) {}
 static void fm1_audio_init(int32_t *b, uint32_t n, void (*isr)(void), uint32_t p)
 { (void)b; (void)n; (void)isr; (void)p; }
 void isr_alnk0(void) {}
-#define FELUCCA_UAC 1                                  /* audio.c taps USB audio: here into tap */
+#undef FELUCCA_UAC                                   /* usb.c made it 0 on the host (no USB): on again for the audio.c */
+#define FELUCCA_UAC 1                                  /* below, which taps USB audio into tap */
 static int32_t tap_blk[2 * CTL];
 static void uac_tap(const int32_t *out, uint32_t n) { memcpy(tap_blk, out, 8u * n); }
 static void uac_render_start(void) {}
@@ -456,7 +457,7 @@ static void count_in_notes(void)
  * pulse with the steps */
 static void ext_clock(void)
 {
-    uint32_t p = 0, k, ok, b, sent_start = 0;
+    uint32_t p = 0, k, ok = 0, b, sent_start = 0;
     double pulse = 22050.0 / 24.0;
     fresh(); grid_track();
     song.g[G_CLOCK] = 1;

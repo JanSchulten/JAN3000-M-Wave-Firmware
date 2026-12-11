@@ -53,7 +53,7 @@ static void song_knob(uint32_t slot, int32_t steps)
 static void song_cards(void)
 {
     char val[12];
-    uint32_t row = ui.song_row < CHAIN_ROWS ? ui.song_row : CHAIN_ROWS - 1u, k = ui.song_trk % NTRK, sl;
+    uint32_t row = ui.song_row < CHAIN_ROWS ? ui.song_row : CHAIN_ROWS - 1u, k = ui.song_trk % NTRK, slot;
     int used = row < chain_config.count;
     fmt_int(val, (int32_t)row + 1);
     draw_column(0, "SEC", val, "", VAL(0u), -1, ICON_X_SONG);
@@ -61,8 +61,8 @@ static void song_cards(void)
     val[1] = (char)('1' + k);
     val[2] = 0;
     draw_column(1, "TRACK", val, "", VAL(1u), -1, trk_icon(k, 1));
-    sl = used ? chain_config.row[row].slot[k] : CHAIN_SILENT;
-    if (used) { val[0] = sl < 4u ? (char)('A' + sl) : '-'; val[1] = 0; }
+    slot = used ? chain_config.row[row].slot[k] : CHAIN_SILENT;
+    if (used) { val[0] = slot < 4u ? (char)('A' + slot) : '-'; val[1] = 0; }
     else str_cpy(val, "--", sizeof val);
     draw_column(2, "PAT", val, "", used ? VAL(2u) : T_DIM, -1, ICON_X_PATTERN);
     if (!used) {                                 /* + ADD (M-Vave-OP1): the song's END, LOOP or STOP */
@@ -142,8 +142,8 @@ static void pats_knob(uint32_t slot, int32_t steps)
 static void pats_cards(void)
 {
     uint32_t n = pat_count(), k = pat_pick();
-    char tag[4], nm[13];
-    pat_label(k, tag, nm);
+    char tag[4], name[13];
+    pat_label(k, tag, name);
     draw_column(0, "PAT", tag, "", VAL(0u), (int32_t)k * 1000 / (int32_t)(n > 1u ? n - 1u : 1u), ICON_X_PATTERN);
     draw_act_column(1, "LOAD", T_THEME, ICON_AUTO);
     draw_column(2, "", "", "", T_THEME, -1, ICON_AUTO);
@@ -192,7 +192,7 @@ static void ev_cards(void)
     uint16_t rw[EV_ROWS];
     uint32_t n, c = ev_cur(rw, &n), r = ev_row(n), k = c >> 8, step, id;
     int16_t v;
-    char nm[12];
+    char name[12];
     const param_desc_t *d;
     if (k == EVK_TOP) {                            /* PLAY: the counts, PLAY ON / OFF (OCT+: CLEAR) */
         draw_column(0, "ROW", "ALL", "", VAL(0u), -1, ICON_AUTO);
@@ -230,8 +230,8 @@ static void ev_cards(void)
         draw_column(3, "VALUE", "--", "", T_DIM, -1, ICON_AUTO);
         return;
     }
-    ev_name(t, id, nm);
-    draw_column(2, "PARAM", nm, "", k == EVK_REC || k == EVK_ADD ? VAL(2u) : T_MID, -1, ICON_AUTO);
+    ev_name(t, id, name);
+    draw_column(2, "PARAM", name, "", k == EVK_REC || k == EVK_ADD ? VAL(2u) : T_MID, -1, ICON_AUTO);
     if (id == EV_NUDGE) {                          /* a step's NUDGE (1.2): "+3 /16", DIM where it does not play */
         const step_t *cs = &t->step[step % NSTEP];
         int32_t sv = k == EVK_ADD ? ev_sadd(EVK_NUDGE) : step_nudge(cs);

@@ -194,14 +194,6 @@ static void cv_blit(uint32_t x, uint32_t y)
     lcd_blit(x, y, cv_w, cv_h, cv_px);
 }
 
-/* canvas rows r0 .. cv_h-1 only, to screen row y + r0 */
-static void cv_blit_from(uint32_t x, uint32_t y, uint32_t r0)
-{
-    GFX_HOOK_BLIT(x, y, r0);
-    if (r0 < cv_h)
-        lcd_blit(x, y + r0, cv_w, cv_h - r0, cv_px + r0 * cv_w);
-}
-
 static inline void cv_pset(int32_t x, int32_t y, uint16_t c)
 {
     y += cv_oy;
@@ -320,7 +312,7 @@ static struct {
     uint16_t fg[NRAMP], bg[NRAMP], v[NRAMP][16];   /* v: byte-swapped panel values */
     uint32_t gen;
     uint8_t next, n;
-} rc;
+} ramps;
 
 static const uint16_t *ramp(uint16_t fg, uint16_t bg)
 {
@@ -331,20 +323,20 @@ static const uint16_t *ramp(uint16_t fg, uint16_t bg)
     if (fg == bg)                                /* MONO: DIM on a RAISE well (one grey): black, recessed */
         fg = ux.bg;
     GFX_HOOK_INK(fg, bg);
-    if (rc.gen != ux.gen) {
-        rc.gen = ux.gen;
-        rc.n = rc.next = 0;
+    if (ramps.gen != ux.gen) {
+        ramps.gen = ux.gen;
+        ramps.n = ramps.next = 0;
     }
-    for (i = 0; i < rc.n; i++)
-        if (rc.fg[i] == fg && rc.bg[i] == bg)
-            return rc.v[i];
-    i = rc.next;
-    rc.next = (uint8_t)((i + 1u) % NRAMP);
-    if (rc.n < NRAMP)
-        rc.n++;
-    rc.fg[i] = fg;
-    rc.bg[i] = bg;
-    v = rc.v[i];
+    for (i = 0; i < ramps.n; i++)
+        if (ramps.fg[i] == fg && ramps.bg[i] == bg)
+            return ramps.v[i];
+    i = ramps.next;
+    ramps.next = (uint8_t)((i + 1u) % NRAMP);
+    if (ramps.n < NRAMP)
+        ramps.n++;
+    ramps.fg[i] = fg;
+    ramps.bg[i] = bg;
+    v = ramps.v[i];
     for (a = 0; a < 16u; a++) {
         uint32_t out = 0;
         int32_t w = cv[a];

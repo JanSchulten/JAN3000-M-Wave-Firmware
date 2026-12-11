@@ -39,8 +39,11 @@ APP_SLOT = fm1pkg_make.APP_SLOT
 LOADER_LOAD = 0x01C0A800
 LOADER_NAME = b"usb_hid_ota.bin"    # the file name the SPL looks for
 DOCKER_IMAGE = os.environ.get("JIELI_DOCKER_IMAGE", "debian:bookworm-slim")
-CFLAGS = ["-Os", "-ffunction-sections", "-fno-builtin", "-Wall", "-Wno-unused-function", "-Wextra", "-Wshadow"]
-# -Wextra -Wshadow: a report for now (the counts per kind; FELUCCA_WARN=1 prints every line), -Werror once at 0
+CFLAGS = ["-Os", "-ffunction-sections", "-fno-builtin", "-Wall", "-Wno-unused-function", "-Wextra", "-Wshadow", "-Werror"]
+# -Wextra -Wshadow at 0 since the audio plan's Phase 3.2, so -Werror: a warning fails the build (the app's and the
+# loader's; the counts per kind are printed, FELUCCA_WARN=1 every line). -Wno-unused-function: the host tests' entry
+# points (eq_power_on, key_defaults, ..) and a build option's (track_lfo_tick) live in the unity build; the flash audit
+# (docs/FLASH_AUDIT.md) lists them, an unreferenced static costs no bytes
 LINE = re.compile(r"^\s*([0-9a-f]+):\s+((?:[0-9a-f]{2} )+)\s*\t(.*)$")
 
 # SDK files of AC79NN_SDK_V1.2.1_2023-12-13 (the tested version)
