@@ -1,8 +1,10 @@
 # Checkliste: die Plaits-Engines auf dem FM-1
 
 Stand: Firmware mit allen fünf Plaits-Engines (WSHAPE, HRMNC, PRTCL, WTABLE, SWARM). Alles hier ist auf dem Host
-getestet (Tests, Golden-Renders, bitgleich gegen Plaits' Originalcode), aber **noch nicht auf dem Gerät gelaufen**.
-Was nur das Gerät zeigen kann, steht unten zum Abhaken. Details: [PLAITS_PLAN.md](PLAITS_PLAN.md).
+getestet (Tests, Golden-Renders, bitgleich gegen Plaits' Originalcode). Auf dem Gerät gelaufen ist sie inzwischen
+zweimal (2026-11-13 mit dem zweiten Kern, 2026-12-11 der Messlauf des Audio-Plans: [MESSLAUF_1.md](MESSLAUF_1.md),
+Abschnitt Ergebnisse); was dort noch nicht gemessen ist, steht unten zum Abhaken. Details:
+[PLAITS_PLAN.md](PLAITS_PLAN.md).
 
 ## 1. Installieren
 
@@ -40,13 +42,18 @@ MENU > SYSTEM > INFO > CPU, **8 Töne gehalten** auf einer Spur, sonst nichts. B
 
 | Engine / Preset | AUX | erwartet | gemessen |
 | --- | --- | --- | --- |
-| WSHAPE SOFT FOLD | 0 | ~50 % | |
-| HRMNC BRIGHT LEAD | 0 | ~66 % | |
-| HRMNC DRAWBARS | 127 | ~52 % | |
-| HRMNC AIR PAD | 30 | ~80 % | |
-| PRTCL DUST CLOUD | 0 | ~55 % | |
-| WTABLE WAVE SCAN | 0 | ~65 % | |
-| SWARM SAW CLOUD | 0 | ~60 % | |
+| WSHAPE SOFT FOLD | 0 | ~50 % | offen |
+| HRMNC BRIGHT LEAD | 0 | ~66 % | offen |
+| HRMNC DRAWBARS | 127 | ~52 % | offen |
+| HRMNC AIR PAD | 30 | ~80 % | offen |
+| PRTCL DUST CLOUD | 0 | ~55 % | offen |
+| WTABLE WAVE SCAN | 0 | ~65 % | offen |
+| SWARM SAW CLOUD | 0 | ~60 % | offen |
+
+Die Spalte „gemessen“ ist noch leer: der Messlauf vom 2026-12-11 (MESSLAUF_1.md, Ergebnisse) hat die Szene mit vier
+Instrumenten und FX gemessen (INFO „CPU 60+10“: dieser Kern plus der zweite, zweiter Kern an), nicht die Zeilen hier
+einzeln. Die Zahlen oben sind Erwartungen vom Host, mit 2ND CORE OFF gedacht; mit ON verteilt sich eine einzelne Spur
+nicht (ein Part läuft ganz auf einem Kern), also bleiben sie der Maßstab für die 8-Töne-Messung je Zeile.
 
 Mit der Mess-Firmware (docs/MESSLAUF_1.md) dazu je Zeile die `prof`-Ausgabe der Konsole: sie sagt, welche Stufe die
 Zeit braucht, nicht nur wie viel.
