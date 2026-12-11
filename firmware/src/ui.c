@@ -1021,7 +1021,7 @@ static void record_finish(uint32_t stop)
 }
 static int record_swap(void)
 {
-    motion_store_t next = {0}, old;
+    motion_store_t next = {.count = 0}, old;
     uint32_t k, j, mask = rec_undo.tracks, guard = motion_guard();
     old = motion; motion_unguard(guard);
     next.on = old.on & (uint8_t)~mask;

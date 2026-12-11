@@ -632,57 +632,57 @@ FM1_FPU static int32_t dyn_rel_ms(int32_t r)
     return (int32_t)(20.0f * acid_exp2((float)clamp(r, 0, 100) * 0.05643856f) + 0.5f);
 }
 static const page_t PAGES[] = {
-    {"ENV", FAM_ENV, SC_TRACK, GR_ADSR, {P_ATK, P_DEC, P_SUS, P_REL}},
-    {"ENV DEST", FAM_ENV, SC_TRACK, GR_NONE, {P_ED_FLT, P_ED_PIT, P_ED_SHP, P_ESYNC}},   /* (P_ED_FX: nothing reads it);
+    {"ENV", FAM_ENV, SC_TRACK, GR_ADSR, {P_ATK, P_DEC, P_SUS, P_REL}, 0},
+    {"ENV DEST", FAM_ENV, SC_TRACK, GR_NONE, {P_ED_FLT, P_ED_PIT, P_ED_SHP, P_ESYNC}, 0},   /* (P_ED_FX: nothing reads it);
                                                                              * 1.5: ESYNC, ENV's times as note values */
-    {"LFO", FAM_LFO, SC_TRACK, GR_LFO, {P_LRATE, P_LWAVE, P_LPHASE, P_LFADE}},
-    {"LFO 2", FAM_LFO, SC_TRACK, GR_LFO, {P_LSYNC, P_LTRIG, P_LPOL, 0xFF}},   /* 1.2: SYNC TRIG POL */
-    {"LFO DEST", FAM_LFO, SC_TRACK, GR_NONE, {P_LD_PIT, P_LD_FLT, P_LD_SHP, P_LD_AMP}},
-    {"MOD", FAM_LFO, SC_TRACK, GR_MOD, {0xFF, P_M1SRC, P_M1DST, P_M1AMT}},   /* KNOB 1: the slot (mod_ui_slot) */
+    {"LFO", FAM_LFO, SC_TRACK, GR_LFO, {P_LRATE, P_LWAVE, P_LPHASE, P_LFADE}, 0},
+    {"LFO 2", FAM_LFO, SC_TRACK, GR_LFO, {P_LSYNC, P_LTRIG, P_LPOL, 0xFF}, 0},   /* 1.2: SYNC TRIG POL */
+    {"LFO DEST", FAM_LFO, SC_TRACK, GR_NONE, {P_LD_PIT, P_LD_FLT, P_LD_SHP, P_LD_AMP}, 0},
+    {"MOD", FAM_LFO, SC_TRACK, GR_MOD, {0xFF, P_M1SRC, P_M1DST, P_M1AMT}, 0},   /* KNOB 1: the slot (mod_ui_slot) */
     /* FX: MIX, four track sends (CHO SHIM DLY REV), the chain's levels (MIX 2), the DRIVE (TYPE and its three values), then
      * the shared CHORUS, SHIMMER, DELAY and REVERB settings, SLICER and FX TRACKS. CHORUS -> SHIMMER -> DELAY -> REVERB
      * form one serial chain (fx.c). The hidden pages retain the remaining CLOUD / FX TRACK values. */
-    {"MIX", FAM_FX, SC_TRACK, GR_FX, {P_CHOR, P_SHIM, P_DLY, P_REV}},   /* M-Vave-OP1: FX's first card (was "FX") */
-    {"MIX 2", FAM_FX, SC_GLOBAL, GR_FXLVL, {0xFF, 0xFF, 0xFF, 0xFF}},   /* M-Vave-OP1: the chain's levels (fx_lvl) */
-    {"DRIVE", FAM_FX, SC_TRACK, GR_INS, {P_ITYPE, P_IA, P_IB, P_IC}},   /* M-Vave-OP1: the track's DRIVE (fx.c) */
-    {"CHORUS", FAM_FX, SC_GLOBAL, GR_CHO, {0xFF, G_CRATE, G_CDEPTH, 0xFF}},   /* M-Vave-OP1: TYPE RATE DEPTH FDBK */
-    {"SHIMMER", FAM_FX, SC_GLOBAL, GR_SHIM, {0xFF, 0xFF, 0xFF, 0xFF}},
-    {"DELAY", FAM_FX, SC_GLOBAL, GR_FX1, {0xFF, 0xFF, 0xFF, 0xFF}},
-    {"REVERB", FAM_FX, SC_GLOBAL, GR_NONE, {G_RTYPE, G_RSIZE, G_RDAMP, 0xFF}},   /* (stored TYPE 3: a HALL) */
-    {"SLICER", FAM_FX, SC_TRACK, GR_SLCR, {P_SLCR, P_SLPAT, P_SLRATE, P_SLDEPTH}},
+    {"MIX", FAM_FX, SC_TRACK, GR_FX, {P_CHOR, P_SHIM, P_DLY, P_REV}, 0},   /* M-Vave-OP1: FX's first card (was "FX") */
+    {"MIX 2", FAM_FX, SC_GLOBAL, GR_FXLVL, {0xFF, 0xFF, 0xFF, 0xFF}, 0},   /* M-Vave-OP1: the chain's levels (fx_lvl) */
+    {"DRIVE", FAM_FX, SC_TRACK, GR_INS, {P_ITYPE, P_IA, P_IB, P_IC}, 0},   /* M-Vave-OP1: the track's DRIVE (fx.c) */
+    {"CHORUS", FAM_FX, SC_GLOBAL, GR_CHO, {0xFF, G_CRATE, G_CDEPTH, 0xFF}, 0},   /* M-Vave-OP1: TYPE RATE DEPTH FDBK */
+    {"SHIMMER", FAM_FX, SC_GLOBAL, GR_SHIM, {0xFF, 0xFF, 0xFF, 0xFF}, 0},
+    {"DELAY", FAM_FX, SC_GLOBAL, GR_FX1, {0xFF, 0xFF, 0xFF, 0xFF}, 0},
+    {"REVERB", FAM_FX, SC_GLOBAL, GR_NONE, {G_RTYPE, G_RSIZE, G_RDAMP, 0xFF}, 0},   /* (stored TYPE 3: a HALL) */
+    {"SLICER", FAM_FX, SC_TRACK, GR_SLCR, {P_SLCR, P_SLPAT, P_SLRATE, P_SLDEPTH}, 0},
     {"FX TRACKS", FAM_FX, SC_GLOBAL, GR_FXT, {0xFF, 0xFF, 0xFF, 0xFF}, &FXT_OPS},
-    {"DLY", FAM_FX, SC_GLOBAL, GR_NONE, {G_DTIME, G_DFDBK, G_DCOLOR, G_DMIX}},   /* (hidden: all the DELAY's) */
-    {"CLOUD", FAM_FX, SC_GLOBAL, GR_CLOUD, {0xFF, 0xFF, 0xFF, 0xFF}},   /* (hidden: all the CLOUD's) */
-    {"SCL", FAM_SCL, SC_TRACK, GR_SCALE, {P_ROOT, P_SCALE, P_QUANT, P_TRANS}},
+    {"DLY", FAM_FX, SC_GLOBAL, GR_NONE, {G_DTIME, G_DFDBK, G_DCOLOR, G_DMIX}, 0},   /* (hidden: all the DELAY's) */
+    {"CLOUD", FAM_FX, SC_GLOBAL, GR_CLOUD, {0xFF, 0xFF, 0xFF, 0xFF}, 0},   /* (hidden: all the CLOUD's) */
+    {"SCL", FAM_SCL, SC_TRACK, GR_SCALE, {P_ROOT, P_SCALE, P_QUANT, P_TRANS}, 0},
     /* SCL again: the chord keys (chord.c). M-Vave-OP1: KNOB 1 CHRD goes on past POW into the chord sets after the Roland
      * J-6's, SET 1 .. 100 (cset.c; ui_input.c chrd_turn), KNOB 3 GENRE steps through them (chrd_genre); the panel the
      * shape or the set and the chord played (ui_graph.c graph_chord, graph_cset) */
-    {"CHORD", FAM_SCL, SC_TRACK, GR_CHORD, {P_CHRD, P_VOIC, 0xFF, 0xFF}},
-    {"EDIT 1", FAM_EDIT, SC_ENGINE, GR_NONE, {P_E0, P_E1, P_E2, P_E3}},
-    {"EDIT 2", FAM_EDIT, SC_ENGINE, GR_NONE, {P_E4, P_E5, P_E6, P_E7}},
-    {"FILTER", FAM_EDIT, SC_TRACK, GR_NONE, {P_FTYPE, P_E4, P_E5, P_E7}},   /* ANALOG only (1.5, #104): TYPE CUT RES KTR */
-    {"WAVE 2", FAM_EDIT, SC_TRACK, GR_NONE, {P_A2_CUT2, P_A2_RES2, P_A2_LFO2, P_A2_RATE2}},   /* ANALOG2 only: its third row */
-    {"LANES", FAM_EDIT, SC_TRACK, GR_NONE, {P_LN0, P_LN1, P_LN2, P_LN3}},   /* DRUM only: the lane levels */
-    {"LANES 2", FAM_EDIT, SC_TRACK, GR_NONE, {P_LN4, P_LN5, P_LN6, P_LN7}},
-    {"SOUNDS", FAM_EDIT, SC_TRACK, GR_DLANE, {0xFF, 0xFF, 0xFF, 0xFF}},   /* M-Vave-OP1, DRUM only: a key picks the lane,
+    {"CHORD", FAM_SCL, SC_TRACK, GR_CHORD, {P_CHRD, P_VOIC, 0xFF, 0xFF}, 0},
+    {"EDIT 1", FAM_EDIT, SC_ENGINE, GR_NONE, {P_E0, P_E1, P_E2, P_E3}, 0},
+    {"EDIT 2", FAM_EDIT, SC_ENGINE, GR_NONE, {P_E4, P_E5, P_E6, P_E7}, 0},
+    {"FILTER", FAM_EDIT, SC_TRACK, GR_NONE, {P_FTYPE, P_E4, P_E5, P_E7}, 0},   /* ANALOG only (1.5, #104): TYPE CUT RES KTR */
+    {"WAVE 2", FAM_EDIT, SC_TRACK, GR_NONE, {P_A2_CUT2, P_A2_RES2, P_A2_LFO2, P_A2_RATE2}, 0},   /* ANALOG2 only: its third row */
+    {"LANES", FAM_EDIT, SC_TRACK, GR_NONE, {P_LN0, P_LN1, P_LN2, P_LN3}, 0},   /* DRUM only: the lane levels */
+    {"LANES 2", FAM_EDIT, SC_TRACK, GR_NONE, {P_LN4, P_LN5, P_LN6, P_LN7}, 0},
+    {"SOUNDS", FAM_EDIT, SC_TRACK, GR_DLANE, {0xFF, 0xFF, 0xFF, 0xFF}, 0},   /* M-Vave-OP1, DRUM only: a key picks the lane,
                                                                            * KNOB 1..4 its TUNE DECAY TONE SOUND */
-    {"OPERATOR", FAM_EDIT, SC_TRACK, GR_FMOP, {0xFF, 0xFF, 0xFF, 0xFF}},    /* FM6 only: KNOB 1 the operator, then its */
-    {"OP ENV", FAM_EDIT, SC_TRACK, GR_FMENV, {0xFF, 0xFF, 0xFF, 0xFF}},     /* bytes of the track's patch (ui_fm6op.c): */
-    {"OPERATOR 2", FAM_EDIT, SC_TRACK, GR_FMOP2, {0xFF, 0xFF, 0xFF, 0xFF}}, /* CRS FINE LEVEL / STG RATE LEVEL / MODE DTUN VEL */
+    {"OPERATOR", FAM_EDIT, SC_TRACK, GR_FMOP, {0xFF, 0xFF, 0xFF, 0xFF}, 0},    /* FM6 only: KNOB 1 the operator, then its */
+    {"OP ENV", FAM_EDIT, SC_TRACK, GR_FMENV, {0xFF, 0xFF, 0xFF, 0xFF}, 0},     /* bytes of the track's patch (ui_fm6op.c): */
+    {"OPERATOR 2", FAM_EDIT, SC_TRACK, GR_FMOP2, {0xFF, 0xFF, 0xFF, 0xFF}, 0}, /* CRS FINE LEVEL / STG RATE LEVEL / MODE DTUN VEL */
     /* M-Vave-OP1: VDRUM only, the part struck last (ui_vdrum.c): LYR SRC MOD EG / LYR PITCH MAMT MRAT / LYR ATK REL LVL /
      * BIT FOLD DRV GAIN / SEND CHOK */
-    {"LAYER", FAM_EDIT, SC_TRACK, GR_VDL, {0xFF, 0xFF, 0xFF, 0xFF}},
-    {"LAYER PITCH", FAM_EDIT, SC_TRACK, GR_VDLP, {0xFF, 0xFF, 0xFF, 0xFF}},
-    {"LAYER ENV", FAM_EDIT, SC_TRACK, GR_VDLE, {0xFF, 0xFF, 0xFF, 0xFF}},
-    {"PART", FAM_EDIT, SC_TRACK, GR_VDP, {0xFF, 0xFF, 0xFF, 0xFF}},
-    {"PART 2", FAM_EDIT, SC_TRACK, GR_VDP2, {0xFF, 0xFF, 0xFF, 0xFF}},
-    {"OP1 ENV", FAM_EDIT, SC_TRACK, GR_ADSR, {P_FM1_ATK, P_FM1_DEC, P_FM1_SUS, P_FM1_REL}},
-    {"OP2 ENV", FAM_EDIT, SC_TRACK, GR_ADSR, {P_FM2_ATK, P_FM2_DEC, P_FM2_SUS, P_FM2_REL}},
-    {"OP3 ENV", FAM_EDIT, SC_TRACK, GR_ADSR, {P_FM3_ATK, P_FM3_DEC, P_FM3_SUS, P_FM3_REL}},
-    {"OP4 ENV", FAM_EDIT, SC_TRACK, GR_ADSR, {P_FM4_ATK, P_FM4_DEC, P_FM4_SUS, P_FM4_REL}},
-    {"OP LEVEL", FAM_EDIT, SC_TRACK, GR_NONE, {P_FM1_LEVEL, P_FM2_LEVEL, P_FM3_LEVEL, P_FM4_LEVEL}},
-    {"VOICE", FAM_EDIT, SC_TRACK, GR_NONE, {P_VOICE, P_GLIDE, P_GLMODE, P_PRIO}},
-    {"VOICE 2", FAM_EDIT, SC_TRACK, GR_NONE, {P_ALLOC, P_DETUNE, P_SPRD, 0xFF}},
+    {"LAYER", FAM_EDIT, SC_TRACK, GR_VDL, {0xFF, 0xFF, 0xFF, 0xFF}, 0},
+    {"LAYER PITCH", FAM_EDIT, SC_TRACK, GR_VDLP, {0xFF, 0xFF, 0xFF, 0xFF}, 0},
+    {"LAYER ENV", FAM_EDIT, SC_TRACK, GR_VDLE, {0xFF, 0xFF, 0xFF, 0xFF}, 0},
+    {"PART", FAM_EDIT, SC_TRACK, GR_VDP, {0xFF, 0xFF, 0xFF, 0xFF}, 0},
+    {"PART 2", FAM_EDIT, SC_TRACK, GR_VDP2, {0xFF, 0xFF, 0xFF, 0xFF}, 0},
+    {"OP1 ENV", FAM_EDIT, SC_TRACK, GR_ADSR, {P_FM1_ATK, P_FM1_DEC, P_FM1_SUS, P_FM1_REL}, 0},
+    {"OP2 ENV", FAM_EDIT, SC_TRACK, GR_ADSR, {P_FM2_ATK, P_FM2_DEC, P_FM2_SUS, P_FM2_REL}, 0},
+    {"OP3 ENV", FAM_EDIT, SC_TRACK, GR_ADSR, {P_FM3_ATK, P_FM3_DEC, P_FM3_SUS, P_FM3_REL}, 0},
+    {"OP4 ENV", FAM_EDIT, SC_TRACK, GR_ADSR, {P_FM4_ATK, P_FM4_DEC, P_FM4_SUS, P_FM4_REL}, 0},
+    {"OP LEVEL", FAM_EDIT, SC_TRACK, GR_NONE, {P_FM1_LEVEL, P_FM2_LEVEL, P_FM3_LEVEL, P_FM4_LEVEL}, 0},
+    {"VOICE", FAM_EDIT, SC_TRACK, GR_NONE, {P_VOICE, P_GLIDE, P_GLMODE, P_PRIO}, 0},
+    {"VOICE 2", FAM_EDIT, SC_TRACK, GR_NONE, {P_ALLOC, P_DETUNE, P_SPRD, 0xFF}, 0},
     /* 1.2 (Discussion #153): a family's pages go round in this order, a tap of its button each (ui.c open_family) */
     /* M-Vave-OP1: GLO's first page the KEY (key.c): KNOB 1 BAR, 2 ROOT, 3 LEN, 4 ON; a key sets the bar's root */
     {"KEY", FAM_GLO, SC_GLOBAL, GR_KEY, {0xFF, 0xFF, 0xFF, 0xFF}, &KEY_OPS},
@@ -694,19 +694,19 @@ static const page_t PAGES[] = {
     {"PRESETS", FAM_SAVE, SC_GLOBAL, GR_BROWSE, {0xFF, 0xFF, 0xFF, 0xFF}, &BROWSE_OPS},   /* browser: PRESETS knob / KNOB 1 */
     {"PHRASES", FAM_SAVE, SC_GLOBAL, GR_PATS, {0xFF, 0xFF, 0xFF, 0xFF}, &PATS_OPS},    /* pattern loader: PAT LOAD (ui.c pat_load);
                                                                              * the tap after PRESETS (up to 1.1.5 SEQ's) */
-    {"ARP", FAM_ARP, SC_TRACK, GR_ARP, {P_AMODE, P_ARATE, P_AOCT, P_AGATE}},
-    {"ARP 2", FAM_ARP, SC_TRACK, GR_ARP, {P_ASWING, P_APROB, P_AHOLD, P_AORDER}},   /* (M-Vave-OP1: one screen with ARP) */
+    {"ARP", FAM_ARP, SC_TRACK, GR_ARP, {P_AMODE, P_ARATE, P_AOCT, P_AGATE}, 0},
+    {"ARP 2", FAM_ARP, SC_TRACK, GR_ARP, {P_ASWING, P_APROB, P_AHOLD, P_AORDER}, 0},   /* (M-Vave-OP1: one screen with ARP) */
     {"J-6", FAM_ARP, SC_TRACK, GR_ARPH, {P_ASTYLE, P_AVAR, P_J6SNAP, P_AHOLD}, &ARPH_OPS},   /* M-Vave-OP1: the J-6's
                                                                              * phrases instead of the arp (HOLD: ARP 2's) */
-    {"STEP", FAM_SEQ, SC_STEP, GR_ROLL, {0, 1, 2, 3}},
-    {"DETAIL", FAM_SEQ, SC_STEP, GR_ROLL, {0, 1, 2, 3}},   /* 1.5.1 (#199): the cursor step's CHANCE RATCH NUDGE VEL
+    {"STEP", FAM_SEQ, SC_STEP, GR_ROLL, {0, 1, 2, 3}, 0},
+    {"DETAIL", FAM_SEQ, SC_STEP, GR_ROLL, {0, 1, 2, 3}, 0},   /* 1.5.1 (#199): the cursor step's CHANCE RATCH NUDGE VEL
                                                              * (ui.c detail_on, ui_input.c sd_turn) */
     {"AUTOMATION", FAM_SEQ, SC_TRACK, GR_EVENTS, {0xFF, 0xFF, 0xFF, 0xFF}, &EVENTS_OPS},  /* the locks, events, CHANCE and RATCH as a
                                                                              * list, PLAY and CLEAR (ui_events.c) */
     /* HOME's pages (1.2): HOME tapped on HOME the MIXER (up to 1.1.5 GLO's; LEVEL PAN REV MUTE), again CLOCK (up to 1.1.5
      * GLO > GLOBAL; its TUNE is MENU > AUDIO's now), again HOME (ui.c home_tap). M-Vave-OP1: EQ and MASTER after CLOCK */
-    {"MIXER", FAM_TRK, SC_TRK, GR_TRK, {0, 1, 2, 3}},
-    {"CLOCK", FAM_TRK, SC_GLOBAL, GR_NONE, {G_BPM, 0xFF, G_CLOCK, 0xFF}},   /* (M-Vave-OP1: SWG per track only) */
+    {"MIXER", FAM_TRK, SC_TRK, GR_TRK, {0, 1, 2, 3}, 0},
+    {"CLOCK", FAM_TRK, SC_GLOBAL, GR_NONE, {G_BPM, 0xFF, G_CLOCK, 0xFF}, 0},   /* (M-Vave-OP1: SWG per track only) */
     {"EQ", FAM_TRK, SC_GLOBAL, GR_EQ, {0xFF, 0xFF, 0xFF, 0xFF}, &EQ_OPS},   /* M-Vave-OP1: the selected track's (eq_set) */
     {"MASTER", FAM_TRK, SC_GLOBAL, GR_DYN, {0xFF, 0xFF, 0xFF, 0xFF}, &DYN_OPS},   /* M-Vave-OP1: the project's (dyn_set) */
 };

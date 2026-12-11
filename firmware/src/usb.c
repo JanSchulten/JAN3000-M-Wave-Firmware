@@ -68,7 +68,7 @@ static struct {
     uint8_t e0_rx;               /* SET_LINE_CODING data stage pending */
     uint8_t rx_pend;             /* EP3 OUT packet seen, not yet taken (the ring was full) */
     uint32_t rx_pkts, tx_pkts;
-} cdc = {{0x00, 0xC2, 0x01, 0x00, 0, 0, 8}};   /* 115200 8N1 */
+} cdc = {.line = {0x00, 0xC2, 0x01, 0x00, 0, 0, 8}};   /* 115200 8N1 */
 #endif
 
 #if FELUCCA_UAC
