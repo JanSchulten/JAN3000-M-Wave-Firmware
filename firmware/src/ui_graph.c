@@ -391,7 +391,6 @@ static void graph_scale(const track_t *t, uint16_t c)
  * C4) over the keys from the C below its lowest note (two octaves, three for a wide one): its notes THEME, its
  * root's ACCENT, the others RAISE. OFF or a kit: what to do instead */
 static void panel_note(const char *a, const char *b, const char *c);
-static void panel_alert(uint32_t id, const char *a);
 static void graph_chord(const track_t *t, uint16_t c)
 {
     static const uint8_t BLACK[12] = {0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0};
@@ -1220,7 +1219,8 @@ static void fm_route(int32_t x0, int32_t y0, int32_t x1, int32_t jy, int32_t y1,
     cv_rect(x0 < x1 ? x0 : x1, jy, (x0 < x1 ? x1 - x0 : x0 - x1) + 1, 1, c);
     cv_rect(x1, jy, 1, y1 - jy, c);
 }
-/* a feedback loop on the operator box at (x, y): out of its right side, up, back in on top with an arrow */
+/* a feedback loop on the operator box at (x, y): out of its right side, up, back in on top with an arrow (DIGITAL's
+ * chart, graph_fm: FELUCCA_FM4 builds only) */
 static void fm_loop(int32_t x, int32_t y, uint16_t c)
 {
     cv_rect(x + 11, y + 5, 5, 1, c);
@@ -1231,10 +1231,10 @@ static void fm_loop(int32_t x, int32_t y, uint16_t c)
 }
 /* M-Vave-OP1 (the Alt 2 chart, FM6): the feedback loop on a box hw px either side of x, bh tall at y: out of its right
  * side, up over it, back in on its top right of the middle (clear of the routes coming down into it), an arrow */
-static void fm6_loop(int32_t x, int32_t y, int32_t hw, int32_t bh, uint16_t c)
+static void fm6_loop(int32_t x, int32_t y, int32_t hx, int32_t bh, uint16_t c)
 {
-    int32_t xr = x + hw + 4, xi = x + hw / 2, ym = y + bh / 2, yt = y - 6;
-    cv_rect(x + hw, ym, 5, 1, c);
+    int32_t xr = x + hx + 4, xi = x + hx / 2, ym = y + bh / 2, yt = y - 6;
+    cv_rect(x + hx, ym, 5, 1, c);
     cv_rect(xr, yt, 1, ym - yt + 1, c);
     cv_rect(xi, yt, xr - xi, 1, c);
     cv_rect(xi, yt, 1, 6, c);
@@ -1875,22 +1875,6 @@ static void panel_note(const char *a, const char *b, const char *c)
     cv_text_in(0, 30, 240, &AF_M, a, T_TEXT, T_SURF);
     if (b) note_line(60, b, T_MID);
     if (c) note_line(82, c, T_DIM);
-}
-/* the same title led by an icon (16 px, the accent's: the header message's, ui_draw.c draw_head) in the middle of
- * the panel: the title's capitals centred up and down in it, the icon's ink on them; across, the pair centred by
- * its ink */
-#define PA_GAP 6                                        /* icon ink -> title ink (setup_title's) */
-static void panel_alert(uint32_t id, const char *a)
-{
-    int32_t bi[4], bt[4], x, y = CAP_IN(M, (int32_t)graph_h());
-    icon_ink(16, id, bi);
-    text_ink(&AF_M, a, bt);
-    x = HALF_UP(240 - (bi[2] - bi[0] + PA_GAP + bt[2] - bt[0])) - bi[0];
-    GFX_HOOK_ALIGN(0, 0, 240, 0, AL_H | AL_N(2), "panel alert centred");
-    GFX_HOOK_ALIGN(0, y + AF_M_CAP_Y, 0, y + AF_M_CAP_Y + AF_M_CAP_H, AL_V | AL_PASS, "panel alert icon on its title's line");
-    cv_icon_in(x, y + AF_M_CAP_Y, 0, AF_M_CAP_H, 16, id, T_ACCENT, T_SURF);
-    GFX_HOOK_ALIGN(0, 0, 0, (int32_t)graph_h(), AL_V | AL_PASS, "panel alert title in the panel's middle");
-    cv_text_on(x + bi[2] + PA_GAP - bt[0], y, &AF_M, a, T_TEXT, T_SURF);
 }
 
 /* preset browser: the global list (every engine), the current one selected; tag DIM, name TEXT,

@@ -39,7 +39,7 @@
  * clicks; a flick counted next to nothing); counted up to ~300 clicks/s.
  * fm1_enc_take() returns the steps.
  * LEDs: set fm1_led[col] (packed row bits, bit1 PA5..bit4 PA8); they are lit
- * while that column is selected. fm1_led_key/btn helpers address them by id.
+ * while that column is selected (ui_input.c led_put addresses them by the panel's ids).
  * A dim glow (fm1_input_tick only): fm1_led_dim[col] are lit for a short pulse at the end of their column's
  * tick, on every frame (~910 Hz, no flicker): ~1/30 of a lit LED (~95 us) at FM1_LED_DIM_NS 3.2 us (the eye
  * is logarithmic: 1/4 and 1/6 read as nearly lit, #35). No wait: the pulse rides on the 595 shift of the next
@@ -241,12 +241,6 @@ static uint32_t fm1__rows(void)
     return (~((a & 1u) | ((a >> 4) & 0x1Eu) | ((b >> 2) & 0x20u))) & 0x3Fu;
 }
 
-static void fm1__wait(uint32_t us)
-{
-    uint32_t t0 = fm1_ticks(), span = us * FM1_TICKS_PER_US;
-    while ((uint32_t)(fm1_ticks() - t0) < span)
-        FM1_INPUT_IDLE();
-}
 
 static void fm1_input_init(void)
 {
@@ -319,24 +313,6 @@ static void fm1__keys(uint32_t p)                  /* the keys of column p, just
     for (r = 1; r < 5u; r++)
         if (FM1_KEYMAP[r][p] >= 0)
             fm1__key((uint32_t)FM1_KEYMAP[r][p], (raw >> r) & 1u);
-}
-
-static void fm1__frame(void);
-
-static void fm1_input_scan(void)
-{
-    uint32_t p;
-    for (p = 0; p < FM1_NCOL; p++) {
-        fm1__led_lines(0);
-        fm1__sr_word(0xFFFFu ^ (1u << p) ^ (p < 2u ? 1u << (11u + p) : 0u));
-        fm1__wait(FM1_SETTLE_US);
-        fm1_in.raw[p] = (uint8_t)fm1__rows();
-        fm1__keys(p);
-        fm1__led_lines(fm1_led[p]);
-        fm1__wait(FM1_LED_US);
-    }
-    fm1__led_lines(0);
-    fm1__frame();
 }
 
 static void fm1__frame(void)
@@ -632,18 +608,4 @@ static uint32_t fm1_input_note_edges(void)
     fm1_in.notes_pressed = 0;
     fm1__unlock(k);
     return p;
-}
-
-/* LED of key id (button 0..13 or note key 14..40) */
-static void fm1_led_key(uint32_t id, int on)
-{
-    uint32_t p, r;
-    for (p = 0; p < FM1_NCOL; p++)
-        for (r = 1; r < 5u; r++)
-            if (FM1_KEYMAP[r][p] == (int8_t)id) {
-                if (on)
-                    fm1_led[p] |= (uint8_t)(1u << r);
-                else
-                    fm1_led[p] &= (uint8_t)~(1u << r);
-            }
 }

@@ -58,7 +58,7 @@
  *   FM1_CPU1_FALLBACK 1: CPU1 is retired: held, and CPU0 does the work alone (the job is dropped, never run twice).
  *     Retired, or CPU0 crashed while CPU1 ran (its data can go bad too, where no check reaches): barred, one core
  *     at every start until power-off (fm1_cpu1_bar, .noinit; nothing written to the flash on a unit that may be
- *     unstable). fm1_cpu1_bar_build gives a new build two cores again.
+ *     unstable; its build field is kept for a lift by a new build, which nothing does yet).
  *
  *   fm1_cpu1_start()        0 = it runs and answered; -1 = held (barred, or it did not report in: FALLBACK only)
  *   fm1_cpu1_run(fn, arg)   1 = it has fn(arg); 0 = do it yourself (off, or a job outstanding)
@@ -67,7 +67,7 @@
  *   fm1_cpu1_check()        retire it if it misread or faulted while idle (run does it too)
  *   fm1_cpu1_stop()         hold it (fm1_cpu1_stop.h: registers only)
  *   fm1_cpu1_sync()         a barrier between the cores' reads and writes (a job's own sharing)
- *   fm1_cpu1_on, fm1_cpu1_gave_up (FM1_CPU1_*), fm1_cpu1_stack_used(), fm1_cpu1_barred(), fm1_cpu1_bar_build()
+ *   fm1_cpu1_on, fm1_cpu1_gave_up (FM1_CPU1_*), fm1_cpu1_stack_used(), fm1_cpu1_barred()
  *
  * The build defines FM1_CPU1=1 (fm1_irq.h then hands CPU1's faults here), assembles fm1_cpu1.S (the entry and the
  * stacks), and links .c1_text into the RAM code (.ram_text, between _c1_start and _c1_end). */
@@ -131,14 +131,6 @@ static inline void fm1_cpu1_bar_set(void)
 {
     fm1_cpu1_bar.magic = FM1_CPU1_BAR_MAGIC;
     fm1_cpu1_bar.barred = 1;
-}
-/* at boot: a bar set by another build (another id) is lifted, as it was for that build's sake */
-static void fm1_cpu1_bar_build(uint32_t build)
-{
-    if (fm1_cpu1_bar.magic != FM1_CPU1_BAR_MAGIC || fm1_cpu1_bar.build != build)
-        fm1_cpu1_bar.barred = 0;
-    fm1_cpu1_bar.magic = FM1_CPU1_BAR_MAGIC;
-    fm1_cpu1_bar.build = build;
 }
 
 /* CPU1's loop (in RAM): its guards, then one look at the mailbox after another. Only request, fn, arg and check
