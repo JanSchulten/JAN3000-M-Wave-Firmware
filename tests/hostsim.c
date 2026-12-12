@@ -5,7 +5,8 @@
  *   tests/run_tests.sh builds it into build/host/;
  *   build/host/hostsim ENGINE PRESET MONO OUT.wav [CHORUS]
  * env: SECS=n renders n s (the 2 s note pattern repeats), CHORD[=k] holds k keys
- * (default 4, up to 8), DRUMS=1 adds GM drum hits (part 4: DRUM), BENCH=1 prints the render time,
+ * (default 4, up to 8; CHORD_HOLD=s holds them once, 0.1 s to 0.1 + s: the device test runner's scene,
+ * tools/fm1_devtest.py), DRUMS=1 adds GM drum hits (part 4: DRUM), BENCH=1 prints the render time,
  * DIST=d (a SOFT DRIVE), LEVEL=l, SENDS=c,d,r, SWEEP=1, NOTE=k, OCT=o, PSET=id:v,..., VSWEEP=1, PSWEEP=id:a:b,
  * PRESET=1 (the whole preset: sends, voice mode), STEPS=n,n,... (a pattern, 0 = rest; see below).
  * TRACKS=DIR: the 4-track test (tracks_demo below): a bass / pad / lead / drums (DRUM) pattern
@@ -957,6 +958,7 @@ int main(int argc, char **argv)
     int mono = argc > 3 ? atoi(argv[3]) : 1;
     const char *out = argc > 4 ? argv[4] : "out.wav";
     uint32_t i, frames = FS * (getenv("SWEEP") ? 4 : 2), f, nk = 0;
+    uint32_t hold = getenv("CHORD_HOLD") ? FS * (uint32_t)atoi(getenv("CHORD_HOLD")) : 0;   /* (CHORD, below) */
     clock_t c0;
     FILE *w = fopen(out, "wb");
     if (getenv("SECS"))
@@ -1032,7 +1034,11 @@ int main(int argc, char **argv)
             uint32_t n = 0, k;
             for (k = 0; k < nk && k < 8u; k++)
                 n |= 1u << K[k];
-            fm1_in.notes = (fp > FS / 10 && fp < FS * 3 / 2) ? n : 0;
+            if (hold)                   /* CHORD_HOLD=s: held once, from 0.1 s for s seconds (the device test
+                                         * runner's 8-note scene, tools/fm1_devtest.py); unset: as before */
+                fm1_in.notes = (f > FS / 10 && f < FS / 10 + hold) ? n : 0;
+            else
+                fm1_in.notes = (fp > FS / 10 && fp < FS * 3 / 2) ? n : 0;
         }
         if (getenv("DRUMS") && fp % (FS / 8u) < CTL) {   /* part 4 DRUM: drum_hit on 16ths */
             if (!f)
