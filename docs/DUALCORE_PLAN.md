@@ -189,7 +189,8 @@ Ursprüngliche Schätzung (Zahlen vom 2026-10-27):
 ## 6. Was es bringt
 
 - Weniger Last bei mehreren aktiven Parts; laut upstream etwa 30–45 % weniger.
-- **Mehr Stimmen:** `voice_space` (PLAITS_PLAN Abschnitt 15) lässt Stimmen über 8 hinaus zu, solange die Last unter 75 %
+- **Mehr Stimmen:** `voice_space` (PLAITS_PLAN Abschnitt 15; seit dem Audio-Plan 2.8c zuerst das Kostenmodell je
+  Stimme, `VOICE_PM`, 65 % eines Halbpuffers, MESSLAUF_1.md) lässt Stimmen über 8 hinaus zu, solange die Last unter 75 %
   liegt. Mit CPU1 sinkt die gemessene Last, also kommen automatisch mehr Stimmen dazu, ohne weitere Änderung.
 - Kein Gewinn bei einem einzelnen Part (siehe Schritt 7) und solange FPU-Parts auf CPU0 bleiben.
 

@@ -46,8 +46,15 @@ AL-255/FM-1-RE (reverse engineering of the stock firmware), measurements from bu
   What that speed means for a chord (the same run, 8 notes held, the FX chain off): one HRMNC voice with OUT and AUX
   costs ~0.56 ms of a 2.9 ms half buffer (19 %), PRTCL and WTABLE ~12 %, SWARM and HRMNC on AUX alone ~10.6 %, WSHAPE
   ~6.7 %, a VDRUM lane ~3.3 %. Eight HRMNC AIR PAD voices are 156 % of a half, eight PRTCL or WTABLE 96 %: the shedding
-  (audio.c, 85 % twice) then kills held notes until it fits, and the second core does not help a single part (it splits
-  by part: `fx.c mix_split`; the per-voice split is DUALCORE_PLAN step 7).
+  (audio.c, 85 % twice) then killed held notes until it fit, and the second core does not help a single part (it splits
+  by part: `fx.c mix_split`; the per-voice split is DUALCORE_PLAN step 7). These figures are the voice admission's cost
+  model (the audio plan's 2.8c, `voice.c VOICE_PM`, `voice_pm`, in tenths of a percent of a half: HRMNC 195 with OUT and
+  AUX, 170 OUT alone, 106 AUX alone, PRTCL and WTABLE 120, SWARM 106, WSHAPE 67, VDRUM 33, ACID and the integer engines
+  from `ENG_VCOST` against WSHAPE's 450): a note past 65 % of a half (`VOICE_LIMIT`: 80 % less 15 % for the events, the
+  master and out) steals a voice instead of being admitted and shed, so 8 AIR PAD notes sound as 3 from the start
+  (DRAWBARS 6, PRTCL and WTABLE 5, SWARM 6, WSHAPE and the integer engines all 8); the shedding stays the guard behind
+  it (the FX chain is not in the model). tests/voice_budget_test.c drives the real ISR with a clock that reads what the
+  model says, and shows the run's 8-then-6-shed without the model.
 - **SDK:** only three files of `fw-AC79_AIoT_SDK` (Apache-2.0) go into each package: `cpu/wl82/tools/uboot.boot`,
   `cfg_tool.bin`, `cfg/eq_cfg_hw.bin`. The firmware itself does not link the SDK.
 

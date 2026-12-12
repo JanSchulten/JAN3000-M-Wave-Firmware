@@ -61,8 +61,10 @@ Zeilen um die Hälfte zu niedrig.
 
 - [x] Über 85 % nimmt die Firmware Stimmen weg statt zu knacken: gemessen, kein Knacken in der Aufnahme, aber bei 8
       Tönen HRMNC AIR PAD fallen 6 der 8 Töne weg, bei PRTCL, WTABLE und SWARM 3. Das ist die nächste Baustelle des
-      Audio-Plans (2.8: der zweite Kern rendert Stimmen eines Parts mit, DUALCORE_PLAN Schritt 7; bis dahin eine
-      Stimmengrenze je Engine wie FM6 6).
+      Audio-Plans (2.8: der zweite Kern rendert Stimmen eines Parts mit, DUALCORE_PLAN Schritt 7). Seit 2.8c
+      (`claude/audio-split`) nimmt die Firmware keine gehaltenen Töne mehr weg: eine Note über dem Kostenmodell
+      (`voice.c VOICE_PM`, 65 % eines Halbpuffers) stiehlt wie eine neunte Note; 8 AIR-PAD-Töne klingen als 3,
+      PRTCL / WTABLE 5, SWARM 6, `voices_shed` bleibt 0 (Host-Test `voice_budget_test`).
 - [ ] Nach 2.8 dieselbe Tabelle noch einmal (der Läufer macht sie in 3 Minuten): Ziel `parts` unter 85 % bei 8 Tönen.
 
 ### Stimmen nach CPU (neu)

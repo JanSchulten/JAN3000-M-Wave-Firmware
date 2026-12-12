@@ -1,0 +1,249 @@
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Copyright (C) 2026 M-Vave-OP1 contributors */
+/* Voice admission by cost (the audio plan's 2.8c; src/voice.c voice_space, VOICE_PM, VOICE_LIMIT), through hostsim.c
+ * and the real audio ISR (src/audio.c) with a simulated clock, as tests/audio_test.c drives it: each half's time is
+ * what the cost model says the voices sounding cost (the device run of 2026-12-12, docs/MESSLAUF_1.md: a HRMNC voice
+ * with OUT and AUX 19.5 % of a half, PRTCL and WTABLE 12, SWARM 10.6, WSHAPE 6.7, a VDRUM lane 3.3) plus the 15 % of
+ * events, master and out, so audio.c's shedding (85 % twice in a row) fires as it did on the unit.
+ *   build/host/voice_budget_test
+ * 1. 8 HRMNC AIR PAD notes struck at once (the unit: 156 % of a half, 6 of the 8 notes shed over the next halves):
+ *    at most N sound, N from the model (650 / 195 = 3), the lowest held note and the newest ones are the ones kept
+ *    (the stealing policy, voice_alloc: the bass is protected, the oldest held goes), and in the first second no voice
+ *    is shed by audio.c's rule (shed_count 0). Before the model: all 8 sound and 5 are shed.
+ * 2. the same for the other rows of the run: DRAWBARS (AUX alone) 6, PRTCL and WTABLE 5, SWARM 6, WSHAPE all 8, a VDRUM
+ *    kit's 8 lanes all 8; ANALOG and LOFI all 8 (2.2 and 1 % a voice).
+ * 3. four expensive parts played at random for 2 s: after every block the model's sum of the voices sounding is within
+ *    the limit, or every voice sounding is its part's bass (each part protects one: then a note is admitted over it,
+ *    and the shedding stays the guard); none shed while a victim existed */
+#define main hostsim_main
+#include "hostsim.c"
+#undef main
+
+#define FM1_AUDIO_HALF 0x80u
+#define FM1_TICKS_PER_US 1u
+static uint32_t host_clock, host_us, host_acks;
+static uint8_t host_pending = FM1_AUDIO_HALF;
+static volatile uint32_t t5_nested_ticks;              /* audio.c's: TIMER5 nested in the render (main.c) */
+static uint32_t fm1_ticks(void) { host_clock += host_us; return host_clock; }
+static uint8_t fm1_audio_pending(void) { return host_pending; }
+static void fm1_audio_ack_aux(uint8_t p) { (void)p; }
+static uint32_t fm1_audio_free_half(void) { return 0; }
+static void fm1_audio_ack_half(void) { host_acks++; }
+static void fm1_audio_init(int32_t *b, uint32_t n, void (*isr)(void), uint32_t p)
+{ (void)b; (void)n; (void)isr; (void)p; }
+void isr_alnk0(void) {}
+#undef FELUCCA_UAC
+#define FELUCCA_UAC 1
+static void uac_tap(const int32_t *out, uint32_t n) { (void)out; (void)n; }
+static void uac_render_start(void) {}
+#include "../firmware/src/audio.c"
+enum { FM1_ADC_BATT = 3, FM1_ADC_MASTER = 4 };
+static int32_t fm1_adc_read(uint32_t ch) { return ch == FM1_ADC_MASTER ? 1023 : 620; }
+#include "../firmware/src/master.c"
+
+#define HALF_US (HALF_FRAMES * 1000000u / FS)           /* 2 902 */
+#define FIXED_PM 150u                                   /* events, master and out: the run's ev 8, master 5, out 2 */
+
+static int bad;
+static void check(const char *what, int ok)
+{
+    printf("voice budget: %-100s %s\n", what, ok ? "ok" : "FAIL");
+    bad += !ok;
+}
+
+static void fresh(void)
+{
+    memset(trk, 0, sizeof trk);
+    memset(&song, 0, sizeof song);
+    host_tracks_init();
+    memset(&felucca_dbg, 0, sizeof felucca_dbg);
+    audio_cpu_rem = audio_halves = audio_max_us = 0;
+    shed_req = 0; shed_count = 0; shed_over = 0;
+    voice_load_q8 = 255; voice_extra = 0;
+    host_clock = host_us = host_acks = 0;
+    transport_req = panic_req = 0;
+}
+
+/* the model's cost of the voices sounding (as voice.c voice_space sums it), in tenths of a percent of a half */
+static uint32_t model_pm(void)
+{
+    uint32_t p, i, pm = 0;
+    for (p = 0; p < NPART; p++)
+        for (i = 0; i < NVOICE; i++)
+            if (trk[p].v[i].active && trk[p].v[i].stage != 4u)
+                pm += voice_pm(&trk[p]);
+    return pm;
+}
+
+/* one half through the real ISR, its time what the voices sounding cost on the unit */
+static void half(void)
+{
+    host_us = (model_pm() + FIXED_PM) * HALF_US / 1000u;
+    fm1_alnk0_irq();
+}
+
+static uint32_t held_notes(const track_t *t, uint8_t *notes)   /* the notes held (gate), sorted */
+{
+    uint32_t i, j, n = 0;
+    for (i = 0; i < NVOICE; i++)
+        if (t->v[i].active && t->v[i].gate && t->v[i].stage != 4u)
+            notes[n++] = t->v[i].note;
+    for (i = 1; i < n; i++)
+        for (j = i; j && notes[j - 1] > notes[j]; j--) {
+            uint8_t x = notes[j]; notes[j] = notes[j - 1]; notes[j - 1] = x;
+        }
+    return n;
+}
+
+/* a preset's 8 notes at once, then a second of halves: the voices that sound, the ones kept, the voices shed */
+typedef struct { const char *name; uint8_t e, pi, want; } row_t;
+static void chord_row(const row_t *r)
+{
+    static const uint8_t NOTES[8] = {48, 52, 55, 59, 62, 65, 69, 72};
+    static const uint8_t KIT[8] = {36, 38, 39, 42, 46, 45, 37, 56};
+    track_t *t = &trk[0];
+    uint8_t notes[NVOICE];
+    uint32_t i, n, n1, pm, model_n, kept_ok = 1;
+    char msg[200];
+    int oneshot;
+    fresh();
+    host_preset(t, r->e, r->pi);
+    oneshot = ENGINES[t->engine]->oneshot;
+    t->p[P_VOICE] = V_POLY;
+    t->p[P_SUS] = 127;
+    t->p[P_AMODE] = 0;
+    for (i = 0; i < 8u; i++)
+        trk_note_on(t, oneshot ? KIT[i] : NOTES[i], 100);
+    n = voices_busy();
+    pm = model_pm();
+    model_n = VOICE_LIMIT / voice_pm(t);
+    if (model_n > NVOICE)
+        model_n = NVOICE;
+    for (i = 0; i < FS / HALF_FRAMES; i++)              /* a second */
+        half();
+    n1 = voices_busy();
+    if (!oneshot) {                                     /* the bass and the newest notes */
+        uint32_t k = held_notes(t, notes);
+        kept_ok = k == n && k && notes[0] == NOTES[0];
+        for (i = 1; i < k; i++)
+            kept_ok &= notes[i] == NOTES[8u - k + i];
+    }
+    snprintf(msg, sizeof msg, "%s, 8 notes at once: %u sound (%u.%u %% of a half; the model's %u, want %u), %u after 1 s, "
+             "%u shed", r->name, n, pm / 10u, pm % 10u, model_n, r->want, n1, shed_count);
+    check(msg, n == r->want && (oneshot || (n == model_n && n1 == n && kept_ok)) && shed_count == 0u);
+    if (!oneshot && !kept_ok)
+        printf("voice budget:   kept %u %u %u %u (want the lowest, then the newest)\n", notes[0], notes[1], notes[2], notes[3]);
+}
+
+static uint32_t rnd_s = 0x2545F491u;
+static uint32_t rnd(uint32_t n)
+{
+    rnd_s ^= rnd_s << 13;
+    rnd_s ^= rnd_s >> 17;
+    rnd_s ^= rnd_s << 5;
+    return rnd_s % n;
+}
+
+/* four expensive parts, random notes on and off for 2 s */
+static void four_parts(void)
+{
+    static const uint8_t E[NPART][2] = {{ENGI_HARMON, 1}, {ENGI_PRTCL, 0}, {ENGI_WTABLE, 0}, {ENGI_SWARM, 0}};
+    uint8_t held[NPART][128] = {{0}};
+    uint32_t p, k, i, over = 0, bad_on = 0, worst = 0, kills0, corner = 0, shed_bad = 0, ons = 0;
+    char msg[320];
+    fresh();
+    for (p = 0; p < NPART; p++) {
+        host_preset(&trk[p], E[p][0], E[p][1]);
+        trk[p].p[P_VOICE] = V_POLY;
+        trk[p].p[P_SUS] = 127;
+        trk[p].p[P_AMODE] = 0;
+    }
+    kills0 = voice_kills;
+    for (k = 0; k < 2u * FS / HALF_FRAMES; k++) {
+        uint32_t pm, s0 = shed_count;
+        for (i = 0; i < 3u; i++) {
+            uint32_t note = 36u + rnd(48), before, after, victim = 0;
+            p = rnd(NPART);
+            if (held[p][note]) {
+                trk_note_off(&trk[p], note);
+                held[p][note] = 0;
+                continue;
+            }
+            uint8_t cand[NPART][NVOICE];
+            before = model_pm();
+            for (i = 0; i < NPART; i++) {               /* the voices the model could take (voice_victim): released, or
+                                                         * held and not the part's bass */
+                uint32_t low = lowest_held(&trk[i]), j;
+                for (j = 0; j < NVOICE; j++)
+                    cand[i][j] = trk[i].v[j].active && trk[i].v[j].stage != 4u && (!trk[i].v[j].gate || j != low);
+            }
+            trk_note_on(&trk[p], note, 60u + rnd(60));
+            held[p][note] = 1;
+            ons++;
+            after = model_pm();
+            for (i = 0; i < NPART; i++) {               /* one of them left untaken (not restarted for the new note) */
+                uint32_t j;
+                for (j = 0; j < NVOICE; j++)
+                    victim |= cand[i][j] && trk[i].v[j].active && trk[i].v[j].stage != 4u &&
+                              !(i == p && trk[i].v[j].note == note);
+            }
+            /* within the model, or nothing was left to take (every other voice a part's bass: the note goes over it),
+             * or the note restarted a voice of its own part (nothing grew) */
+            if (after > VOICE_LIMIT && victim && after > before) {
+                if (bad_on < 5u) {
+                    uint32_t q, j;
+                    printf("voice budget:   note %u on part %u: %u -> %u over %u with a voice to take; sounding:", note, p,
+                           before, after, VOICE_LIMIT);
+                    for (q = 0; q < NPART; q++)
+                        for (j = 0; j < NVOICE; j++)
+                            if (trk[q].v[j].active)
+                                printf(" p%u/%u:%u%s%s", q, j, trk[q].v[j].note, trk[q].v[j].gate ? "h" : "r",
+                                       trk[q].v[j].stage == 4u ? "f" : "");
+                    printf("\n");
+                }
+                bad_on++;
+            }
+            break;                                      /* (one note-on a half: the ISR measures it before the next) */
+        }
+        pm = model_pm();
+        if (pm > worst)
+            worst = pm;
+        if (pm > VOICE_LIMIT) {
+            over++;
+            corner = 3;                                 /* the guard may shed over the next halves */
+        } else if (corner)
+            corner--;
+        half();
+        if (shed_count > s0 && !corner)
+            shed_bad++;                                 /* shed while the model held: the guard fired on its own */
+    }
+    snprintf(msg, sizeof msg, "four parts (HRMNC PRTCL WTABLE SWARM) at random, 2 s: %u notes, the model's sum (limit "
+             "%u.%u %%, worst %u.%u) grew over it %u times with a voice to take; over it %u halves (the parts' basses "
+             "alone); %u taken, %u shed, %u of them with the model within its limit",
+             ons, VOICE_LIMIT / 10u, VOICE_LIMIT % 10u, worst / 10u, worst % 10u, bad_on, over, voice_kills - kills0,
+             shed_count, shed_bad);
+    check(msg, !bad_on && !shed_bad && voice_kills > kills0 && ons > 100u);
+}
+
+int main(void)
+{
+    static const row_t ROWS[] = {
+        {"HRMNC AIR PAD (AUX 30: OUT and AUX, 19.5 % a voice)", ENGI_HARMON, 1, 3},
+        {"HRMNC DRAWBARS (AUX 127: AUX alone, 10.6 %)", ENGI_HARMON, 0, 6},
+        {"HRMNC GLASS BELL (AUX 0: OUT alone, 17 %)", ENGI_HARMON, 4, 3},
+        {"PRTCL DUST CLOUD (12 %)", ENGI_PRTCL, 0, 5},
+        {"WTABLE WAVE SCAN (12 %)", ENGI_WTABLE, 0, 5},
+        {"SWARM SAW CLOUD (10.6 %)", ENGI_SWARM, 0, 6},
+        {"WSHAPE SOFT FOLD (6.7 %)", ENGI_WSHAPE, 0, 8},
+        {"VDRUM kit, 8 notes on its 6 parts (3.3 %)", ENGI_VDRUM, 0, 6},
+        {"ANALOG SOFT PAD (2.2 %)", 0, 1, 8},
+        {"LOFI (1 %)", 3, 0, 8},
+    };
+    uint32_t i;
+    setvbuf(stdout, NULL, _IONBF, 0);
+    for (i = 0; i < sizeof ROWS / sizeof ROWS[0]; i++)
+        chord_row(&ROWS[i]);
+    four_parts();
+    printf(bad ? "voice budget: %d FAILED\n" : "voice budget: all passed\n", bad);
+    return bad != 0;
+}

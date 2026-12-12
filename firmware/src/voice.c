@@ -144,17 +144,85 @@ static uint32_t voices_busy(void)                       /* sounding voices of al
     return n;
 }
 
-/* M-Vave-OP1: as many voices as the CPU allows. NVOICE sound at once always; one more (up to every part's NVOICE)
- * while the last half buffer's load (audio.c, the render and TIMER5 nested in it) was under VOICE_ADMIT, one a half
- * at the most, so the next half measures it before another comes (a chord on four parts at once: the ninth voice
- * now, the rest taken as before). audio.c's shedding (85 % twice) stays the guard. Before the first half, and on the
+/* M-Vave-OP1 (the audio plan's 2.8c): what a voice costs, in tenths of a percent of a half buffer (2.9 ms), ENGINES[]
+ * order, a retired number 0. From the device run of 2026-12-12 (docs/MESSLAUF_1.md: 8 notes held 10 s a preset, the
+ * FX chain off, 2ND CORE ON; the worst half's `parts` over the voices): a HRMNC voice with OUT and AUX 0.56 ms = 19.5 %
+ * (AIR PAD at AUX 30: 156 % over 8), OUT alone 17 (BRIGHT LEAD, one voice, 29 % with the mix's rest), AUX alone 10.6
+ * (DRAWBARS at AUX 127: 85 % over 8; plaits_voice.c plv_params derives which outputs the model computes from AUX),
+ * PRTCL and WTABLE 12 (96 % over 8), SWARM 10.6 (85 %), WSHAPE 6.7 (54 %), a VDRUM lane 3.3 (26 %); ACID's one voice
+ * and the integer engines scaled from ENG_VCOST (fx.c) against WSHAPE's 450 = 6.7 %. The same figures are in
+ * hardware.md (the FPU) */
+static const uint8_t VOICE_PM[NENGINES] = {
+    22,                 /* 0 ANALOG */
+    0, 0,               /* 1 DIGITAL, 2 PHASE (retired) */
+    10,                 /* 3 LOFI */
+    12,                 /* 4 SAMPLE */
+    0, 0,               /* 5 VOICE, 6 TRIO (retired) */
+    21,                 /* 7 WHEEL */
+    12,                 /* 8 GRAIN */
+    22,                 /* 9 PHYS */
+    17,                 /* 10 DRUM */
+    21,                 /* 11 NOISE */
+    22,                 /* 12 FM6 */
+    0,                  /* 13 SLICE (retired) */
+    25,                 /* 14 ANALOG2 */
+    33,                 /* 15 VDRUM (a lane) */
+    0,                  /* 16 DBOX (retired) */
+    67,                 /* 17 WSHAPE */
+    195,                /* 18 HRMNC with OUT and AUX (voice_pm: OUT alone 170, AUX alone 106) */
+    120,                /* 19 PRTCL */
+    120,                /* 20 WTABLE */
+    106,                /* 21 SWARM */
+    60,                 /* 22 ACID */
+};
+static uint32_t voice_pm(const track_t *t)      /* a voice of part t (the engine it renders; HRMNC by AUX) */
+{
+    uint32_t e = eng_idx(t->engine);
+    if (e == ENGI_HARMON)
+        return !t->p[P_E3] ? 170u : t->p[P_E3] >= 127 ? 106u : 195u;
+    return VOICE_PM[e];
+}
+/* the voices may cost 80 % of a half less a fixed share for the events, the master and out (the run: ev 8 %, master 5,
+ * out 9 with the USB tap running, 2 to 3 without): 65 %. The FX chain is not in the model (its cost varies with the
+ * types and the sends, 26 % in the run's full load): audio.c's shedding (85 % twice in a row) stays the guard behind
+ * it */
+#define VOICE_LIMIT 650u
+
+/* M-Vave-OP1: as many voices as the CPU allows. First the cost model (2.8c): a new voice starts without taking one only
+ * while the voices sounding (the fading ones aside; those started this half are among them) and the new one are within
+ * VOICE_LIMIT, so a chord that would not fit the half steals as a ninth note always did (voice_alloc: the oldest held
+ * note goes, never the bass) instead of being admitted and shed held two halves later (the run: 8 AIR PAD notes at 156 %,
+ * 6 of them shed, the chord thinning 6 ms after it was struck; now 3 sound from the start). A part whose voices are all
+ * its basses is over the model with nothing to take: then the note is admitted over it (voice_room, hard) and the
+ * shedding guards. Deterministic on the unit and the host alike (nothing measured goes in). Then the live load: NVOICE
+ * sound at once always; one more (up to every part's NVOICE) while the last half buffer's load (audio.c, the render and
+ * TIMER5 nested in it) was under VOICE_ADMIT, one a half at the most, so the next half measures it before another comes
+ * (a chord on four parts at once: the ninth voice now, the rest taken as before). Before the first half, and on the
  * host (no audio.c), the load reads full: the budget is NVOICE, as Felucca's */
 #define VOICE_ADMIT (75u * 256u / 100u)         /* the load under which a voice past NVOICE may start, Q8 */
 static volatile uint8_t voice_load_q8 = 255;    /* audio.c: the last half's load, Q8 (255: full or unknown) */
 static volatile uint8_t voice_extra;            /* a voice past NVOICE started this half (audio.c clears it) */
-static int voice_space(void)                    /* a voice may start without taking one */
+/* the model's sum: the voices sounding (the fading ones aside) and a new one of part t; *busy their count (out of line:
+ * a note-on's work, not the ISR's every block) */
+static __attribute__((noinline)) uint32_t voice_sum(const track_t *t, uint32_t *busy)
 {
-    const uint32_t n = voices_busy();
+    uint32_t p, i, n = 0, pm = voice_pm(t);
+    for (p = 0; p < NPART; p++) {
+        const uint32_t c = voice_pm(&trk[p]);
+        for (i = 0; i < NVOICE; i++)
+            if (trk[p].v[i].active && trk[p].v[i].stage != 4u) {
+                n++;
+                pm += c;
+            }
+    }
+    *busy = n;
+    return pm;
+}
+static int voice_space(const track_t *t)        /* a voice of part t may start without taking one */
+{
+    uint32_t n, pm = voice_sum(t, &n);
+    if (pm > VOICE_LIMIT)
+        return 0;
     if (n < NVOICE)
         return 1;
     if (n >= NPART * NVOICE || voice_extra || voice_load_q8 >= VOICE_ADMIT)
@@ -215,19 +283,25 @@ static void voice_kill(voice_t *v)                      /* fade out over the nex
     voice_kills++;
 }
 
-/* the budget is full: free a voice for part t. 0 = nothing to take (soft) */
+/* the budget is full: free a voice for part t, and more while the cost model still does not fit (a cheaper voice taken
+ * for a dearer one: the voices sounding never creep over VOICE_LIMIT while there is one to take; one voice a note
+ * where the live load alone is full, as before). 0 = nothing to take (soft) */
 static int voice_room(track_t *t, int soft)
 {
     track_t *vp = 0;
-    uint32_t k;
-    if (voice_space())
+    uint32_t k, n;
+    if (voice_space(t))
         return 1;
-    k = voice_victim(t, soft, &vp);
-    if (k == NVOICE)
-        return !soft;                                   /* hard: over the budget (cannot happen: each of the
-                                                         * NPART < NVOICE parts protects one voice at most) */
-    voice_kill(&vp->v[k]);
-    return 1;
+    for (;;) {
+        k = voice_victim(t, soft, &vp);
+        if (k == NVOICE)
+            return !soft;                               /* hard: over the budget with nothing to take (every part down
+                                                         * to its bass, which the model lets through; the live load
+                                                         * alone: cannot happen, NPART < NVOICE) */
+        voice_kill(&vp->v[k]);
+        if (voice_sum(t, &n) <= VOICE_LIMIT)
+            return 1;
+    }
 }
 
 static voice_t *voice_reuse(track_t *t, voice_t *v)
@@ -259,13 +333,19 @@ static voice_t *voice_alloc(track_t *t, uint32_t note)
             return voice_reuse(t, &t->v[i]);
         nfree += !t->v[i].active;
     }
-    if (nfree && !voice_space()) {
+    if (nfree && !voice_space(t)) {                     /* (voices go until the model fits: voice_room) */
         track_t *vp = 0;
-        uint32_t k = voice_victim(t, 0, &vp);
-        if (k < np && vp == t)
-            return &t->v[k];                            /* our own: restart it in place (no click) */
-        if (k < NVOICE)
+        uint32_t k, n;
+        for (;;) {
+            k = voice_victim(t, 0, &vp);
+            if (k == NVOICE)
+                break;
+            if (k < np && vp == t)
+                return &t->v[k];                        /* our own: restart it in place (no click) */
             voice_kill(&vp->v[k]);
+            if (voice_sum(t, &n) <= VOICE_LIMIT)
+                break;
+        }
     }
     if (t->p[P_ALLOC] || t->p[P_GLIDE]) {
         for (i = 0; i < np; i++) {
