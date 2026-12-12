@@ -137,45 +137,115 @@ static uint64_t render_fork(const scen_t *sc, int dual, const char *mask, uint32
     return h;
 }
 
-/* the split while the second core's FPU is not known to be right (fx.c mix_split, C1_FPU 0): the parts that compute
- * on it (a Plaits engine or ACID, a part whose EQ runs) stay on core 0, the others are split as ever */
-static uint32_t split_of(const uint8_t eng[NPART], const uint16_t cost[NPART], uint32_t eq, uint32_t fpu)
+/* the split (fx.c mix_split) from the parts' measured ticks (aprof.c: the last block's on whichever core had it, the
+ * test's hook: ap_part_c0 / ap_part_c1 and the mask ap.c1m, as the ISR leaves them) and core 0's own load (ap.fixb:
+ * the events, the chain, the master and out, a block's share), with the second core's FPU right or not known to be
+ * (C1_FPU 0: the parts that compute on it, a Plaits engine or ACID, a part whose EQ runs, stay on core 0, the others
+ * are split as ever); nr: a part's voices rendered last block (track_t.nr: 0 with voices sounding now says the measure
+ * is of a silent part, and the estimate counts) */
+static uint32_t split_of(const uint8_t eng[NPART], const uint32_t cost[NPART], uint32_t c1m, uint32_t fix, uint32_t eq,
+                         uint32_t fpu)
 {
     uint32_t k, m;
     host_tracks_init();
     eq_power_on();
     for (k = 0; k < NPART; k++) {
         trk[k].engine = eng[k];
-        part_cost[k] = cost[k];
+        trk[k].nr = 1;
+        ap_part_c0[k] = c1m >> k & 1u ? 7u : cost[k];   /* (the other core's slot: stale, must not count) */
+        ap_part_c1[k] = c1m >> k & 1u ? cost[k] : 7u;
         eqa.run[k] = (uint8_t)(eq >> k & 1u);
     }
+    ap.c1m = (uint8_t)c1m;
+    ap.fixb = fix;
     c1h_fpu = (uint8_t)fpu;
     m = mix_split();
     c1h_fpu = 1;
+    ap.c1m = 0;
+    ap.fixb = 0;
     for (k = 0; k < NPART; k++)
-        part_cost[k] = 0, eqa.run[k] = 0;
+        ap_part_c0[k] = ap_part_c1[k] = 0, eqa.run[k] = 0, trk[k].nr = 0;
     return m;
 }
 static uint32_t split_test(void)
 {
     static const uint8_t MIX[NPART] = {ENGI_WSHAPE, 0, 0, 0}, INT[NPART] = {0, 14, 0, 14},
-                         FPU[NPART] = {ENGI_WSHAPE, ENGI_HARMON, ENGI_ACID, ENGI_SWARM};
-    static const uint16_t C1[NPART] = {900, 300, 300, 300}, C2[NPART] = {300, 300, 300, 300};
-    uint32_t bad = 0, m;
-    m = split_of(MIX, C1, 0, 1);
-    if (m != 1u && m != 14u) bad++, printf("dualcore: split, FPU right: WSHAPE against three ANALOG is %u, not 1 or 14   FAIL\n", m);
-    m = split_of(MIX, C1, 0, 0);
+                         FPU[NPART] = {ENGI_WSHAPE, ENGI_HARMON, ENGI_ACID, ENGI_SWARM},
+                         LOAD[NPART] = {ENGI_SWARM, ENGI_PRTCL, 8, ENGI_VDRUM};
+    static const uint32_t C1[NPART] = {900, 300, 300, 300}, C2[NPART] = {300, 300, 300, 300},
+                          /* the full-load scene of 2026-12-12 (docs/MESSLAUF_1.md): p1 SWARM 404 us, p2 PRTCL 663,
+                           * p3 GRAIN 332, p4 VDRUM 95 a half, in ticks a block */
+                          DEV[NPART] = {2424, 3978, 1992, 570};
+    uint32_t bad = 0, m, k;
+    m = split_of(MIX, C1, 0, 0, 0, 1);
+    if (m != 1u) bad++, printf("dualcore: split, FPU right: WSHAPE against three ANALOG: the heavy part goes over (1), is %u   FAIL\n", m);
+    m = split_of(MIX, C1, 0, 0, 0, 0);
     if (m != 14u) bad++, printf("dualcore: split, FPU unknown: the WSHAPE part must stay (14), is %u   FAIL\n", m);
-    m = split_of(INT, C2, 1u << 2, 0);
+    m = split_of(INT, C2, 0, 0, 1u << 2, 0);
     if (!m || (m & 4u)) bad++, printf("dualcore: split, FPU unknown: the part with an EQ must stay, is %u   FAIL\n", m);
-    m = split_of(INT, C2, 0, 0);
+    m = split_of(INT, C2, 0, 0, 0, 0);
     if (!m) bad++, printf("dualcore: split, FPU unknown: integer parts are split as ever, is 0   FAIL\n");
-    m = split_of(FPU, C1, 0, 0);
+    m = split_of(FPU, C1, 0, 0, 0, 0);
     if (m) bad++, printf("dualcore: split, FPU unknown: four FPU parts all stay (0), is %u   FAIL\n", m);
-    m = split_of(FPU, C1, 0, 1);
+    m = split_of(FPU, C1, 0, 0, 0, 1);
     if (!m) bad++, printf("dualcore: split, FPU right: four FPU parts are split, is 0   FAIL\n");
     if (!bad)
         printf("dualcore: until core 1's FPU is checked, the parts that compute on it stay on core 0   ok\n");
+    /* the measured ticks steer it: the part that was on core 1 last block is read from core 1's slot */
+    m = split_of(MIX, C1, 1u, 0, 0, 1);
+    if (m != 1u) bad++, printf("dualcore: split: the heavy part's ticks from core 1's slot (it was there), is %u   FAIL\n", m);
+    m = split_of(MIX, C1, 14u, 0, 0, 1);
+    if (m != 1u) bad++, printf("dualcore: split: the light parts' ticks from core 1's slot (they were there), is %u   FAIL\n", m);
+    /* core 0's own load tips it: with 3 000 ticks of its own, 7 000 for the parts the heavy one must go over (core 0
+     * 3 000 + 900 + 100 against 7 000; the other way 3 000 + 7 000 + 100) */
+    {
+        static const uint32_t C3[NPART] = {7000, 300, 300, 300};
+        m = split_of(MIX, C3, 0, 3000, 0, 1);
+        if (m != 1u) bad++, printf("dualcore: split: core 0's own load, the heavy part goes over (1), is %u   FAIL\n", m);
+        m = split_of(MIX, C3, 0, 0, 0, 1);
+        if (m != 1u) bad++, printf("dualcore: split: no load of its own, the heavy part goes over too (1), is %u   FAIL\n", m);
+    }
+    /* the device's full load: with core 0's own 7 806 ticks a block (ev 142 + fx 757 + master 146 + out 256 us a half)
+     * SWARM, PRTCL and GRAIN go over (8 394 against 7 806 + 570 + 100: the closest the four allow); with less of its
+     * own (3 000) PRTCL and GRAIN (5 970 against 3 000 + 2 424 + 570 + 100 = 6 094) */
+    m = split_of(LOAD, DEV, 0, 7806, 0, 1);
+    if (m != 7u) bad++, printf("dualcore: split: the device's full load, core 0's own 7 806: SWARM PRTCL GRAIN over (7), is %u   FAIL\n", m);
+    m = split_of(LOAD, DEV, 0, 3000, 0, 1);
+    if (m != 6u) bad++, printf("dualcore: split: the device's full load, core 0's own 3 000: PRTCL GRAIN over (6), is %u   FAIL\n", m);
+    m = split_of(LOAD, DEV, 6u, 3000, 0, 1);
+    if (m != 6u) bad++, printf("dualcore: split: .. the same read from core 1's slots, is %u   FAIL\n", m);
+    /* all four go over when core 0's own load outweighs them; never with nothing of its own */
+    m = split_of(LOAD, C2, 0, 20000, 0, 1);
+    if (m != 15u) bad++, printf("dualcore: split: core 0's own load outweighs the parts: all four over (15), is %u   FAIL\n", m);
+    m = split_of(LOAD, C2, 0, 0, 0, 1);
+    if (m == 15u || !m) bad++, printf("dualcore: split: nothing of its own: a split, not all four (15), is %u   FAIL\n", m);
+    /* nothing measured (the host, the first block): the estimate from the voices sounding, ENG_VCOST */
+    {
+        static const uint32_t Z[NPART] = {0, 0, 0, 0};
+        host_tracks_init();
+        for (k = 0; k < 3u; k++)
+            trk[1].v[k].active = 1;                     /* three ANALOG voices on part 1 */
+        trk[0].v[0].active = 1;                         /* one WSHAPE voice on part 0: 1 125 against 1 102 + 150 */
+        m = split_of(MIX, Z, 0, 0, 0, 1);
+        memset(trk, 0, sizeof trk);
+        host_tracks_init();
+        if (m != 1u && m != 2u) bad++, printf("dualcore: split: nothing measured, the estimate from the voices (1 or 2), is %u   FAIL\n", m);
+    }
+    /* a part silent last block (nr 0) whose voices started this block: the measure says a cleared buffer, the estimate
+     * counts (8 HRMNC voices 12 000 against the measured 100 of the others) */
+    host_tracks_init();
+    for (k = 0; k < NVOICE; k++)
+        trk[1].v[k].active = 1;
+    for (k = 0; k < NPART; k++)
+        trk[k].engine = k == 1u ? ENGI_HARMON : 0, ap_part_c0[k] = 100u, trk[k].nr = k != 1u;
+    m = mix_split();
+    for (k = 0; k < NPART; k++)
+        ap_part_c0[k] = 0;
+    memset(trk, 0, sizeof trk);
+    host_tracks_init();
+    if (m != 2u) bad++, printf("dualcore: split: a chord struck on a silent part: its estimate counts (2), is %u   FAIL\n", m);
+    if (!bad)
+        printf("dualcore: the split from the measured ticks, core 0's own load and the estimate where nothing is measured   ok\n");
     return bad;
 }
 

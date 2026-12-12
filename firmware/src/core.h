@@ -468,7 +468,8 @@ typedef struct track {
     uint8_t lfo_wrap;            /* the LFO's phase wrapped this block: its S&H is drawn after the parts (voice.c) */
     uint8_t spread_on;           /* SPREAD this block (fx.c mix_part, voice.c track_render) */
     uint32_t esync_k[3];         /* ATK's step, DEC's and REL's coefficient (Q16) this block (voice.c esync_coef) */
-    uint8_t rsv_sz[7];           /* (sizeof(track_t) a multiple of 16: below; the block ends where it did without T OUT) */
+    uint8_t nr;                  /* voices rendered last block (fx.c mix_part; the split's fallback, part_ticks) */
+    uint8_t rsv_sz[6];           /* (sizeof(track_t) a multiple of 16: below; the block ends where it did without T OUT) */
 #else
     uint8_t rsv_sz[8];           /* (sizeof(track_t) a multiple of 16: below) */
 #endif

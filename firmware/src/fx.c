@@ -1539,14 +1539,14 @@ static __attribute__((noinline)) void mix_spread(track_t *t, int32_t *b, uint32_
     t->peak = pk;
 }
 
-/* a part's cost for the second core's split (mix_split, after Felucca 1.6.1 / Jangada): its voices rendered x its
- * engine's cost a voice (ENG_VCOST: the host's instructions a sample, tests/cpu_baseline.txt at 8 notes held less the
- * idle mix, over 8 voices; the engines it lacks scaled from the host's time a voice, ~9 instructions a ns; the FPU
- * engines by the unit's measure, a WSHAPE voice ~6.3 % of the audio's time, about three ANALOG voices), and the DRIVE,
- * EQ and sends while it sounds or its tail runs. ENGINES[] order, a retired number 0. An estimate: it only steers the
- * split, the sound does not depend on it (plan step 4 may measure the parts' time on the unit instead) */
+/* a part's cost a voice for the second core's split where nothing was measured yet (part_ticks, after Felucca 1.6.1 /
+ * Jangada; the audio plan's 2.8a: the split goes by the parts' measured ticks, aprof.c, and this is its fallback):
+ * ENG_VCOST is the host's instructions a sample, tests/cpu_baseline.txt at 8 notes held less the idle mix, over 8
+ * voices; the engines it lacks scaled from the host's time a voice, ~9 instructions a ns; the FPU engines by the unit's
+ * first measure, a WSHAPE voice ~6.3 % of the audio's time, about three ANALOG voices. ENGINES[] order, a retired number
+ * 0. An estimate (the device run of 2026-12-12 read a HRMNC voice at three times a WSHAPE voice, not 1.3): it only
+ * steers the split for a block, the sound does not depend on it */
 #if FELUCCA_CPU2
-static uint16_t part_cost[NPART];                       /* the last block's, per part */
 static const uint16_t ENG_VCOST[NENGINES] = {
     147,                /* 0 ANALOG */
     0, 0,               /* 1 DIGITAL, 2 PHASE (retired) */
@@ -1583,7 +1583,7 @@ static void mix_part(track_t *t, uint32_t n SM_DECL)
     T_SPREAD(t) = t->p[P_SPRD] > 0 && (trk_vmode(t) == V_POLY || trk_vmode(t) == V_UNISON);   /* (SPREAD, mix_spread) */
     nr = track_render(t, b, n);
 #if FELUCCA_CPU2
-    part_cost[k % NPART] = (uint16_t)(nr * ENG_VCOST[eng_idx(t->engine)] + (nr || t->tail ? 60u : 0u));
+    t->nr = (uint8_t)nr;                                /* (the split's fallback, part_ticks) */
 #endif
     if (nr)
         t->tail = 16;                                   /* blocks of DRIVE / EQ state to run out after the last voice */
@@ -1735,29 +1735,50 @@ static __attribute__((noinline)) uint32_t mix_fpu_parts(void)
             m |= 1u << i;
     return m;
 }
-/* which parts go to the second core: the split of the last block's costs that leaves the busier core the least; none
- * when that saves less than handing them over costs (C1_HAND) */
-#define C1_HAND 40u
+/* a part's cost for the split, in TIMER4 ticks (24 a us; a block is 17 415): the ticks its render took last block on
+ * whichever core had it (aprof.c ap_part_last), or, where that measured nothing of what it will cost now (nothing
+ * yet: the host, the first block; a part silent last block whose voices started this block, so the measure is a
+ * cleared buffer and the LFO tick), the estimate: its voices now x ENG_VCOST, 5/2 ticks a unit (a WSHAPE voice 450 =
+ * 1 125 ticks, 6.5 % of a block, the first run's 6.3 %), and 150 for the DRIVE, EQ and sends while it sounds or its
+ * tail runs. The voices are counted after events_block (the chord struck this block is in the count) */
+static uint32_t part_ticks(uint32_t k)
+{
+    const track_t *t = &trk[k];
+    uint32_t c = ap_part_last(k), n = 0, i;
+    for (i = 0; i < NVOICE; i++)
+        n += t->v[i].active;
+    if (c && (t->nr || !n))
+        return c;
+    return n * ENG_VCOST[eng_idx(t->engine)] * 5u / 2u + (n || t->tail ? 150u : 0u);
+}
+/* which parts go to the second core: the split of the parts' costs (part_ticks) that leaves the busier core the least,
+ * this core's load being its parts, what it carries whatever the split (a block's share of the last half's events,
+ * FX chain, master and out: aprof.c ap.fixb) and the hand-over (C1_HAND: the mailbox, the wait's polls, c1_add's 192
+ * adds, ~4 us; the second core's load its parts alone); none when a split saves less than that. With nothing of its
+ * own this core and the mask's complement weigh the same, so the heavier side goes over and the lighter one stays with
+ * the hand-over (the first of two masks that tie wins: a strict <); all four may go over (15) when this core's own
+ * load outweighs them, never on the host (fixb 0) */
+#define C1_HAND 100u
 static uint32_t mix_split(void)
 {
-    uint32_t m, i, best = 0, all, lo, top, keep = C1_FPU() ? 0u : mix_fpu_parts();
+    uint32_t m, i, best = 0, all, lo, fix = ap.fixb, keep = C1_FPU() ? 0u : mix_fpu_parts();
     uint32_t a[1u << NPART];                            /* every set's cost: a[m] = a[m less its top part] + that part's
                                                          * (15 adds; before, the four parts tested and summed for each of
                                                          * the 14 masks a block) */
     a[0] = 0;
-    for (i = 0; i < NPART; i++)
+    for (i = 0; i < NPART; i++) {
+        uint32_t c = part_ticks(i);
         for (m = 0; m < 1u << i; m++)
-            a[m | 1u << i] = a[m] + part_cost[i];
+            a[m | 1u << i] = a[m] + c;
+    }
     all = a[(1u << NPART) - 1u];
-    lo = all;
-    /* a mask and its complement weigh the same (the busier core is the same core): with nothing kept here the
-     * complement of each of 8 .. 14 is one of 1 .. 7 and was seen before it, so none of them wins (a strict <) */
-    top = keep ? (1u << NPART) - 1u : 1u << (NPART - 1u);
-    for (m = 1; m < top; m++) {
-        uint32_t w;
+    lo = fix + all;
+    for (m = 1; m < 1u << NPART; m++) {
+        uint32_t w0, w;
         if (m & keep)
             continue;
-        w = (a[m] > all - a[m] ? a[m] : all - a[m]) + C1_HAND;
+        w0 = fix + (all - a[m]) + C1_HAND;              /* this core: its parts, its own, the hand-over */
+        w = w0 > a[m] ? w0 : a[m];                      /* .. against the second core's parts: the busier one */
         if (w < lo) {
             lo = w;
             best = m;

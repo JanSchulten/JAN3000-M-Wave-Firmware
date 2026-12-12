@@ -119,9 +119,12 @@ Ursprüngliche Planung:
 ### 3.5 Aufteilung und Kosten (`fx.c`)
 
 - Kosten pro Part messen: `fm1_ticks()` um jedes `mix_part` (billig, misst die echten Kosten, auch die
-  Plaits-Engines), daraus die Aufteilung für den nächsten Block (`mix_split`, `C1_HAND`). **Stand:** `mix_split` ist da,
-  mit einer Schätzung wie upstream (`ENG_VCOST`: Stimmen × Kosten pro Stimme; die FPU-Engines nach der Messung am Gerät
-  geschätzt). In Schritt 4 durch die gemessenen Ticks ersetzen.
+  Plaits-Engines), daraus die Aufteilung für den nächsten Block (`mix_split`, `C1_HAND`). **Stand:** erledigt (Audio-Plan
+  2.8a, 2026-12): `mix_split` teilt nach den Ticks des letzten Blocks je Part (`aprof.c` `ap_part_c0/c1`, von dem Kern,
+  der ihn hatte) und wiegt mit, was CPU0 allein trägt (`ap.fixb`: Events, Kette, Master, Out des letzten Halbpuffers,
+  ein Viertel je Block); die Schätzung (`ENG_VCOST`: Stimmen × Kosten pro Stimme) bleibt der Rückfall, wo nichts gemessen
+  ist (erster Block, ein Akkord auf einem bis eben stillen Part, der Host). Alle vier Parts dürfen hinüber, wenn die
+  Grundlast überwiegt; mit Grundlast 0 (Host) ist die Teilung symmetrisch wie zuvor.
 - `c1_wait` und der Abschaltpfad außer Linie (`noinline`), damit `fm1_alnk0_irq` im Budget von
   `tests/target_budget.py` bleibt.
 
@@ -247,7 +250,8 @@ CPU1-Fehler mit einem Kern weiter; (3) Wiederherstellungshardware ist vorhanden.
   Einschalten. INFO: die CPU-Zeile heißt „CPU 1+2“, solange CPU1 mitrendert. Konsole: `cpu2_set`, `cpu2`,
   `cpu2_gave_up`, `cpu2_bad`, `cpu2_fpu`, `cpu2_blocks`, `cpu2_stack`. (Last von CPU1 und Stack-Tiefe stehen nur in der
   Konsole, nicht in INFO.)
-- **Aufteilung:** weiter aus der Kostenschätzung (`ENG_VCOST`), nicht aus gemessenen Ticks (3.5 offen).
+- **Aufteilung:** seit dem Audio-Plan 2.8a aus den gemessenen Ticks des letzten Blocks und der Grundlast von CPU0 (3.5);
+  die Kostenschätzung (`ENG_VCOST`) nur noch als Rückfall.
 - **Budgets** (Toolchain 20260730), vor → nach Schritt 3 und 4: Image 549 664 → 553 244 B, RAM 42 992 → 43 120 B von
   51 200, Pool 377 536 → 380 608 B von 391 168 (Reserve 10 560, Pflicht 8 192). `track_t` ist mit `FELUCCA_CPU2` 16 Byte
   größer (die J-6-Einstellungen hatten 6 Byte des Pads belegt).
