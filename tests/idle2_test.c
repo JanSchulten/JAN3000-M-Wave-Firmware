@@ -23,7 +23,12 @@
  *     limiter are at rest): a chord loud enough for the limiter, LOWCUT and BASS+ on and off while asleep, LIMIT turned
  *     while asleep (dyn_poll), the compressor on (never asleep) and off.
  *  7. the sums (mix_block: cleared only after a block that wrote them): parts stopping while the CHORUS's side, the
- *     SHIMMER, HALL's and the CLOUD's sides still write them. */
+ *     SHIMMER, HALL's and the CLOUD's sides still write them.
+ *  8. BASS+ at rest (fx.c sb_busy, the third round: the master asleep while spk_bass's eight states hold their fixed
+ *     point, below 0 after a swing that ended negative, its output a small DC the sleep writes as the loop would): the
+ *     swing, the tail to the DC, LOWCUT and off and back while at rest, LIMIT up and down, the values the floor would
+ *     not keep put into the states (a sleep must not keep them), a rest with the output 0, the wake under the DC. Its
+ *     hash is from f03a1ba, where the master ran its loop for every such block. */
 #define main hostsim_main
 #include "hostsim.c"
 #undef main
@@ -61,6 +66,7 @@ static void irun(uint32_t ms)
         printf("  cho_nz %u dly_nz %u rev_nz %u chain_rev_nz %u mix_dirty %u lim %d/%d", idl.cho_nz, (unsigned)idl.dly_nz,
                idl.rev_nz, idl.chain_rev_nz, mix_dirty, lim_env, lim_t);   /* (the sleeps' states: this code only) */
 #endif
+        printf("  sb %d %d %d %d env %d h %d %d %d", sb_lp1, sb_lp2, sb_lp3, sb_lp4, sb_env, sb_h1, sb_h2, sb_hl);
         printf("\n");
     }
 }
@@ -385,6 +391,111 @@ static void scene_sums(void)
     state_in();
 }
 
+/* ------------------------------------------------------- 8. BASS+ at rest --- */
+static void must(int ok, const char *what)              /* what the loop does to a value put into a state: the code
+                                                         * before did it (the trace), a sleep that kept the value must
+                                                         * not pass as the hash of a later block could hide it */
+{
+    if (!ok) {
+        printf("  bass_rest: %s: not so (sb %d %d %d %d env %d h %d %d %d)\n", what, sb_lp1, sb_lp2, sb_lp3, sb_lp4,
+               sb_env, sb_h1, sb_h2, sb_hl);
+        _exit(2);
+    }
+}
+static void sb_put(int32_t lp1, int32_t lp2, int32_t lp3, int32_t lp4, int32_t env, int32_t h1, int32_t h2, int32_t hl)
+{
+    sb_lp1 = lp1; sb_lp2 = lp2; sb_lp3 = lp3; sb_lp4 = lp4;
+    sb_env = env; sb_h1 = h1; sb_h2 = h2; sb_hl = hl;
+}
+static void scene_bass(void)
+{
+    track_t *t1;
+    scene_init();
+    t1 = part_with(0, P_REV, 0);
+    t1->p[P_VOICE] = V_POLY;
+    t1->p[P_LEVEL] = 127;
+    fx_lowcut = 2;                                      /* BASS+ from the start */
+    irun(200);                                          /* silence: asleep from boot (every state 0) */
+    loud_on(t1, 45);                                    /* eight notes at the top: a swing that ends negative (the
+                                                         * trace: sb_lp4 under 0 as the tail ends) */
+    irun(400);
+    loud_off(t1, 45);
+    irun(2500);                                         /* the tail: the low-passes rest below 0, the band-pass's last
+                                                         * state at 1 .. 31, the output a DC for ever (fx.c sb_busy: the
+                                                         * fixed point; asleep, the master writes the DC as the loop) */
+    fx_lowcut = 1;                                      /* LOWCUT while at rest: BASS+'s states wait, the output 0 */
+    irun(200);
+    fx_lowcut = 2;                                      /* .. and back: the DC again */
+    irun(200);
+    dyn_set[DYN_LIM] = DYN_NLIM - 1;                    /* LIMIT up and down at rest (the envelope under it) */
+    dyn_poll();
+    irun(100);
+    dyn_set[DYN_LIM] = 0;
+    dyn_poll();
+    irun(200);
+    must(sb_lp4 < 0 && sb_hl > 0, "the swing ended negative, the output a DC");
+    /* the values the floor would not keep, one state at a time (a sleep must not keep them; fx.c sb_busy's ranges):
+     * the state two steps off its rest, every other one at rest for the value it holds and for the one it reaches
+     * (a sleep of the master runs the loop's first sample for real, which heals a state one step off by itself, one
+     * step a block: so each is checked after one block, where the loop has reached the rest in two samples and a kept
+     * state is still off; and a neighbour still moving would run the loop and hide an untested state) */
+    sb_put(-49, -60, -71, -100, 99, -130, 0, 24);       /* the first low-pass: -49 to -47 (-47 .. 0 rest) */
+    iblock();
+    must(sb_lp1 == -47, "lp1 -49 to -47");
+    irun(100);
+    sb_put(0, -49, -60, -80, 78, -90, 0, 12);           /* the second: -49 to -47 under the first's 0 */
+    iblock();
+    must(sb_lp2 == -47, "lp2 -49 to -47");
+    irun(100);
+    sb_put(0, 0, -49, -60, 58, -70, 0, 12);             /* the third */
+    iblock();
+    must(sb_lp3 == -47, "lp3 -49 to -47");
+    irun(100);
+    sb_put(0, 0, 0, -49, 46, -60, 0, 14);               /* the fourth (the envelope at rest for 49 and for 47) */
+    iblock();
+    must(sb_lp4 == -47, "lp4 -49 to -47");
+    irun(100);
+    sb_put(0, 0, 0, 0, 2, -5, 5, 0);                    /* the envelope over |lp4| 0: down one a sample to 0 */
+    iblock();
+    must(sb_env == 0, "env 2 to 0");
+    irun(100);
+    sb_put(0, 0, 0, 0, 0, -33, 16, 12);                 /* the first high-pass's state under its target 0 by 33: up to
+                                                         * -31 (within 31 it rests) */
+    iblock();
+    must(sb_h1 == -31, "h1 -33 to -31");
+    irun(100);
+    sb_put(0, 0, 0, 0, 0, -31, -2, 28);                 /* the second's under its 31 by 33: up to 0 */
+    iblock();
+    must(sb_h2 == 0, "h2 -2 to 0");
+    irun(100);
+    sb_put(0, 0, 0, 0, 0, -5, 5, -16);                  /* the band-pass's low-pass under its 0 by 16: up to -7 (within
+                                                         * 7 it rests), a negative DC (-7 - 4) */
+    iblock();
+    must(sb_hl == -7, "hl -16 to -7");
+    irun(100);
+    sb_put(0, 0, 0, 0, 0, -5, 5, 0);                    /* a rest with the output 0 and states not 0: t 0, the first
+                                                         * high-pass's state within 31 under it, the second's at their
+                                                         * difference, the low-pass at 0: asleep (the code before ran) */
+    irun(200);
+    must(sb_h1 == -5 && sb_h2 == 5 && sb_hl == 0, "h1 -5, h2 5, hl 0 rest");
+    sb_put(0, 0, 0, 0, 0, -5, 5, 20);                   /* .. the low-pass over its rest: down to 0 */
+    irun(100);
+    must(sb_hl == 0, "hl 20 to 0");
+    loud_on(t1, 50);                                    /* the wake under the DC */
+    irun(300);
+    loud_off(t1, 50);
+    irun(2000);
+    chord_on(t1, 60);                                   /* a quieter chord */
+    irun(200);
+    chord_off(t1, 60);
+    irun(1500);
+    fx_lowcut = 0;                                      /* SPEAKER EQ off at rest: the DC stops, the states wait */
+    irun(200);
+    fx_lowcut = 2;
+    irun(200);
+    state_in();
+}
+
 /* ------------------------------------------------------------------------- */
 typedef struct { const char *name; void (*run)(void); } scene_t;
 static const scene_t SCENES[] = {
@@ -395,6 +506,7 @@ static const scene_t SCENES[] = {
     {"hall_sleep", scene_hall},
     {"master_sleep", scene_master},
     {"sums_clean", scene_sums},
+    {"bass_rest", scene_bass},
 };
 
 static uint64_t scene_fork(const scene_t *s)

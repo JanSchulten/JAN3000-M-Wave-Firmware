@@ -146,6 +146,26 @@ FM1_FPU static __attribute__((noinline)) void master_dyn(int32_t *out, uint32_t 
     dyna.pk = pk;
 }
 
+/* M-Vave-OP1 (fx.c idl, the third round): the master's sleep out of line. The mix's two sums and the wet ORed in one
+ * loop (three idl_any32 calls before: their loops' and calls' overhead, about 200 instructions a silent block), and the
+ * sleeping block's fill, n pairs of l, r (what the loop would write: master_block) */
+static __attribute__((noinline)) int32_t idl_mix_any(uint32_t n)
+{
+    int32_t a = 0;
+    uint32_t i;
+    for (i = 0; i < n; i++)
+        a |= mix_l[i] | mix_r[i] | wet[i];
+    return a;
+}
+static __attribute__((noinline)) void out_fill(int32_t *out, uint32_t n, int32_t l, int32_t r)
+{
+    uint32_t i;
+    for (i = 0; i < n; i++) {
+        out[2u * i] = l;
+        out[2u * i + 1u] = r;
+    }
+}
+
 /* the master of a block (fx.c mix_block, perf_master): mix_l / mix_r + wet at the full level through it, MASTER after
  * (USB LEVEL FIXED: the full level out, audio.c scales the DAC's after USB took it). |out| <= 32767 after the soft clip:
  * x MASTER (<= 4096) >> 12 fits. q: the mix's two lowest bits cleared (~3) as MASTER at its top cleared them before
@@ -164,15 +184,23 @@ static void master_block(int32_t *out, uint32_t n, int32_t q)
         master_dyn(out, n, post, q);
     } else {
         /* M-Vave-OP1 (fx.c idl): asleep when the mix and the wet are 0 and the master is at rest: the limiter's envelope
-         * at or under its threshold (there it holds), the DC blocker's and SPEAKER EQ's states at work at 0 (fx.c mst,
-         * mst_n: a state at 0 with any remainder stays, and gives 0; a low cut's remainder must be under its step,
-         * 32 with BASS+, 64 with LOWCUT: one left by the other setting's step is drained first); then the loop would
-         * write zeros and move nothing. The compressor on: its gain and reduction are floats on their way, never asleep */
-        if (lim_env <= lim_t && !idl_any32((const int32_t *)&mst, mst_n[fx_lowcut & 3u]) &&
-            !((lce[0] | lce[1] | lce[2] | lce[3]) >> (fx_lowcut == 2u ? 5u : 6u)) &&
-            !(idl_any32(mix_l, n) | idl_any32(mix_r, n) | idl_any32(wet, n)))
-            memset(out, 0, 2u * n * sizeof out[0]);
-        else
+         * at or under its threshold (there it holds), the DC blocker's and, with SPEAKER EQ, the four low cuts' states
+         * at 0 (fx.c mst: a state at 0 with any remainder stays, and gives 0; a low cut's remainder must be under its
+         * step, 32 with BASS+, 64 with LOWCUT: one left by the other setting's step is drained first) and BASS+'s
+         * eight at their fixed point (fx.c sb_busy: at 0, or a little below after a swing that ended negative, and
+         * then the output is a small DC, not 0). Then every sample of the loop would see the same state and the same
+         * input, 0, write the same pair and move nothing: the pair is the loop's own first sample (master_out on the
+         * state, which holds: the DC is within 46, far under the limiter's envelope, and under the soft clip's knee),
+         * x MASTER, 32 times (the third round; a memset of zeros before, and BASS+ asleep only at 0). The compressor on:
+         * its gain and reduction are floats on their way, never asleep */
+        uint32_t lc = fx_lowcut;
+        if (lim_env <= lim_t && !idl_any32((const int32_t *)&mst, lc ? 6u : 2u) &&
+            !((lce[0] | lce[1] | lce[2] | lce[3]) >> (lc == 2u ? 5u : 6u)) && (lc != 2u || !sb_busy()) &&
+            !idl_mix_any(n)) {
+            int32_t l = 0, r = 0;
+            master_out(&l, &r);
+            out_fill(out, n, (l * post) >> 12, (r * post) >> 12);
+        } else
             for (i = 0; i < n; i++) {
                 int32_t l = (mix_l[i] + wet[i]) & q, r = (mix_r[i] + wet[i]) & q;
                 master_out(&l, &r);
