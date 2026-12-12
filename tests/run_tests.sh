@@ -286,6 +286,14 @@
 #                   underrun / overrun, restart; SET_CUR; the 44.1 -> 48 kHz resampler (every frame against a
 #                   double-precision one, response, SNR, cost); the stream at 48 kHz (47..49 frames per packet,
 #                   fast and slow I2S clocks, switching rates mid-stream).
+# DEVICE TEST RUNNER (tests/devtest_test.py, M-Vave-OP1; tools/fm1_devtest.py, docs/DEVTEST.md): the runner that
+#                   measures a unit over one USB cable, without a unit: the recording analysis on synthetic signals and
+#                   on hostsim renders (a dropout put in is found where it was put, a click, a clean render has none,
+#                   a render against itself at distance 0, two presets apart), the console parsers on captured
+#                   status / prof / fpu / crash / dbg output, the SysEx frames and the parameter ids against
+#                   descdump's, the MIDI scenes' timing, a whole dry run (the dry twins of the three transports,
+#                   the clock 400x: the files, the Markdown block, the CSV) and the page's API. Needs numpy; never
+#                   opens a MIDI, serial or audio port.
 # web (web/test_web.mjs): the editor protocol against its mock device, whose tables must equal the
 #                   firmware's (tests/descdump.c -> build/host/desc.json; the MENU settings: tests/editor_test.c -> build/host/menu.json),
 #                   the package builder, the updater.
@@ -814,6 +822,12 @@ else
 fi
 
 run "installer CLI (fm1_install.py) against a simulated FM-1" python3 tests/install_test.py
+if python3 -c "import numpy" 2>/dev/null; then
+    run "device test runner (fm1_devtest.py): the analysis, the console parsers, the scenes, a dry run, the API" \
+        python3 tests/devtest_test.py
+else
+    echo "== skip the device test runner (needs numpy)"
+fi
 
 if command -v node >/dev/null 2>&1; then
     run "web pages: editor protocol + samples, package builder, update protocol" node web/test_web.mjs
