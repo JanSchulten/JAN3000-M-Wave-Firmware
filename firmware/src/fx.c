@@ -69,7 +69,9 @@ static struct {
  * wrote anything but 0 and counted down by the quiet ones; a low-pass is at rest at 0 only, its remainder may stay); the
  * REVERB's (any model) once its state words have been at rest for 256 blocks and a scan of its lines and states
  * (rev_scan) finds nothing (rev_nz, rev_cnt: shimmer_bus's shim_quiet is the model), or at once after rev_clear; the
- * master's once the DC blocker, SPEAKER EQ and the limiter are at rest (master_block). All 0 at boot: the pool's and
+ * master's once the DC blocker, SPEAKER EQ and the limiter are at rest (master_block; BASS+'s states at the fixed point
+ * of their arithmetic, sb_busy: the third round, where the sleeping block is the loop's one sample, 32 times, a small
+ * DC with BASS+ after a swing that ended negative, as the loop wrote it). All 0 at boot: the pool's and
  * .bss's zeros are every stage's empty state. tests/idle2_test.c hashes each stage's sleeping, waking and the knobs
  * turned meanwhile against the code before. Where the sleep's test sits matters to tests/target_budget.py: the compiler
  * sinks the branch it takes for the cold one behind the epilogue with a jump back, and the script reads a jump back as a
@@ -364,13 +366,14 @@ static __attribute__((noinline)) void usb_fixed_dac(int32_t *out, uint32_t n)   
 static volatile uint8_t fx_lowcut;     /* settings: 1 LOWCUT 12 dB/oct ~110 Hz, 2 BASS+ (the small speaker):
                                         * 12 dB/oct ~220 Hz plus the harmonics of the bass (spk_bass) */
 /* the master's filter states (M-Vave-OP1: in one struct, so master_block can test the ones at work for rest in one
- * scan: the DC blocker's two, SPEAKER EQ's four with LOWCUT, BASS+'s eight more; a state is at rest at 0 only, its
- * step's remainder may hold anything, and BASS+'s low-passes floor, so after a negative swing they can rest a little
- * below 0 for ever: then the master does not sleep while BASS+ is on) */
+ * scan: the DC blocker's two, SPEAKER EQ's four with LOWCUT; a state is at rest at 0 only, its step's remainder may
+ * hold anything. BASS+'s eight (sb_t, spk_bass) floor, so after a swing that ended negative they rest a little below 0
+ * for ever, and their rest is not 0 but a fixed point of the arithmetic, tested as such (sb_busy, the third round) */
+typedef struct { int32_t lp1, lp2, lp3, lp4, env, h1, h2, hl; } sb_t;   /* BASS+'s states (spk_bass) */
 static struct {
     int32_t dc_l, dc_r;
     int32_t lc_l1, lc_l2, lc_r1, lc_r2;
-    int32_t sb_lp1, sb_lp2, sb_lp3, sb_lp4, sb_env, sb_h1, sb_h2, sb_hl;
+    sb_t sb;
     int32_t dce_l, dce_r, lce[4];
 } mst;
 #define dc_l mst.dc_l
@@ -382,15 +385,14 @@ static struct {
 #define lc_r1 mst.lc_r1
 #define lc_r2 mst.lc_r2
 #define lce mst.lce
-#define sb_lp1 mst.sb_lp1
-#define sb_lp2 mst.sb_lp2
-#define sb_lp3 mst.sb_lp3
-#define sb_lp4 mst.sb_lp4
-#define sb_env mst.sb_env
-#define sb_h1 mst.sb_h1
-#define sb_h2 mst.sb_h2
-#define sb_hl mst.sb_hl
-static const uint8_t mst_n[4] = {2, 6, 14, 14};   /* the states at work by SPEAKER EQ (fx_lowcut), first in mst */
+#define sb_lp1 mst.sb.lp1
+#define sb_lp2 mst.sb.lp2
+#define sb_lp3 mst.sb.lp3
+#define sb_lp4 mst.sb.lp4
+#define sb_env mst.sb.env
+#define sb_h1 mst.sb.h1
+#define sb_h2 mst.sb.h2
+#define sb_hl mst.sb.hl
 
 /* DC blocker (~2 Hz), always on: a leaky integrator of the input (Q6 state) subtracted from it.
  * The >> 12 step keeps its remainder (error feedback, 0..4095) and adds it to the next one, so no
@@ -417,26 +419,48 @@ static inline int32_t lowcut1(int32_t x, int32_t *lc, int32_t *err, uint32_t sh)
  * own envelope (a level-following trapezoid: odd harmonics), then band-passed ~220 Hz..1 kHz and added.
  * The low-pass has 4 poles (#42: with 2, the trapezoid rebuilt the 300 .. 600 Hz of the mix itself, late,
  * and cancelled up to 6 dB of it; now under 0.5 dB) */
-static inline int32_t spk_bass(int32_t m)
+static inline int32_t sb_run(sb_t *s, int32_t m)   /* (on s: the master's, or sb_busy's copy) */
 {
     int32_t a, t, u;
-    sb_lp1 += ((m - sb_lp1) * 692) >> 15;
-    sb_lp2 += ((sb_lp1 - sb_lp2) * 692) >> 15;
-    sb_lp3 += ((sb_lp2 - sb_lp3) * 692) >> 15;
-    sb_lp4 += ((sb_lp3 - sb_lp4) * 692) >> 15;
-    a = sb_lp4 < 0 ? -sb_lp4 : sb_lp4;
-    if (a > sb_env)
-        sb_env += (a - sb_env) >> 2;
-    else if (sb_env > 0)
-        sb_env -= (sb_env >> 11) + 1;
-    t = clamp(sb_lp4 * 8, -sb_env, sb_env);
-    sb_h1 += (t - sb_h1) >> 5;
-    u = t - sb_h1;
-    sb_h2 += (u - sb_h2) >> 5;
-    u -= sb_h2;
-    sb_hl += (u - sb_hl) >> 3;
-    return sb_hl + (sb_hl >> 1);      /* x1.5 (#180: x3 peaked at 1.5 .. 3.5 x a full-scale kick, the limiter */
+    s->lp1 += ((m - s->lp1) * 692) >> 15;
+    s->lp2 += ((s->lp1 - s->lp2) * 692) >> 15;
+    s->lp3 += ((s->lp2 - s->lp3) * 692) >> 15;
+    s->lp4 += ((s->lp3 - s->lp4) * 692) >> 15;
+    a = s->lp4 < 0 ? -s->lp4 : s->lp4;
+    if (a > s->env)
+        s->env += (a - s->env) >> 2;
+    else if (s->env > 0)
+        s->env -= (s->env >> 11) + 1;
+    t = clamp(s->lp4 * 8, -s->env, s->env);
+    s->h1 += (t - s->h1) >> 5;
+    u = t - s->h1;
+    s->h2 += (u - s->h2) >> 5;
+    u -= s->h2;
+    s->hl += (u - s->hl) >> 3;
+    return s->hl + (s->hl >> 1);      /* x1.5 (#180: x3 peaked at 1.5 .. 3.5 x a full-scale kick, the limiter */
 }                                     /* pulled the mix down up to 16 dB on each hit and the buzz took over) */
+static inline int32_t spk_bass(int32_t m) { return sb_run(&mst.sb, m); }
+/* M-Vave-OP1 (the audio plan, Phase 2.5, the third round; idl above): BASS+ at rest, for the master's sleep. Its
+ * eight states are not at 0 after a swing: every step above floors (an arithmetic shift), so a state moves only while
+ * its error is at least a step, and rests anywhere under one. With the input 0 (the DC blocker's and the low cuts'
+ * outputs at rest): lp1 holds for lp1 in -47 .. 0 (-lp1 x 692 under 32768; above 0 it steps down to 0 exactly, under
+ * -47 up to -47), lp2 for lp1 - lp2 in 0 .. 47 and lp3, lp4 the same after them (so after a swing that ended negative
+ * the four rest a little below 0 for ever, as found in the second round); env for env 0 with |lp4| at most 3, or
+ * |lp4| - env in 1 .. 3 (over |lp4| it steps down one a sample until under it: it never passes 0); t is then +-env
+ * (or lp4 x 8 within it); h1 holds for t - h1 in 0 .. 31, h2 for u - h2 in 0 .. 31 (u = t - h1), hl for u - hl in
+ * 0 .. 7 (u = t - h1 - h2); and the output is hl x 1.5: a DC of up to 46 (-57 dBFS) wherever hl rests off 0, which it
+ * does after most swings that ended negative (the high-passes land under their targets from below, anywhere in the
+ * band): the code before wrote that DC for ever, and so does the sleep (dyn.c master_block: the loop's one sample, 32
+ * times). The test is the arithmetic itself, not these ranges: one sample of sb_run with the input 0 on a copy of the
+ * states leaves each as it is, or not; so every sample of the block would (each sees the same state and input), and
+ * the output would be the copy's every sample. Not at rest: the loop (out of line: a sample's work, once a block) */
+static __attribute__((noinline)) int32_t sb_busy(void)
+{
+    sb_t s = mst.sb;
+    sb_run(&s, 0);
+    return (s.lp1 ^ mst.sb.lp1) | (s.lp2 ^ mst.sb.lp2) | (s.lp3 ^ mst.sb.lp3) | (s.lp4 ^ mst.sb.lp4) |
+           (s.env ^ mst.sb.env) | (s.h1 ^ mst.sb.h1) | (s.h2 ^ mst.sb.h2) | (s.hl ^ mst.sb.hl);
+}
 
 /* the master's first half: the DC blocker, SPEAKER EQ */
 static inline void master_pre(int32_t *l, int32_t *r)

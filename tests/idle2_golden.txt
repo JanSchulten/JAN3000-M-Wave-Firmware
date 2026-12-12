@@ -1,5 +1,6 @@
 # M-Vave-OP1 idle paths, round 2 (tests/idle2_test.c): scene, FNV-1a 64 of the mix and the stages'
-# states after, from the code before the buses' and the master's sleep (rewrite only from that code).
+# states after, from the code before the buses' and the master's sleep (rewrite only from that code);
+# bass_rest (the third round) from f03a1ba, the code before BASS+'s fixed point.
 chorus_sleep 3e3fd7cc0bcda44f
 delay_sleep 13ce066be2a13d1c
 room_sleep 4a5b9a27c6841d0b
@@ -7,3 +8,4 @@ spring_sleep ac6507ce9b796e01
 hall_sleep 95245b626f5ac4b5
 master_sleep d20f6b8d8b4373fc
 sums_clean fe93488df121d3b9
+bass_rest eecb7b5aeac285bf
