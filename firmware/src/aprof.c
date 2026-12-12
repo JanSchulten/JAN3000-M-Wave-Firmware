@@ -10,7 +10,11 @@
  * fresh count. Always on: a stage costs a timer read and an add, about eight a block, a few hundredths of a percent.
  * The host's harnesses have no timer (AP_TICKS 0: nothing measured, nothing printed).
  * The second core writes its parts' ticks into a line of its own (ap_part_c1) and nothing else; this core reads them
- * after the wait, as it reads the sums (mx[1]), so the parts share nothing while they render (dualcore_test) */
+ * after the wait, as it reads the sums (mx[1]), so the parts share nothing while they render (dualcore_test).
+ * The split reads the profile too (the audio plan's 2.8a, fx.c mix_split): a part's last block on whichever core had
+ * it (c1m says which), and what this core carries whatever the split, a block's share of the last half's events, FX,
+ * master and out (fixb: the device run of 2026-12-12 had the split by ENG_VCOST at 74 + 19 % with the wait at 12 %,
+ * where the parts' measured ticks and this core's own 1 300 us a half put it at 62 + 34) */
 enum { AP_EV, AP_PARTS, AP_WAIT, AP_FX, AP_MASTER, AP_OUT, AP_P0, AP_N = AP_P0 + NPART };
 static struct {
     uint32_t t;                              /* this core: when the stage running began */
@@ -19,6 +23,8 @@ static struct {
     uint32_t max[AP_N];                      /* .. the worst half's */
     uint32_t halves;                         /* halves summed */
     uint32_t c1_half;                        /* this half: the second core's parts' ticks (its load: audio.c) */
+    uint32_t fixb;                           /* the last half's ev + fx + master + out, a block's share (mix_split) */
+    uint8_t c1m;                             /* the parts the second core rendered last block (bit k) */
     volatile uint8_t reset;                  /* the console asks for a fresh count (taken at a half's end) */
 } ap;
 static uint32_t c1_cpu_q8 __attribute__((unused)), c1_cpu_rem __attribute__((unused));       /* the second core's load: its parts' ticks a half averaged as song.cpu_q8
@@ -35,6 +41,7 @@ static uint32_t ap_part_c1[NPART] __attribute__((aligned(32)));   /* .. on the s
 static void ap_parts_done(uint32_t c1mask)   /* this core, the block's parts rendered: theirs into the half's */
 {
     uint32_t k;
+    ap.c1m = (uint8_t)c1mask;
     for (k = 0; k < NPART; k++) {
         uint32_t d = c1mask >> k & 1u ? ap_part_c1[k] : ap_part_c0[k];
         ap.half[AP_P0 + k] += d;
@@ -42,6 +49,8 @@ static void ap_parts_done(uint32_t c1mask)   /* this core, the block's parts ren
             ap.c1_half += d;
     }
 }
+/* a part's last block's ticks, on whichever core rendered it */
+static inline uint32_t ap_part_last(uint32_t k) { return ap.c1m >> k & 1u ? ap_part_c1[k] : ap_part_c0[k]; }
 
 static uint32_t ap_half_end(void)            /* audio ISR, a half rendered: its stages into the totals; the second
                                               * core's ticks this half */
@@ -55,6 +64,7 @@ static uint32_t ap_half_end(void)            /* audio ISR, a half rendered: its 
             ap.max[i] = 0;
         }
     }
+    ap.fixb = (ap.half[AP_EV] + ap.half[AP_FX] + ap.half[AP_MASTER] + ap.half[AP_OUT]) >> 2;   /* (4 blocks a half) */
     for (i = 0; i < AP_N; i++) {
         uint32_t h = ap.half[i];
         ap.sum[i] += h;

@@ -17,9 +17,10 @@
  *  3. ROOM (fx.c rev_room: comb after comb over the block, the allpasses' indices in registers): the REVERB's send
  *     on, SIZE and DAMP turned, the note let go (the tail runs out), the send off and on, the model to HALL and back
  *     (rev_switch: ROOM's last block fades out, its buffers cleared).
- *  4. the split (fx.c mix_split: the sets' costs from a table, the complements left out): for every keep mask and
- *     thousands of random costs (small ones too: ties), the mask it picks is the one the enumeration of before picked
- *     (that loop, as it was, is the reference here). No golden: an equality. */
+ *  4. the split (fx.c mix_split: the sets' costs from a table): for every keep mask and thousands of random costs
+ *     (small ones too: ties; measured on either core, with and without a load of core 0's own), the mask it picks is
+ *     the one a plain enumeration picks (every mask's parts summed one by one, the busier core as mix_split weighs it:
+ *     core 0's parts, its own load and the hand-over against core 1's parts). No golden: an equality. */
 static unsigned char idle_fpu = 1;
 #define C1_FPU() idle_fpu                            /* fx.c mix_split: 0 keeps the FPU parts (mix_fpu_parts) here */
 #define main hostsim_main
@@ -194,21 +195,23 @@ static void scene_room(void)
 }
 
 /* ------------------------------------------------------- 4. the split --- */
-/* fx.c mix_split as it was before the table: every mask's cost summed from the parts, 1 .. 14 */
-static uint32_t split_ref(uint32_t keep)
+/* fx.c mix_split without the table: every mask's cost summed from the parts one by one, 1 .. 15, the busier core as
+ * mix_split weighs it (core 0: its parts, its own load fix, the hand-over; core 1: its parts) */
+static uint32_t split_ref(const uint32_t *cost, uint32_t fix, uint32_t keep)
 {
     uint32_t m, i, best = 0, all = 0, lo;
     for (i = 0; i < NPART; i++)
-        all += part_cost[i];
-    lo = all;
-    for (m = 1; m < (1u << NPART) - 1u; m++) {
-        uint32_t a = 0, w;
+        all += cost[i];
+    lo = fix + all;
+    for (m = 1; m < 1u << NPART; m++) {
+        uint32_t a = 0, w0, w;
         if (m & keep)
             continue;
         for (i = 0; i < NPART; i++)
             if (m >> i & 1u)
-                a += part_cost[i];
-        w = (a > all - a ? a : all - a) + C1_HAND;
+                a += cost[i];
+        w0 = fix + all - a + C1_HAND;
+        w = w0 > a ? w0 : a;
         if (w < lo) {
             lo = w;
             best = m;
@@ -218,39 +221,54 @@ static uint32_t split_ref(uint32_t keep)
 }
 static int test_split(void)
 {
-    uint32_t keep, n, bad = 0, seed = 0x2545F491u, cases = 0;
+    uint32_t keep, n, bad = 0, seed = 0x2545F491u, cases = 0, cost[NPART];
     host_tracks_init();
     eq_power_on();
     for (keep = 0; keep < 1u << NPART; keep++) {
         uint32_t k;
-        for (k = 0; k < NPART; k++)
+        for (k = 0; k < NPART; k++) {
             eqa.run[k] = (uint8_t)(keep >> k & 1u);     /* mix_fpu_parts: the parts kept here */
+            trk[k].nr = 1;                              /* (a measure of a sounding part: it counts) */
+        }
         idle_fpu = keep ? 0 : 1;
         for (n = 0; n < 4000u; n++) {
-            uint32_t r, ref, got;
+            uint32_t r, ref, got, c1m, fix;
             for (k = 0; k < NPART; k++) {
                 seed ^= seed << 13;
                 seed ^= seed >> 17;
                 seed ^= seed << 5;
                 r = seed;
-                /* wide (a part's cost: 8 voices x 900), narrow (ties), zeros, one big part, equal parts */
-                part_cost[k] = (uint16_t)(n % 5u == 0u ? r & 7u : n % 5u == 1u ? (k == (r & 3u) ? 7000u : 0u) :
-                                          n % 5u == 2u ? 500u + (r & 1u) : r % 7300u);
+                /* wide (a part's cost: 8 voices x 2 250 ticks), narrow (ties), small, one big part, equal parts */
+                cost[k] = n % 5u == 0u ? (r & 7u) + 1u : n % 5u == 1u ? (k == (r & 3u) ? 17000u : 1u) :
+                          n % 5u == 2u ? 500u + (r & 1u) : r % 18000u + 1u;
             }
-            ref = split_ref(keep);
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            c1m = seed & 15u;                           /* measured on either core: the other core's slot is stale */
+            fix = n & 1u ? seed >> 4 & 16383u : 0u;     /* core 0's own load, or none (the host: the symmetric case) */
+            for (k = 0; k < NPART; k++) {
+                ap_part_c0[k] = c1m >> k & 1u ? 31u : cost[k];
+                ap_part_c1[k] = c1m >> k & 1u ? cost[k] : 31u;
+            }
+            ap.c1m = (uint8_t)c1m;
+            ap.fixb = fix;
+            ref = split_ref(cost, fix, keep);
             got = mix_split();
             if (ref != got) {
                 if (bad < 10u)
-                    printf("idle: split keep %u costs %u %u %u %u: %u, the loop of before %u\n", keep, part_cost[0],
-                           part_cost[1], part_cost[2], part_cost[3], got, ref);
+                    printf("idle: split keep %u costs %u %u %u %u own %u: %u, the plain enumeration %u\n", keep, cost[0],
+                           cost[1], cost[2], cost[3], fix, got, ref);
                 bad++;
             }
             cases++;
         }
     }
     idle_fpu = 1;
+    ap.c1m = 0;
+    ap.fixb = 0;
     for (keep = 0; keep < NPART; keep++)
-        part_cost[keep] = 0, eqa.run[keep] = 0;
+        ap_part_c0[keep] = ap_part_c1[keep] = 0, eqa.run[keep] = 0, trk[keep].nr = 0;
     printf("idle: the split's mask as the enumeration of before, %u cases, every keep mask ... %s\n", cases,
            bad ? "FAIL" : "ok");
     return bad != 0;
