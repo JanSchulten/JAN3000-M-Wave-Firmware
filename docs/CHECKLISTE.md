@@ -40,27 +40,30 @@ Für jede Engine: alle 8 Presets durchspielen, tief und hoch; HOME KNOB 1..4 = H
 MENU > SYSTEM > INFO > CPU, **8 Töne gehalten** auf einer Spur, sonst nichts. Bisher gemessen: 4 Töne WSHAPE 39 %,
 8 Töne 64 % (vor dem Sparen bei AUX 0).
 
-| Engine / Preset | AUX | erwartet | gemessen |
-| --- | --- | --- | --- |
-| WSHAPE SOFT FOLD | 0 | ~50 % | offen |
-| HRMNC BRIGHT LEAD | 0 | ~66 % | offen |
-| HRMNC DRAWBARS | 127 | ~52 % | offen |
-| HRMNC AIR PAD | 30 | ~80 % | offen |
-| PRTCL DUST CLOUD | 0 | ~55 % | offen |
-| WTABLE WAVE SCAN | 0 | ~65 % | offen |
-| SWARM SAW CLOUD | 0 | ~60 % | offen |
+| Engine / Preset | AUX | erwartet | gemessen (INFO CPU) | `parts` im schlimmsten Halbpuffer | Stimmen weggenommen |
+| --- | --- | --- | --- | --- | --- |
+| WSHAPE SOFT FOLD | 0 | ~50 % | 63 % | 54 % | 0 |
+| HRMNC BRIGHT LEAD | 0 | ~66 % | 39 % | 29 % (ein Mono-Preset: eine Stimme) | 0 |
+| HRMNC DRAWBARS | 127 | ~52 % | 76 % | 85 % | 2 |
+| HRMNC AIR PAD | 30 | ~80 % | 60 % | **156 %** | 6 |
+| PRTCL DUST CLOUD | 0 | ~55 % | 74 % | 96 % | 3 |
+| WTABLE WAVE SCAN | 0 | ~65 % | 73 % | 96 % | 3 |
+| SWARM SAW CLOUD | 0 | ~60 % | 69 % | 85 % | 3 |
+| VDRUM Kit 1, 8 Lanes | - | - | 35 % | 26 % | 0 |
 
-Die Spalte „gemessen“ ist noch leer: der Messlauf vom 2026-12-11 (MESSLAUF_1.md, Ergebnisse) hat die Szene mit vier
-Instrumenten und FX gemessen (INFO „CPU 60+10“: dieser Kern plus der zweite, zweiter Kern an), nicht die Zeilen hier
-einzeln. Die Zahlen oben sind Erwartungen vom Host, mit 2ND CORE OFF gedacht; mit ON verteilt sich eine einzelne Spur
-nicht (ein Part läuft ganz auf einem Kern), also bleiben sie der Maßstab für die 8-Töne-Messung je Zeile.
+Gemessen am 2026-12-12 mit `tools/fm1_devtest.py` (MESSLAUF_1.md, Ergebnisse): 8 Töne 10 s gehalten, die FX-Kette
+aus, 2ND CORE ON (der zweite Kern bekommt bei einer einzelnen Spur nichts: `cpu2_pct` 0 in jeder Zeile). Die
+INFO-Zahl ist ein Mittel über die 10 s und täuscht: bei AIR PAD, PRTCL, WTABLE, SWARM und DRAWBARS liegt der Akkord
+anfangs über 85 %, die Firmware nimmt dann gehaltene Töne weg (Spalte rechts), und erst der ausgedünnte Akkord ergibt
+den Mittelwert. Maßgeblich ist der schlimmste Halbpuffer: eine HRMNC-Stimme mit OUT und AUX kostet 19 % eines
+Halbpuffers, PRTCL und WTABLE 12 %, SWARM 10,6 %, WSHAPE 6,7 %. Die Erwartungen vom Host lagen bei den polyphonen
+Zeilen um die Hälfte zu niedrig.
 
-Mit der Mess-Firmware (docs/MESSLAUF_1.md) dazu je Zeile die `prof`-Ausgabe der Konsole: sie sagt, welche Stufe die
-Zeit braucht, nicht nur wie viel.
-
-- [ ] Über 85 % nimmt die Firmware Stimmen weg statt zu knacken: einmal mit 8 Tönen HRMNC AIR PAD + Drums auf einer
-      zweiten Spur probieren. Knackt es? Fallen Töne hörbar weg?
-- [ ] Wenn eine Engine deutlich über 85 % liegt: mir die Zahl schicken, dann bekommt sie eine Stimmengrenze (wie FM6 6).
+- [x] Über 85 % nimmt die Firmware Stimmen weg statt zu knacken: gemessen, kein Knacken in der Aufnahme, aber bei 8
+      Tönen HRMNC AIR PAD fallen 6 der 8 Töne weg, bei PRTCL, WTABLE und SWARM 3. Das ist die nächste Baustelle des
+      Audio-Plans (2.8: der zweite Kern rendert Stimmen eines Parts mit, DUALCORE_PLAN Schritt 7; bis dahin eine
+      Stimmengrenze je Engine wie FM6 6).
+- [ ] Nach 2.8 dieselbe Tabelle noch einmal (der Läufer macht sie in 3 Minuten): Ziel `parts` unter 85 % bei 8 Tönen.
 
 ### Stimmen nach CPU (neu)
 

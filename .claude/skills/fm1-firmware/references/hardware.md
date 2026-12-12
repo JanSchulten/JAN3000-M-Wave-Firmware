@@ -39,11 +39,15 @@ AL-255/FM-1-RE (reverse engineering of the stock firmware), measurements from bu
   4-byte instructions as `3f e5` / `3f f5 <unknown instruction>` and decodes their second half as an instruction of its
   own, at times a branch (tests/target_budget.py counts the pair once); `clang -S` prints them (`r0 = r0 * r1 (f)`,
   `ftoi`, `itof`).
-  Subnormals: still pending. The probe's DEN chain (the console's `fpu`: `fpu_den_ns10` against `fpu_fmac_ns10`,
-  `fpu_den` 0 kept / 1 flushed / 2 other; INFO's message "FPU OK DEN x1.0" / "DEN FLUSHED") says whether the FPU slows
-  down on them, flushes them or keeps them; the 2026-12-11 run did not copy those two lines, so until it has, assume the
-  float states of EQ, HALL, Plaits and the compressor may decay into that range after a sound stops (the audio plan,
-  Phase 1.4).
+  Subnormals cost nothing: the probe's DEN chain (the console's `fpu`: `fpu_den_ns10` against `fpu_fmac_ns10`,
+  `fpu_den` 0 kept / 1 flushed / 2 other; INFO's message "FPU OK DEN x1.0" / "DEN FLUSHED") read 337 against 337 and
+  `fpu_den` 0 on the 2026-12-12 run (docs/MESSLAUF_1.md): the FPU keeps them (IEEE) at the normal speed, so the float
+  states of EQ, HALL, Plaits and the compressor need no floor (the audio plan, Phase 1.4, closed).
+  What that speed means for a chord (the same run, 8 notes held, the FX chain off): one HRMNC voice with OUT and AUX
+  costs ~0.56 ms of a 2.9 ms half buffer (19 %), PRTCL and WTABLE ~12 %, SWARM and HRMNC on AUX alone ~10.6 %, WSHAPE
+  ~6.7 %, a VDRUM lane ~3.3 %. Eight HRMNC AIR PAD voices are 156 % of a half, eight PRTCL or WTABLE 96 %: the shedding
+  (audio.c, 85 % twice) then kills held notes until it fits, and the second core does not help a single part (it splits
+  by part: `fx.c mix_split`; the per-voice split is DUALCORE_PLAN step 7).
 - **SDK:** only three files of `fw-AC79_AIoT_SDK` (Apache-2.0) go into each package: `cpu/wl82/tools/uboot.boot`,
   `cfg_tool.bin`, `cfg/eq_cfg_hw.bin`. The firmware itself does not link the SDK.
 
