@@ -17,9 +17,6 @@
 The hardware classes (MidiLink, Console, AudioIn) are never constructed here: nothing in this file opens a port.
   python3 tests/devtest_test.py"""
 import json
-import math
-import os
-import subprocess
 import sys
 import tempfile
 import threading

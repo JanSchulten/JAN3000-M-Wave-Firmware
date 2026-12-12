@@ -555,7 +555,6 @@ def analyze(rec, ref=None, fs=FS):
 
 def waveform_overview(x, points=1000):
     """min / max per bucket for the page's waveform: [[min, max], ...]"""
-    import numpy as np
     m = to_mono(x)
     if not len(m):
         return []
@@ -772,9 +771,9 @@ class Console:
             self.port.flush()
             text = self._read_until_prompt(timeout or self.timeout)
         text = text.replace("\r\n", "\n")
-        if text.startswith(cmd.strip()):
+        if text.startswith(cmd.strip()):             # the console echoes the command, then CR LF
             text = text[len(cmd.strip()):]
-        return strip_prompt(text)
+        return strip_prompt(text.lstrip("\n"))
 
     def close(self):
         try:
