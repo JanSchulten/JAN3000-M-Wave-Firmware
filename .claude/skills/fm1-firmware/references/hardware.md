@@ -12,22 +12,38 @@ AL-255/FM-1-RE (reverse engineering of the stock firmware), measurements from bu
   `pkgman.jieliapp.com`). Newer toolchain drops produce slightly different code: the stock Felucca 1.5.1 ISR
   already measures 38 871 against its 37 502 budget line with toolchain 20260730.
 - **Second core (CPU1):** built in (`FELUCCA_CPU2`, `firmware/hal/fm1_cpu1.h` from felucca-bsp, MPL-2.0), started at
-  power-on unless MENU > SYSTEM > 2ND CORE is OFF (ON by default since 2026-12; `firmware/src/cpu2.c`); it renders
-  some of the four parts each block (`fx.c mix_block`). Held first thing at every start and before every reset. Run on
-  the owner's unit and stable (first device test 2026-11-13: 75 % load with OFF, 61 % with ON on an 8-voice scene);
-  `docs/DUALCORE_PLAN.md` section 9 has what was built, the device test and the default's migration. The fallbacks
-  stay: a start after a failed one, a misread or a fault runs on one core and turns the option OFF (saved).
+  power-on unless MENU > SYSTEM > 2ND CORE is OFF (ON by default since Phase 1 of the audio plan, 2026-12-10, commit
+  bf8a228: `ui.c PREF_CPU2_OFF` is the stored bit, set = OFF; `firmware/src/cpu2.c c1_boot`); it renders some of the
+  four parts each block (`fx.c mix_block`, the split `mix_split`). Held first thing at every start and before every
+  reset. Run on the owner's unit and stable: the first device test (2026-11-13) read 75 % load with OFF, 61 % with ON on
+  an 8-voice scene; the audio plan's device run (2026-12-11, `docs/MESSLAUF_1.md`, results) read INFO "CPU 60+10" with
+  four instruments and the FX on (this core's share + the second core's: `cpu_pct` and `cpu2_pct` on the console), the
+  second core clean over 1.96 million blocks (`cpu2_blocks`; no misread, no fault) and its stack 844 B of 2 816 used
+  (`cpu2_stack`, the high-water mark of `fm1_cpu1.S`'s `fm1_cpu1_ustack`: 70 % spare, so the plan's step 1.8, a larger
+  stack under 25 % spare, is not needed). `docs/DUALCORE_PLAN.md` section 9 has what was built, the device tests and
+  the default's migration. The fallbacks stay (`cpu2.c`): a start that follows a failed one, a misread, a fault or a
+  late job runs on one core and turns the option OFF (saved, with a message); core 1's FPU is checked with the probe's
+  results at its start, and until it passes the parts that compute on the FPU stay on core 0 (`fx.c mix_fpu_parts`).
+  The mailbox's barriers are written down as a numbered protocol in `fm1_cpu1.h` (the audio plan's 1.7: the wait
+  returns behind a `csync`, so the sums are read after the flag).
 - **FPU:** the chip has one: JieLi's SDK builds for WL82 with `-mcpu=r3 -mfprev1`. Felucca builds without (soft float,
   and its code is integer only). `__attribute__((target("fprev1")))` turns it on for one function (every float helper it
-  calls needs the attribute too, or that helper is not inlined and runs as soft float). Measured on a unit (MENU >
-  SYSTEM > INFO's FPU probe): usable after Felucca's start-up, a float multiply-add ~34 ns, a divide ~31 ns; WSHAPE
-  HRMNC, PRTCL, WTABLE and SWARM (`wsh_model`, `har_model`, `prt_model`, `wtb_model`, `swm_model`) run on it (docs/PLAITS_PLAN.md); a WSHAPE voice measured ~6.3 % of the audio's time. objdump shows its 4-byte
-  instructions as `3f e5` / `3f f5 <unknown instruction>` and decodes their second half as an instruction of its own,
-  at times a branch (tests/target_budget.py counts the pair once); `clang -S` prints them (`r0 = r0 * r1 (f)`, `ftoi`, `itof`).
-  Subnormals: not yet measured on a unit. The probe's DEN chain (the console's `fpu`: `fpu_den_ns10` against
-  `fpu_fmac_ns10`, `fpu_den` 0 kept / 1 flushed / 2 other) says whether the FPU slows down on them, flushes them or
-  keeps them; until it has run, assume the float states of EQ, HALL, Plaits and the compressor may decay into that
-  range after a sound stops (the audio plan, Phase 1.4).
+  calls needs the attribute too, or that helper is not inlined and runs as soft float). Measured on a unit with the
+  FPU probe (`firmware/src/fpu_probe.c`: MENU > SYSTEM > INFO, OCT+, or the console's `fpu`; the device run of
+  2026-12-11): usable after Felucca's start-up, the exact checks and the waveshaper's hash bit for bit the host's
+  ("FPU OK"), and per dependent link a float multiply-add 33.5 ns, an integer multiply-add 28.2 ns, a float divide
+  30.9 ns (`fpu_fmac_ns10` 335, `fpu_imac_ns10` 282, `fpu_fdiv_ns10` 309: the probe prints ns x 10); one WSHAPE voice
+  4.5 % of the audio's time (`fpu_ws_pm` 45: a 32-sample block against its 17 415 TIMER4 ticks; the first run, before
+  the audio plan, read ~6.3 %). WSHAPE, HRMNC, PRTCL, WTABLE and SWARM (`wsh_model`, `har_model`, `prt_model`,
+  `wtb_model`, `swm_model`), ACID's ladder, the EQ and the compressor run on it (docs/PLAITS_PLAN.md). objdump shows its
+  4-byte instructions as `3f e5` / `3f f5 <unknown instruction>` and decodes their second half as an instruction of its
+  own, at times a branch (tests/target_budget.py counts the pair once); `clang -S` prints them (`r0 = r0 * r1 (f)`,
+  `ftoi`, `itof`).
+  Subnormals: still pending. The probe's DEN chain (the console's `fpu`: `fpu_den_ns10` against `fpu_fmac_ns10`,
+  `fpu_den` 0 kept / 1 flushed / 2 other; INFO's message "FPU OK DEN x1.0" / "DEN FLUSHED") says whether the FPU slows
+  down on them, flushes them or keeps them; the 2026-12-11 run did not copy those two lines, so until it has, assume the
+  float states of EQ, HALL, Plaits and the compressor may decay into that range after a sound stops (the audio plan,
+  Phase 1.4).
 - **SDK:** only three files of `fw-AC79_AIoT_SDK` (Apache-2.0) go into each package: `cpu/wl82/tools/uboot.boot`,
   `cfg_tool.bin`, `cfg/eq_cfg_hw.bin`. The firmware itself does not link the SDK.
 
@@ -49,6 +65,29 @@ went to the pool); back to 64 steps with the SHIMMER bus and the grouped undo: 5
 second core and MIDI OUT together: 47 / 385 KB, and `tools/build.py` keeps 4 KB of the pool spare (8 KB before; RAM
 still 4 KB). Little is left on either side: a new big buffer needs a trade first.
 
+### Budgets (the audio plan, Phases 0 to 3.2: claude/audio-perf f03a1ba, 2026-12-11; toolchain 20260730.1)
+
+| | Used | Limit | Note |
+| --- | --- | --- | --- |
+| RAM `.data`+`.bss` | 43 872 B | 48 128 B | 47 KB (app.ld); build.py demands >= 4 096 B free, so 160 B of headroom are left to spend |
+| Pool | 390 028 B | 394 240 B | 385 KB (app.ld, `0x60400`); build.py demands >= 4 096 B free: 116 B left |
+| App image (XIP) | 579 436 B | 581 564 B | 2 128 B free; the flash audit freed 1 632 B, the loops per mode and the sleeps spent most of it (docs/FLASH_AUDIT.md) |
+| Audio ISR static cost `fm1_alnk0_irq` | 9 116 | 10 027 | `tests/target_budget.txt` 9 116 + 10 % |
+| Key-scan ISR `fm1_timer5_irq` | 33 987 | 37 385 | 33 987 + 10 % |
+
+The RAM and pool limits above are app.ld's since the Alt 2 canvas (47 / 385 KB); the older tables below were measured
+against the 50 / 382 KB split (51 200 / 391 168) and are history.
+
+What `fm1_alnk0_irq` 9 116 means: `tests/target_budget.py`'s static count over `build/felucca.dis` of the instructions
+inside the ISR's own loops (1 391 of its 1 543 instructions; each weighted x4 per level of nesting, a divide +8, 0 divides
+and 112 calls in them), not a cycle count and not the whole audio's cost. `events_block` and `track_render` are inlined
+into it, so the sequencer's per-block work is in the number; `mix_part` (2 099), the buses (`cho_bus`, `dly_block`,
+`hall_block` ...), the master (`master_dyn`) and the engines' renders are out of line and have lines of their own. The
+line stood at 40 736 against a measured 10 090 until Phase 2 re-measured every line (`BUDGET_UPDATE=1`, commit
+f3a7ec3), so its +10 % guards the real figure again: the divides cached and the DELAY's loop and the sums' clear moved
+out of it brought it to 9 116. tests/run_tests.sh runs the check last; `python3 tests/target_budget.py` after
+`./build.sh` runs it alone (`OVER BUDGET` fails, a drop prints a `note:`).
+
 ### Budgets (the second core's structure, docs/DUALCORE_PLAN.md step 2; 2026-11-02)
 
 | | Used | Limit | Note |
@@ -56,7 +95,7 @@ still 4 KB). Little is left on either side: a new big buffer needs a trade first
 | RAM `.data`+`.bss` | 42 624 B | 51 200 B | before 44 528: the mix sums, SPREAD and Plaits buffers moved to the pool |
 | Pool | 377 500 B | 391 168 B | before 373 652 (`mx[2]` 1 800, `plv_w` 1 536, `spread_buf` 512) |
 | App image (XIP) | 540 820 B | 581 564 B | before 541 380 |
-| Audio ISR static cost `fm1_alnk0_irq` | 37 478 | 44 810 | `tests/target_budget.txt` 40 736 + 10 % |
+| Audio ISR static cost `fm1_alnk0_irq` | 37 478 | 44 810 | `tests/target_budget.txt` 40 736 + 10 % (a stale line: see above) |
 
 ### Budgets (64 steps, SHIMMER bus, grouped undo, PUMPER; 2026-10-27)
 
