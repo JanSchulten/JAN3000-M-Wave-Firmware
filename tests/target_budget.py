@@ -37,7 +37,8 @@ FUNCS = ["analog_render", "analog_loop", "analog2_render", "a2_osc", "digital_re
          "mod_begin", "mod_voice", "mod_end",                 # the modulation matrix (mod.c), called when active
          "perf_begin", "perf_mute", "perf_pre", "perf_block", "perf_master",   # the FX layer (perform.c), when busy
          "master_dyn",                                     # M-Vave-OP1: HOME > MASTER's compressor (dyn.c), when on
-         "idl_mix_any",                                    # .. the master's scan of the mix for its sleep (the audio plan 2.5, the third round)
+         "idl_mix_any", "out_fill", "sb_busy",             # .. the master's sleep (the audio plan 2.5, the third round; dyn.c,
+                                                            # fx.c): the mix's scan, the sleeping block's fill, BASS+'s fixed point
          "perf_flanger", "perf_phaser",                     # .. FLANGER, PHASER (1.2), while held or fading
          "perf_throw",                                      # .. REV / ECHO THROW (1.5.1): per part, while held or gliding
          "perf_duck", "perf_stereo",                        # .. DUCK, STEREO (M-Vave-OP1 E2), while held or fading

@@ -74,7 +74,8 @@
 #                   idl, dyn.c master_block): a scene a stage (the CHORUS, the DELAY, ROOM, SPRING, HALL, the master, the
 #                   sums' clear), each silence, a burst, the tail to 0, the sleep, the knobs and the TYPE turned while
 #                   asleep, the wake, the send off under a held chord; one hash of the mix and of the stages' states after
-#                   against the code before (tests/idle2_golden.txt)
+#                   against the code before (tests/idle2_golden.txt); the third round: BASS+'s states at their fixed
+#                   point below 0 (the master asleep writing the DC the loop wrote), each put off it in turn
 #                   enumeration of before for every keep mask and 64 000 random costs.
 # UI renders (tests/ui_render.c): every screen in every palette from the real drawing code: the layout lint (no text
 #                   off the screen, cut, hidden, overlapping or spilling out of its cell / card; only free text
