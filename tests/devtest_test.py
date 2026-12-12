@@ -246,6 +246,13 @@ fl = st["fullload"]
 ok(fl["status"] == "done" and fl["events"] > 100 and fl["nested"] == 0 and fl["cpu"] is not None and (out / "fullload.wav").exists(),
    "the full load ran with its events, nested 0, a recording")
 ok([e for e in midi.log if e[1] == "sysex" and e[2] == D.CMD["TRACK_PARAM"]], "the full load set track parameters by SysEx")
+sx = [e for e in midi.log if e[1] == "sysex"]
+first_preset = next(i for i, e in enumerate(sx) if e[2] == D.CMD["PRESET"])
+cleaned = {(e[3][0], e[3][1]) for e in sx[:first_preset] if e[2] == D.CMD["TRACK_PARAM"] and D.unv14(e[3][2], e[3][3]) == 0}
+ok(cleaned >= {(tr, D.P[n]) for tr in range(4) for n, _ in D.TRACK_CLEAN},
+   "before the first row: ARP, sends and INSERT of all four tracks set to 0 by SysEx")
+ok(fl.get("cleaned") is True and all(midi.params.get((tr, D.P[n])) == 0 for tr in range(4) for n, _ in D.TRACK_CLEAN),
+   "after the full load: the four tracks cleaned again")
 ok(st["crash"] == "no crash record", "crash read at the end")
 ok((out / "results.json").exists() and (out / "results.csv").exists() and (out / "results.md").exists(), "results.json / .csv / .md written")
 md = (out / "results.md").read_text()

@@ -55,12 +55,14 @@ Bitte die Konsolenausgabe als Text kopieren (nicht abtippen) und mir mit der Num
 
 Pro Zeile: Preset laden, `prof`, 8 Tasten 10 s halten, loslassen, `prof`, dazu die INFO-CPU-Zahl.
 
-- [ ] WSHAPE SOFT FOLD
-- [ ] HRMNC AIR PAD (AUX 30)
-- [ ] PRTCL DUST CLOUD
-- [ ] WTABLE WAVE SCAN
-- [ ] SWARM SAW CLOUD
-- [ ] VDRUM, ein Kit, alle 8 Lanes schnell hintereinander
+- [x] WSHAPE SOFT FOLD
+- [x] HRMNC AIR PAD (AUX 30)
+- [x] PRTCL DUST CLOUD
+- [x] WTABLE WAVE SCAN
+- [x] SWARM SAW CLOUD
+- [x] VDRUM, ein Kit, alle 8 Lanes schnell hintereinander
+
+Erledigt am 2026-12-12 durch `tools/fm1_devtest.py` (unten, Ergebnisse).
 
 ### 3. Volllast (TESTLISTE.md, Abschnitt K), 5 Minuten, einmal je Core-Einstellung
 
@@ -103,12 +105,113 @@ Gelaufen auf dem Gerät mit der Firmware von `claude/audio-perf` (Phasen 0 bis 3
 
 Die Zahlen stehen auch in `.claude/skills/fm1-firmware/references/hardware.md` (der zweite Kern, die FPU).
 
-Noch offen (beim nächsten Lauf bitte als Text kopieren):
+Noch offen nach dem 2026-12-11 (erledigt am 2026-12-12, unten): Schritt 2 je Zeile, die DEN-Zeilen von `fpu`,
+Schritt 3 mit `audio_late`, Schritt 5. Weiter offen: Schritt 3 mit 2ND CORE OFF, Schritt 4 (CC-Automation von Hand;
+der Läufer fährt CC 74 / 91 / 93 / 94 in der Volllast mit).
 
-- [ ] Schritt 2, je Zeile der CPU-Tabelle (CHECKLISTE.md, Abschnitt 4) die INFO-Zahl und die `prof`-Ausgabe: welche
-      Stufe (`parts`, `fx`, `master`, `wait`) die Zeit braucht. Bisher gibt es nur die Zahl der ganzen Szene.
-- [ ] Schritt 1, die zwei letzten Zeilen von `fpu`: `fpu_den_ns10` gegen `fpu_fmac_ns10` und `fpu_den` (0 behalten,
-      1 auf null gesetzt, 2 anderes). Davon hängt ab, ob die Filter-, Hall- und Kompressor-Zustände eine Untergrenze
-      brauchen (Phase 1.4); bis dahin gilt die Annahme, dass sie sie brauchen könnten.
-- [ ] Schritt 3, `audio_late` und `voices_shed` nach 5 Minuten Volllast, einmal OFF, einmal ON (Ziel `audio_late` 0).
-- [ ] Schritt 4 (CC-Automation) und Schritt 5 (`crash`).
+## Ergebnisse (Stand 2026-12-12, tools/fm1_devtest.py, zwei Läufe)
+
+Gelaufen mit dem Device-Test-Runner (docs/DEVTEST.md) am Mac über das USB-Kabel: Presets per SysEx, Noten per MIDI,
+`status` / `prof` / `fpu` / `dbg` / `crash` über die Konsole, die Aufnahme über den USB-Audio-Eingang; Firmware
+b92fe47 (`claude/eager-franklin-tulzav`, Phasen 0 bis 3.2 plus idle2), 2ND CORE ON. Zwei Läufe hintereinander; die
+Preset-Zeilen des zweiten sind ungültig (das Gerät hatte noch ARP, Sends, INSERT und die FX-Kette der ersten Volllast:
+`fx` 24 % in jeder Zeile, 66 bis 74 weggenommene Stimmen, weil der Arp dauernd neu anschlägt; der Läufer setzt die
+Spuren seitdem vorher zurück). Die Volllast gab es zweimal.
+
+### 2. Eine Engine, 8 Töne (Lauf 1, die Kette aus)
+
+Ein Halbpuffer sind 128 Samples, 2,9 ms; `max %` ist der schlimmste Halbpuffer der 10 s, `avg` das Mittel in us.
+
+| Preset | INFO CPU | `parts` avg / max us | `parts` max % | `fx` | `master` | `out` | `ev` | `audio_late` | `voices_shed` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| WSHAPE SOFT FOLD | 63+0 | 940 / 1 568 | 54 | 3 % | 5 % | 17 % | 8 % | 0 | 0 |
+| HRMNC BRIGHT LEAD (mono) | 39+0 | 609 / 847 | 29 | 4 | 5 | 9 | 9 | 0 | 0 |
+| HRMNC DRAWBARS (AUX 127) | 76+0 | 1 530 / 2 480 | 85 | 3 | 5 | 9 | 8 | 2 | 2 |
+| HRMNC AIR PAD (AUX 30) | 60+0 | 1 300 / 4 547 | **156** | 4 | 5 | 9 | 8 | 6 | 6 |
+| PRTCL DUST CLOUD | 74+0 | 1 522 / 2 790 | 96 | 3 | 5 | 9 | 8 | 3 | 3 |
+| WTABLE WAVE SCAN | 73+0 | 1 468 / 2 810 | 96 | 3 | 4 | 9 | 8 | 3 | 3 |
+| SWARM SAW CLOUD | 69+0 | 1 407 / 2 471 | 85 | 3 | 5 | 9 | 8 | 3 | 3 |
+| VDRUM Kit 1, 8 Lanes | 35+0 | 531 / 780 | 26 | 4 | 5 | 9 | 8 | 0 | 0 |
+
+Aufnahme: keine Aussetzer, kein Knacken in allen acht Zeilen. Was die Zahlen sagen:
+
+- **Der Akkord passt nicht in den Halbpuffer.** Eine HRMNC-Stimme mit OUT und AUX kostet 0,56 ms (19 % eines Halbpuffers:
+  24 plus 12 Teiltöne, je Sample vier FPU-Operationen à 33,7 ns), PRTCL und WTABLE 12 %, SWARM und HRMNC auf AUX allein
+  10,6 %, WSHAPE 6,7 %, eine VDRUM-Lane 3,3 %. Acht AIR-PAD-Stimmen sind 156 %, zweimal über 85 % hintereinander, also
+  nimmt audio.c Stimmen weg (`voices_shed`), und zwar gehaltene, bis es passt: von den 8 Tönen bleiben 2 bis 5. Der
+  INFO-Mittelwert (60 %) zeigt nur den ausgedünnten Akkord. `audio_late` zählt dabei die Halbpuffer, die der DMA vor dem
+  Ausdünnen überholt hat.
+- **Der zweite Kern hilft dabei nicht:** `cpu2_pct` 0 in jeder Zeile, weil `mix_split` nur ganze Parts verteilt. Mit
+  einer Teilung pro Stimme (DUALCORE_PLAN Schritt 7) wären es 2 x 78 %: das ist Phase 2.8.
+- `out` 9 % (17 % bei der ersten Zeile, als der USB-Strom anlief) ist die Aufnahme selbst: `uac_tap` kopiert jeden
+  Block in den USB-Ring, dazu Scope, Click-Prüfung und die 24-Bit-Schiebung. Ohne laufende Aufnahme entfällt der
+  größte Teil; beim nächsten Lauf einmal mit `--audio none` gegenmessen.
+- `ev` 8 % (70 bis 85 us) ohne laufenden Sequencer: die Events, LFOs und die Modmatrix je Block. Klein, aber konstant.
+- `fx` 3 bis 4 % und `master` 5 % bei Kette aus: die Sleeps aus idle2 / idle3 greifen.
+
+### 3. Volllast (TESTLISTE.md, Abschnitt K), 5 Minuten, 2ND CORE ON, zweimal
+
+SWARM mit Akkorden und Arp, PRTCL, GRAIN, VDRUM; REV 60 / DLY 50 / SHIM 40 / INSERT auf allen vier; DELAY CLOUD FDBK
+60, CHORUS FLANGER, HALL, EQ, MASTER COMP; CC-Sweeps alle 50 ms; der große Akkord am Ende. 5 Minuten sind ~103 000
+Halbpuffer.
+
+| Wert | Lauf 1 | Lauf 2 | Bedeutung |
+| --- | --- | --- | --- |
+| INFO > CPU | 74+19 | 77+23 | dieser Kern + die Parts des zweiten (`cpu_pct`, `cpu2_pct`) |
+| `audio_late` | 3 626 (3,5 %) | 10 038 (9,7 %) | Halbpuffer, die der DMA überholt hat (Ziel 0) |
+| `voices_shed` | 4 850 | 4 668 | weggenommene Stimmen |
+| `audio_max_us` | 4 917 | 4 917 | der längste Halbpuffer: 170 % |
+| `cpu2_stack` | 676 | 676 | von 2 816 B: 76 % Reserve, 1.8 bleibt entschieden (Stack bleibt) |
+| `cpu2_blocks` | 392 420 | 758 857 | der zweite Kern lief ohne Lesefehler, ohne Fault |
+| `nested` | 2 317 382 | 2 287 148 | TIMER5-Ticks im Audio-Interrupt: 10 kHz x Last, erwartet, kein Fehler |
+| Aufnahme | 0 Aussetzer, 1 Knacken | 0 / 0 | die Analyse erkennt verspätete Halbpuffer nicht (siehe unten) |
+| `prof` avg us | ev 142, parts 973, wait 38, fx 757, master 146, out 256 | ev 165, parts 995, wait 55, fx 791, master 168, out 260 | Summe ~2 300 us = 80 % im Mittel |
+| `prof` max % | ev 22, parts 76, wait 10, fx 30, master 7, out 18 | ev 18, parts 74, wait 12, fx 30, master 7, out 16 | je Stufe für sich; die Summe der Maxima ist der 4 917-us-Halbpuffer |
+| Parts avg us | p1 404, p2 663, p3 332, p4 95 | p1 432, p2 713, p3 373, p4 101 | SWARM, PRTCL, GRAIN, VDRUM |
+
+Was die Zahlen sagen:
+
+- **Die Kette ist die Grundlast:** `fx` 757 bis 791 us in jedem Halbpuffer (26 bis 27 %), CLOUD, FLANGER, SHIMMER,
+  HALL, EQ und COMP zusammen; `master` 5 bis 7 %, `out` 9 % (die Aufnahme). Die Parts liegen bei 34 %, davon PRTCL
+  (p2) allein 23 %. Mit 80 % im Mittel ist jeder Schub (ein Arp-Schlag, der große Akkord, ein CC-Sprung) ein
+  überholter Halbpuffer: 3,5 bzw. 9,7 % der Halbpuffer waren spät.
+- **Die Kernaufteilung ist schief:** CPU0 74 bis 77 %, CPU1 19 bis 23 %, und trotzdem `wait` bis 353 us (12 %), weil
+  `mix_split` nach `ENG_VCOST` (Schätzwerte je Stimme) teilt. Nach den gemessenen Ticks (p1..p4) gehörten PRTCL und
+  GRAIN (p2 + p3 = 1 000 us) auf den zweiten Kern, SWARM und VDRUM (500 us) zu Events, Kette und Master auf den
+  ersten: 62 + 34 statt 74 + 19. Das ist 2.8a (die Ticks aus `aprof.c` statt `ENG_VCOST`).
+- **Die Aufnahme-Analyse ist blind für `audio_late`:** ein überholter Halbpuffer spielt den alten Inhalt der Hälfte
+  weiter (kein Lauf gleicher Frames, kein großer Sprung), also 0 Aussetzer trotz 10 038 späten Halbpuffern. Der Läufer
+  braucht dafür den Vergleich mit dem Host-Render (die Spalten „Abstand zum Host“, erst mit `./build.sh`) oder einen
+  Zähler des Geräts je Aufnahme; bis dahin ist `audio_late` die Wahrheit, nicht die Aufnahmespalte.
+- Lauf 2 war schwerer als Lauf 1 (EQ auf allen vier Bändern, COMP höher, von Hand eingestellt), daher die 10 038.
+
+### 1. `fpu` (beide Läufe gleich)
+
+| Wert | gemessen | Bedeutung |
+| --- | --- | --- |
+| `fpu_state` | 1 | OK: die exakten Prüfungen und der Waveshaper-Hash bitgleich mit dem Host |
+| `fpu_fmac_ns10` / `fpu_imac_ns10` / `fpu_fdiv_ns10` | 337 / 282 / 309 | 33,7 / 28,2 / 30,9 ns je Glied der Kette (wie am 2026-12-11) |
+| `fpu_ws_pm` | 46 | eine WSHAPE-Stimme 4,6 % der Audio-Zeit |
+| `fpu_den_ns10` | 337 | die subnormale Kette: so schnell wie die normale |
+| `fpu_den` | 0 | Subnormale werden behalten (IEEE), nicht auf null gesetzt |
+
+**Phase 1.4 ist damit geschlossen:** Subnormale kosten auf diesem FPU nichts, die Filter-, Hall-, Plaits- und
+Kompressor-Zustände brauchen keine Untergrenze.
+
+### 5. `crash`
+
+`no crash record` nach beiden Läufen.
+
+### Was daraus folgt (der Audio-Plan, Phase 2)
+
+| Punkt | Entscheidung |
+| --- | --- |
+| 1.4 Denormals | geschlossen, keine Änderung nötig |
+| 1.8 CPU1-Stack | bleibt bei 2 816 B (676 benutzt) |
+| 2.3 Divides je Sample | nicht jetzt: `master` 5 %, die BLEP-Engines sind nicht der Engpass, eine Division kostet 30,9 ns wie ein MAC |
+| 2.6 `-O2` für den ISR | blockiert: 1 876 B Flash frei (docs/FLASH_AUDIT.md: erst FELUCCA_UART oder Ähnliches abgeben) |
+| 2.7 heißer Code im RAM | zurückgestellt: die FPU-Engines sind rechen-, nicht cache-gebunden (33,7 ns je MAC aus einer gecachten Schleife); ein Versuch lohnt erst für Integer-Engines, nach 2.8 |
+| **2.8a Kernaufteilung nach gemessenen Ticks** | **als Nächstes:** `mix_split` mit `ap_part_c0/c1` statt `ENG_VCOST`; Ziel in der Volllast 62 + 34 |
+| **2.8b Teilung pro Stimme** | **danach:** ein einzelner Part mit 8 teuren Stimmen auf beide Kerne (DUALCORE_PLAN Schritt 7); Ziel AIR PAD 8 Töne unter 85 % je Kern, keine weggenommenen Stimmen |
+| Stimmengrenze je Engine | Übergangslösung bis 2.8b: HRMNC mit AUX 4 bis 5 Stimmen, PRTCL / WTABLE 7, wie FM6s 6 (`engine_t.poly`) |
+| 2.9 Gerätelauf 2 | nach 2.8 dieselben Szenen mit dem Läufer, einmal mit `--audio none` für das echte `out` |

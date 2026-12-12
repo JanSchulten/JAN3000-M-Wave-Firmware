@@ -103,9 +103,14 @@ FULLLOAD_TRACKS = [              # TESTLISTE.md section K: the four tracks of th
     {"track": 2, "engine": "GRAIN", "index": 0},
     {"track": 3, "engine": "VDRUM", "index": 0, "kit": True},
 ]
-FULLLOAD_MANUAL = ("REVERB SHIMMER, DELAY CLOUD (FDBK 60), CHORUS FLANGER mit FDBK, EQ alle Bänder, MASTER COMP: "
-                   "die FX-Kette hat keine SysEx-Parameter, bitte am Gerät einstellen (die Sends, der INSERT und der "
-                   "ARP werden per SysEx gesetzt)")
+FULLLOAD_MANUAL = ("Am Gerät einstellen (die FX-Kette hat keine SysEx-Parameter): FX > DELAY mit KNOB 1 auf CLOUD, "
+                   "FDBK 60; FX > CHORUS auf FLANGER, FDBK 60..80; HOME > EQ alle vier Bänder an (KNOB 1 Band, KNOB 4 Typ, "
+                   "KNOB 3 Gain); HOME > MASTER COMP 50..70. REVERB HALL, die Sends, der INSERT und der ARP kommen per SysEx")
+FULLLOAD_RESTORE = ("Die Volllast ist vorbei: ARP, Sends und INSERT der vier Spuren sind per SysEx wieder 0. Die FX-Kette "
+                    "am Gerät (DELAY, FLANGER, EQ, COMP) bitte von Hand zurückstellen, sie bleibt sonst für den nächsten Lauf")
+# a track as the preset rows need it: no arp, no sends, no insert (a preset load keeps them: ui.c param_kept, and the
+# INSERT and SHIM sit past P_E0); the full load sets them and they would stay for the next run's rows
+TRACK_CLEAN = (("AMODE", 0), ("CHOR", 0), ("DLY", 0), ("REV", 0), ("SHIM", 0), ("ITYPE", 0))
 
 
 # ------------------------------------------------------------ console output ---
@@ -1156,6 +1161,14 @@ class Editor:
         a = self.link.request(sysex(CMD["TRACK_PARAM"], track, pid, *v14(value)))
         return unv14(a[2], a[3]) if a and len(a) >= 4 else None
 
+    def clean_tracks(self, tracks=(0, 1, 2, 3)):
+        """TRACK_CLEAN on those tracks; True when the unit confirmed every value"""
+        ok = True
+        for tr in tracks:
+            for name, value in TRACK_CLEAN:
+                ok = self.track_param(tr, P[name], value) == value and ok
+        return ok
+
     def set_global(self, gid, value):
         a = self.link.request(sysex(CMD["SET"], 1, gid, *v14(value)))
         return unv14(a[2], a[3]) if a and len(a) >= 4 else None
@@ -1378,6 +1391,9 @@ class Runner:
     def run_presets(self):
         rows = []
         self.set_state(rows=rows)
+        if self.editor and self.editor.info:                   # the rows' track clean, the others silent
+            if not self.editor.clean_tracks():
+                self.emit("message", text="Spuren: nicht jeder Reset-Wert wurde bestätigt (ARP, Sends, INSERT)")
         for k, row in enumerate(self.rows):
             if self.aborted:
                 break
@@ -1481,6 +1497,9 @@ class Runner:
             res["wav"] = wav.name
         res["verdict"] = verdict(res)
         res["status"] = "done"
+        if how == "sysex":                                       # the unit as the rows want it, for the next run
+            res["cleaned"] = self.editor.clean_tracks()
+            self.emit("message", text=FULLLOAD_RESTORE)
         self.set_state(fullload=res, progress=1.0)
 
     # --- results ---
@@ -1535,6 +1554,9 @@ def markdown(r):
     L.append("")
     L.append("### 2. Eine Engine, 8 Töne (CHECKLISTE.md, Abschnitt 4)")
     L.append("")
+    L.append("Vor den Zeilen: ARP, Sends und INSERT der vier Spuren per SysEx auf 0. Die FX-Kette bleibt, wie sie am Gerät "
+             "steht: `fx max %` zeigt sie (ohne Sends etwa 3 bis 5 %).")
+    L.append("")
     L.append("| Engine / Preset | AUX | erwartet | gemessen (CPU) | parts max % | fx max % | master max % | wait max % "
              "| audio_late | voices_shed | Aussetzer | Knacken | Abstand zum Host (dB) | Pegel zum Host (dB) |")
     L.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
@@ -1572,7 +1594,8 @@ def markdown(r):
         L.append(f"| `audio_max_us` | {sa.get('audio_max_us', '-')} | das längste Halbpuffer-Rendern in us |")
         L.append(f"| `cpu2_stack` | {sa.get('cpu2_stack', '-')} | Bytes des CPU1-Stacks, die je benutzt wurden, von 2816 |")
         L.append(f"| `cpu2_blocks` | {sa.get('cpu2_blocks', '-')} | Blöcke des zweiten Kerns (vorher {sb.get('cpu2_blocks', '-')}) |")
-        L.append(f"| `nested` | {fl.get('nested', '-')} | verschachtelte Audio-Interrupts im Lauf (`dbg`, Ziel 0) |")
+        L.append(f"| `nested` | {fl.get('nested', '-')} | TIMER5-Ticks (Tastenscan, USB-Audio) im Audio-Interrupt im Lauf "
+                 f"(`dbg`; erwartet, etwa 10 000 je Sekunde mal die CPU-Last, kein Fehler) |")
         L.append(f"| Aussetzer in der Aufnahme | {len(a.get('dropouts', []))} | Läufe gleicher Frames länger als ein Block |")
         L.append(f"| Knacken in der Aufnahme | {len(a.get('clicks', []))} | Sprünge weit über dem Pegel davor |")
         st = (fl.get("prof") or {}).get("stages", {})

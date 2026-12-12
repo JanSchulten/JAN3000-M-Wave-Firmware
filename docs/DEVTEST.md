@@ -112,7 +112,11 @@ rohen Konsolenantworten), die Aufnahmen als WAV (`01_wshape_soft_fold.wav` ..., 
 - Das **Display**, die LEDs, die Tasten und Knöpfe, das Gefühl beim Spielen: die Konsole kennt noch kein `key` /
   `enc`, und `inp` liest nur den Scan mit. Punch-ins, FX halten, KEY live wechseln, die Szene von Hand (TESTLISTE K)
   bleiben beim Spielen am Gerät.
-- Die **FX-Kette** (SHIMMER, CLOUD, FLANGER, EQ, COMP): sie hat keine SysEx-Parameter, du stellst sie ein.
+- Die **FX-Kette** (DELAY CLOUD, CHORUS FLANGER, EQ, MASTER COMP): sie hat keine SysEx-Parameter, du stellst sie vor
+  der Volllast ein und danach wieder zurück (die Seite sagt es). Was er per SysEx setzt, setzt er auch zurück: vor den
+  Preset-Zeilen und nach der Volllast stehen ARP, Sends und INSERT der vier Spuren auf 0, sonst messen die Zeilen den
+  Arp und die Sends des vorigen Laufs mit (`fx max %` in der Tabelle zeigt, ob die Kette noch an ist: ohne Sends
+  3 bis 5 %).
 - 2ND CORE OFF gegen ON: der Runner schaltet nichts um (`MENU_SET` könnte es, gilt aber erst ab dem nächsten
   Start). Zweimal laufen lassen, dazwischen umstellen und neu starten.
 - **Nichts hier installiert Firmware.** Der Runner sendet keine Update-SysEx, kein `uboot`, keine
