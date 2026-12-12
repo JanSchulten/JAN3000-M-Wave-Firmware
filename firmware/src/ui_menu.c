@@ -464,7 +464,7 @@ static void draw_menu(void)
     static const khint_t KEYS[3][3] = {{{KC_ALGO, "TAB"}, {KC_PRESETS, "ROW"}, {KC_OCTPM, "VALUE"}},
                                        {{KC_ALGO, "TAB"}, {KC_PRESETS, "ROW"}, {KC_OCTUP, "OPEN"}},
                                        {{KC_ALGO, "TAB"}, {KC_PRESETS, "ROW"}, {KC_OCTUP, "CLEAR"}}};
-    uint32_t pass, k, first, n, split, sig;
+    uint32_t pass, k, n, split, sig;
     int32_t pos0 = mt.pos;
     if (ui.menu == 1)
         mt_follow();
@@ -521,7 +521,6 @@ static void draw_menu(void)
         cv_blit(0, H_HEAD + MENU_DOC_H);
         return;
     }
-    first = mtab_first(menu_tab());
     n = mtab_rows(menu_tab());
     split = menu_split(n);
     for (pass = 0; pass < 2u; pass++) {

@@ -509,7 +509,7 @@ static int steal_test(const char *dir)
  * part 1 as a plain sine pad (ANALOG SINE KEY, filter open, slow release, no sends: smooth, so the largest
  * sample step is set by the pitches), (a) a chord held and released, the switch to DIGITAL (its E.PIANO; without
  * FELUCCA_FM4 converted: FM6) in its release
- * tail; (b) twice a chord held, the switch to PHASE / LOFI while it is held (the preset change releases
+ * tail; (b) twice a chord held, the switch to WSHAPE / LOFI while it is held (the preset change releases
  * it); (c) a switch to SAMPLE with a note in its second block: that note must sound on the new engine. As ui.c
  * set_engine_of + apply_preset_to: eng_req, the new engine's values and panic_req at once (the main loop
  * writes them with the audio IRQ off). Compares the largest sample step in the 10 ms after (a) and (b)
@@ -535,7 +535,7 @@ static int xfade_test(const char *dir)
     /* switches: (a) in a release tail, (b) twice with a chord held, (c) with a note right after it */
     const uint32_t sw[4] = {11u * B, 23u * B, 29u * B + 7u * CTL, 33u * B};
     const uint32_t on[3] = {B, 15u * B, 25u * B}, sine[3] = {14u * B, 24u * B, 32u * B};
-    const uint8_t to[4] = {1, 2, 3, 4};
+    const uint8_t to[4] = {1, ENGI_WSHAPE, 3, 4};      /* (M-Vave-OP1: WSHAPE where PHASE was, retired: silent) */
     char path[512];
     FILE *w;
     int32_t *L = calloc(frames + CTL, sizeof *L);               /* (the last block may run past frames) */
@@ -921,14 +921,15 @@ static int tracks_test(const char *dir)
         if (eng_ok(e))
             printf(" %s %s %.1f%s", ENGINES[e]->name, ENGINES[e]->presets[heavy[e]].name, best_e[e],
                    e + 1u < NENGINES ? "," : "\n");
-    {   /* FM (DIGITAL with FELUCCA_FM4, else FM6), PHASE, VOICE (their heaviest presets) and drums on part 4 at once:
-         * 3 + 3 + 2 notes and the hits in the budget of 8 */
-        const uint8_t fm = FELUCCA_FM4 ? ENGI_DIGITAL : ENGI_FM6;
-        uint8_t parts[NPART][3] = {{fm, (uint8_t)heavy[fm], 3}, {2, (uint8_t)heavy[2], 3}, {5, (uint8_t)heavy[5], 2},
+    {   /* FM (DIGITAL with FELUCCA_FM4, else FM6), WSHAPE, WTABLE (their heaviest presets; M-Vave-OP1: PHASE's and
+         * VOICE's successors, the two retired and silent) and drums on part 4 at once: 3 + 3 + 2 notes and the hits in
+         * the budget of 8 */
+        const uint8_t fm = FELUCCA_FM4 ? ENGI_DIGITAL : ENGI_FM6, ws = ENGI_WSHAPE, wt = ENGI_WTABLE;
+        uint8_t parts[NPART][3] = {{fm, (uint8_t)heavy[fm], 3}, {ws, (uint8_t)heavy[ws], 3}, {wt, (uint8_t)heavy[wt], 2},
                                    {ENGI_DRUM, 0, DRUM_HITS}};
-        uint8_t full[NPART][3] = {{fm, (uint8_t)heavy[fm], 8}, {2, (uint8_t)heavy[2], 8}, {5, (uint8_t)heavy[5], 4},
+        uint8_t full[NPART][3] = {{fm, (uint8_t)heavy[fm], 8}, {ws, (uint8_t)heavy[ws], 8}, {wt, (uint8_t)heavy[wt], 4},
                                   {ENGI_DRUM, 0, DRUM_HITS}};
-        uint8_t vv[NPART][3] = {{5, (uint8_t)heavy[5], 4}, {5, (uint8_t)heavy[5], 4}, {0, 0, 0}, {0, 0, 0}};
+        uint8_t vv[NPART][3] = {{wt, (uint8_t)heavy[wt], 4}, {wt, (uint8_t)heavy[wt], 4}, {0, 0, 0}, {0, 0, 0}};
         uint8_t idle[NPART][3] = {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {ENGI_DRUM, 0, DRUM_HITS}};
         uint32_t bm2 = 0, bm3 = 0;
         double two_voice, none;
@@ -937,11 +938,11 @@ static int tracks_test(const char *dir)
         two_voice = tracks_cost(vv, &bm3);
         none = tracks_cost(idle, 0);
         printf("tracks: worst single part: %s %s %.1f ns\n", ENGINES[worst_e]->name, ENGINES[worst_e]->presets[worst_p].name, worst);
-        printf("tracks: %s + PHASE + VOICE + drums, 3 + 3 + 2 notes: %.1f ns (%.2f x the worst single part), "
+        printf("tracks: %s + WSHAPE + WTABLE + drums, 3 + 3 + 2 notes: %.1f ns (%.2f x the worst single part), "
                "%u voices\n", ENGINES[fm]->name, four, four / worst, bm);
         printf("tracks: the same, 8 + 8 + 4 notes asked for (budget keeps %u): %.1f ns (%.2f x)\n", bm2, four_full,
                four_full / worst);
-        printf("tracks: two VOICE parts, 4 + 4 voices (the heaviest 8 the budget allows): %.1f ns (%.2f x); "
+        printf("tracks: two WTABLE parts, 4 + 4 voices (the heaviest 8 the budget allows): %.1f ns (%.2f x); "
                "no notes but the drums (buses, 3 idle parts): %.1f ns\n", two_voice, two_voice / worst, none);
         if (bm > NVOICE || bm2 > NVOICE || bm3 > NVOICE)
             fail++;

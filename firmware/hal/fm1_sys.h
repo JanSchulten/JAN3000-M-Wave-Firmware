@@ -91,7 +91,6 @@ static void fm1_wdt_arm(uint8_t t)
     fm1_p33_or(FM1_P3_WDT_CON, 0x10);                        /* enable */
 }
 static void fm1_wdt_feed(void) { fm1_p33_or(FM1_P3_WDT_CON, 0x40); }
-static void fm1_wdt_stop(void) { fm1_p33_write(FM1_P3_WDT_CON, 0); }
 
 /* ---------------------------------------------------- reset and reboot --- */
 /* The second core is held before every reset and on the way to an update (fm1_cpu1_stop.h; after felucca-bsp's

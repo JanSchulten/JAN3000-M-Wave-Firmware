@@ -639,12 +639,12 @@ static void ed_handle(const uint8_t *f, uint32_t n)   /* f: the bytes between F0
         ed_b(SMP_USER_SIZE / 1024u);
         for (i = 0; i < SMP_USER_WRITABLE; i++) {
             const smp_user_hdr_t *h = (const smp_user_hdr_t *)smp_user_xip(i);
-            char nm[9] = {0};
+            char name[9] = {0};
             uint32_t j;
             ed_b(usr_nz[i]);
             for (j = 0; usr_nz[i] && j < 8u; j++)
-                nm[j] = h->name[j] >= 32 && h->name[j] < 127 ? h->name[j] : 0;
-            ed_str(nm, 8);
+                name[j] = h->name[j] >= 32 && h->name[j] < 127 ? h->name[j] : 0;
+            ed_str(name, 8);
             ed_b(usr_nz[i] ? (h->data_len + 1023u) / 1024u : 0u);
         }
         break;
@@ -664,13 +664,13 @@ static void ed_handle(const uint8_t *f, uint32_t n)   /* f: the bytes between F0
         ed_b(cnt);
         ed_b(UP_SLOTS);
         for (i = s0; i < s0 + cnt; i++) {
-            char nm[13] = {0};
+            char name[13] = {0};
             uint32_t j, u = (uint32_t)up_used(i);
             for (j = 0; u && j < 12u; j++)
-                nm[j] = up_rec(i)->name[j];
+                name[j] = up_rec(i)->name[j];
             ed_b(u);
             ed_b(u ? up_rec(i)->engine : 0u);
-            ed_str(nm, 12);
+            ed_str(name, 12);
         }
         for (i = s0; i < s0 + cnt; i++)
             ed_b(up_used(i) ? up_cat(i) : 0u);
@@ -680,7 +680,7 @@ static void ed_handle(const uint8_t *f, uint32_t n)   /* f: the bytes between F0
                                                             * flags), (v5) kind [, 16 x hi], (1.2) category
                                                             * (upreset.c up_parse) */
         int16_t v[P_COUNT];
-        char nm[13] = {0};
+        char name[13] = {0};
         const up_rec_t *r;
         uint32_t u;
         if (na < 1u || a[0] >= UP_SLOTS)
@@ -690,11 +690,11 @@ static void ed_handle(const uint8_t *f, uint32_t n)   /* f: the bytes between F0
         if (u)
             up_values(r, v);                               /* today's P_* order, clamped */
         for (i = 0; u && i < 12u; i++)
-            nm[i] = r->name[i];
+            name[i] = r->name[i];
         ed_b(a[0]);
         ed_b(u);
         ed_b(u ? r->engine : 0u);
-        ed_str(nm, 12);
+        ed_str(name, 12);
         for (i = 0; i < P_COUNT; i++)
             ed_v(u ? v[i] : 0);
         for (i = 0; i < 16u; i++) {
@@ -727,7 +727,7 @@ static void ed_handle(const uint8_t *f, uint32_t n)   /* f: the bytes between F0
         break;
     }
     case ED_UP_STORE: {                                    /* slot, name -> slot, rc */
-        char nm[13] = {0};
+        char name[13] = {0};
         uint32_t n0, rc = 1;
         if (na < 1u)
             return;
@@ -736,9 +736,9 @@ static void ed_handle(const uint8_t *f, uint32_t n)   /* f: the bytes between F0
         if (a[0] < UP_SLOTS && (!n0 || up_name_ok(a + 1, n0)) &&
             (1u + n0 == na || (2u + n0 == na && !a[1u + n0]))) {   /* "" = automatic name */
             for (i = 0; i < n0; i++)
-                nm[i] = (char)a[1 + i];
+                name[i] = (char)a[1 + i];
             int r;
-            r = ed_flash_stop() ? 2 : up_store(a[0], nm);
+            r = ed_flash_stop() ? 2 : up_store(a[0], name);
             rc = r ? 2u : 0u;
         }
         ed_b(a[0]);

@@ -1021,7 +1021,7 @@ static void record_finish(uint32_t stop)
 }
 static int record_swap(void)
 {
-    motion_store_t next = {0}, old;
+    motion_store_t next = {.count = 0}, old;
     uint32_t k, j, mask = rec_undo.tracks, guard = motion_guard();
     old = motion; motion_unguard(guard);
     next.on = old.on & (uint8_t)~mask;
@@ -1404,13 +1404,13 @@ static void undo_swap(void)
         memcpy(vd_own[tr], undo.vdk, VK_SIZE);
         memcpy(undo.vdk, kv, VK_SIZE);
         vd_kgen[tr]++;
-        uint8_t v[FP_SIZE + 1u], sl = fm6_slot[tr];
+        uint8_t v[FP_SIZE + 1u], slot = fm6_slot[tr];
         memcpy(v, fm6_patch[tr], FP_SIZE);
         fm6_set_patch(tr, undo.fm6);
         fm6_slot[tr] = undo.fm6_slot;             /* (fm6_poll: the patch stays) */
         fm6_own_ok &= (uint8_t)~(1u << tr);
         memcpy(undo.fm6, v, FP_SIZE);
-        undo.fm6_slot = sl;
+        undo.fm6_slot = slot;
     }
     if (undo.what & UNDO_PREF) rp_apply();
     if (undo.what & (UNDO_PREF | UNDO_FAV | UNDO_FXMAP)) settings_save();

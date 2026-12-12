@@ -849,7 +849,7 @@ static __attribute__((noinline)) uint8_t kb_press(const track_t *t, uint32_t k)
 static void keyboard_block(void)
 {
     uint32_t cur = fm1_in.notes, ch, k;
-    uint32_t lay, fx, mute;
+    uint32_t lay, fxl, mute;
     ch = cur ^ kb_prev;                          /* keys also sound while entering steps */
     if (perf_remap)
         perf_key_remap();
@@ -863,7 +863,7 @@ static void keyboard_block(void)
         return;
     }
     lay = (fm1_in.buttons & kb_mask) || kb_lock;  /* (#83: kb_lock, a layer locked open with no button held) */
-    fx = (fm1_in.buttons & perf_mask) || (kb_lock & 2u);
+    fxl = (fm1_in.buttons & perf_mask) || (kb_lock & 2u);
     mute = song.grid == 2u || song.grid == 4u || song.grid == 5u ? ~0u : song.grid == 3u ? SONG_KEYS : 0u;   /* the keys that never sound
                                                                                          * here (4: GLO > KEY's roots) */
     for (k = 0; k < 27u; k++) {
@@ -878,7 +878,7 @@ static void keyboard_block(void)
             if (lay) {                            /* a layer's button held (or locked): the key is the layer's */
                 kb_note[k] = KB_SILENT;           /* (ui_layer.c), with FX an effect (perform.c) */
                 kb_layer |= 1u << k;
-                if (fx)
+                if (fxl)
                     perf_key_press(k, 1);
                 continue;
             }

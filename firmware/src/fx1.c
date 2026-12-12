@@ -206,11 +206,13 @@ static __attribute__((noinline)) void cloud_render(const int32_t *in, int32_t *o
 
 /* fx_buses, while FX1 is not the DELAY or its TYPE changes: the chorus's wet (cho_bus, as fx_buses' own loop), then
  * FX1: the CLOUD, or the change (the old type's last block fading out, the line cleared, the new one from silence).
- * fb: the delay's feedback, ECHO THROW's included (the CLOUD's FDBK gets the same lift) */
+ * fb: the delay's feedback, ECHO THROW's included; unused so far: the CLOUD's FDBK is its own (fx1s.fdbk, no lift
+ * from ECHO THROW), the parameter stays for a lift later */
 static __attribute__((noinline)) void fx1_block(const int32_t *dly_in, int32_t *wet, uint32_t n, int32_t fb)
 {
     uint32_t i, want = fx1s.type < FX1_NTYPE ? fx1s.type : FX1_DELAY;
     int32_t cfb = fx1s.fdbk * 295;
+    (void)fb;
     idl.dly_nz = DLY_LEN;                        /* (M-Vave-OP1, fx.c idl: the line is in use or being cleared; empty
                                                   * once the clearing is done, below) */
     for (i = 0; i < n; i++)                      /* the chorus's (fx_buses' own) */

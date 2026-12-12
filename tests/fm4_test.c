@@ -114,7 +114,7 @@ static double centroid(const double *y, uint32_t a)   /* Hz, of y[a .. a + NFFT)
 static double pitch(const double *y, uint32_t a, double f)
 {
     uint32_t lag, lo = (uint32_t)(FS / f / 1.09), hi = (uint32_t)(FS / f * 1.09) + 1u, i, best = 0;
-    double r[3], top = -1, r0 = 0;
+    double r[3] = {0, 0, 0}, top = -1, r0 = 0;
     for (i = 0; i < NFFT; i++)
         r0 += y[a + i] * y[a + i];
     if (r0 <= 0)
