@@ -68,6 +68,7 @@ perf_pre 26
 perf_block 838
 perf_master 13
 master_dyn 47
+idl_mix_any 9
 perf_flanger 369
 perf_phaser 440
 perf_throw 67

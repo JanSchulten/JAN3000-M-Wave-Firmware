@@ -146,6 +146,17 @@ FM1_FPU static __attribute__((noinline)) void master_dyn(int32_t *out, uint32_t 
     dyna.pk = pk;
 }
 
+/* M-Vave-OP1 (fx.c idl, the third round): the master's scan of the mix's two sums and the wet for its sleep, ORed in
+ * one loop (three idl_any32 calls before: their loops' and calls' overhead, about 200 instructions a silent block) */
+static __attribute__((noinline)) int32_t idl_mix_any(uint32_t n)
+{
+    int32_t a = 0;
+    uint32_t i;
+    for (i = 0; i < n; i++)
+        a |= mix_l[i] | mix_r[i] | wet[i];
+    return a;
+}
+
 /* the master of a block (fx.c mix_block, perf_master): mix_l / mix_r + wet at the full level through it, MASTER after
  * (USB LEVEL FIXED: the full level out, audio.c scales the DAC's after USB took it). |out| <= 32767 after the soft clip:
  * x MASTER (<= 4096) >> 12 fits. q: the mix's two lowest bits cleared (~3) as MASTER at its top cleared them before
@@ -170,7 +181,7 @@ static void master_block(int32_t *out, uint32_t n, int32_t q)
          * write zeros and move nothing. The compressor on: its gain and reduction are floats on their way, never asleep */
         if (lim_env <= lim_t && !idl_any32((const int32_t *)&mst, mst_n[fx_lowcut & 3u]) &&
             !((lce[0] | lce[1] | lce[2] | lce[3]) >> (fx_lowcut == 2u ? 5u : 6u)) &&
-            !(idl_any32(mix_l, n) | idl_any32(mix_r, n) | idl_any32(wet, n)))
+            !idl_mix_any(n))
             memset(out, 0, 2u * n * sizeof out[0]);
         else
             for (i = 0; i < n; i++) {
