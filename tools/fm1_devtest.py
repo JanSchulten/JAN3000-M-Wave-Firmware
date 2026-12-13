@@ -2153,9 +2153,16 @@ def main(argv=None):
                     pass
                 runner.next()
             runner.emit = _headless_emit(runner, ask)
-            runner.run_all(what)
+            runner.start(what)                     # on its thread, as under the page: Ctrl-C is the page's
+            while runner.thread.is_alive():        # "Abbrechen", not a stack unwound mid-recording (nothing
+                try:                               # written, the tracks not cleaned, CLOCK left on USB)
+                    runner.thread.join(0.5)
+                except KeyboardInterrupt:
+                    print("\nabgebrochen: der laufende Schritt wird beendet, die Ergebnisse geschrieben ..")
+                    runner.abort()
+                    runner.thread.join(60)
             print(markdown(runner.results()))
-            return 0
+            return 0 if runner.snapshot().get("phase") == "done" else 1
         srv, url = serve(runner, a.port)
         print(f"FM-1 device test: {url}  (Ctrl-C stops)")
         for k, t in (("MIDI", midi), ("console", console), ("audio", audio)):
