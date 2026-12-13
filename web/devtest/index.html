@@ -15,7 +15,7 @@
 <main>
 <header>
   <h1>FM-1 Gerätetest</h1>
-  <p class="sub">Presets, Volllast und die FPU-Sonde über ein USB-Kabel. Nichts hier installiert Firmware.</p>
+  <p class="sub">Presets, Volllast, die FPU-Sonde und das eigene Pattern über ein USB-Kabel. Nichts hier installiert Firmware.</p>
 </header>
 
 <section id="connections" class="card">
@@ -36,6 +36,7 @@
     <button id="run-presets">Nur Presets</button>
     <button id="run-fullload">Nur Volllast</button>
     <button id="run-fpu">Nur fpu</button>
+    <button id="run-own">Eigenes Pattern</button>
     <button id="abort" class="danger">Abbrechen</button>
   </div>
   <div id="phase" class="phase">bereit</div>
@@ -71,6 +72,11 @@
 <section id="fullload-card" class="card hidden">
   <h2>Volllast</h2>
   <div id="fullload"></div>
+</section>
+
+<section id="own-card" class="card hidden">
+  <h2>Eigenes Pattern</h2>
+  <div id="own"></div>
 </section>
 
 <section id="fpu-card" class="card hidden">

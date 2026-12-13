@@ -263,6 +263,44 @@ ok(len(csv_lines) == 10 and csv_lines[0].startswith("row,engine,preset") and csv
 res = json.loads((out / "results.json").read_text())
 ok(res["rows"][7]["id"] == "vdrum_kit" and res["minutes"] == 0.25 and "console_log" in res, "the JSON carries the rows, the options, the console log")
 ok(runner.start() and runner.thread.is_alive() or True, "a second start is possible after the first")
+
+# ------------------------------------------------------- the own pattern ---
+ph = D.loop_phase([1.01, 3.0, 5.02, 7.0, 4.0], 2.0)
+ok(ph["n"] == 5 and ph["grouped"] == 4 and ph["period"] == 2.0, "loop_phase: four marks a loop apart group, the fifth does not")
+ok(D.loop_phase([0.01, 1.99, 2.01], 2.0)["grouped"] == 3, "loop_phase: the phase is circular (just before and after the loop's end)")
+ok(D.loop_phase([1.0, 2.5], 2.0)["grouped"] == 1 and D.loop_phase([1.0], 0) is None, "loop_phase: scattered marks, no period")
+out3 = Path(tempfile.mkdtemp(prefix="devtest_own_"))
+clock3 = D.Clock(400.0)
+midi3 = D.DryMidi(clock3)
+runner3 = D.Runner(midi3, D.DryConsole(clock3, midi3), D.DryAudio(clock3, midi3), out=out3, clock=clock3, host=None,
+                   seconds=8.0, loop_steps=16, log=lambda s: None)
+
+
+def presser3():
+    while runner3.thread is None or runner3.thread.is_alive():
+        if runner3.snapshot().get("waiting"):
+            runner3.next()
+        time.sleep(0.02)
+
+
+threading.Thread(target=presser3, daemon=True).start()
+runner3.start(["own"])
+runner3.thread.join(60)
+st3 = runner3.snapshot()
+own = st3.get("own") or {}
+ok(st3["phase"] == "done" and own.get("status") == "done", f"the own pattern's dry run ends ({st3['phase']})")
+ok(own.get("bpm") == 120 and own.get("loop_s") == 2.0 and own.get("loops") == 4.0, "the loop from status's bpm: 16 steps at 120 BPM are 2 s")
+ok(not [e for e in midi3.log if e[1] in ("on", "off", "cc")], "nothing is sent over MIDI (the unit plays its own pattern)")
+a3 = own.get("analysis") or {}
+ok(len(a3.get("dropouts", [])) == 1 and len(a3.get("clicks", [])) == 1 and own.get("phase", {}).get("n") == 2,
+   "the dry recording's dropout and click are laid onto the loop's grid")
+ok(own.get("audio_late") == 0 and own.get("prof", {}).get("halves", 0) > 0 and (out3 / "own.wav").exists(), "late 0, prof after, own.wav")
+ok(any("playing 0" in e.get("text", "") for e in runner3.events if e["kind"] == "message"), "the dry status says playing 0: the runner says so")
+md3 = (out3 / "results.md").read_text()
+ok("### 6. Eigenes Pattern am Gerät, 8.0 s (4.0 Loops von 16 Steps bei 120 BPM)" in md3 and "| im Loop-Raster | 2 von 2" in md3,
+   "the Markdown has the own pattern's section with the loop grid line")
+ok((out3 / "results.csv").read_text().strip().split("\n")[-1].startswith("own,"), "the CSV ends with the own row")
+ok(json.loads((out3 / "results.json").read_text())["own"]["seconds"] == 8.0, "the JSON carries the own pattern")
 runner.abort()
 runner.thread.join(30)
 

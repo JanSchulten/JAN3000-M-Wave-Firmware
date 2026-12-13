@@ -26,6 +26,13 @@ Gerät umschaltet (`uboot`), wird vom Runner nie gesendet.
    MASTER COMP stellst du am Gerät ein** (die FX-Kette hat keine SysEx-Parameter), dann „Weiter“. `status`,
    `dbg` und `prof` vorher und nachher, die Aufnahme über die ganze Zeit.
 4. Zum Schluss `crash`.
+5. **Eigenes Pattern** (`--only own` oder der Knopf „Eigenes Pattern“; nicht im Standardlauf, weil das Gerät
+   dabei selbst spielen muss): du startest dein Pattern am Gerät (PLAY) und drückst „Weiter“; der Runner liest
+   `status`, `dbg` und `prof`, nimmt 30 s auf (`--seconds`), ohne etwas über MIDI zu senden, und liest die drei noch
+   einmal. Die Knacken und Aussetzer der Aufnahme legt er auf das Loop-Raster (`bpm` aus `status`, `--loop-steps`
+   16 Sechzehntel): liegen alle an einer Stelle des Loops, kommen sie vom Loop-Ende (ein zu langer Block am Takt 1,
+   `audio_late` zählt dann einen je Loop, oder ein Retrigger dort), verstreut kommen sie von den Klängen selbst.
+   Die Aufnahme liegt als `own.wav` bei.
 
 Jede Aufnahme wird analysiert (numpy): **Aussetzer** (Läufe gleicher Frames länger als ein Block von 32, exakte
 Nullen eingeschlossen, wo davor Signal war und, wenn es ein Host-Render gibt, wo der Host dort Signal hat),
@@ -58,14 +65,16 @@ Ohne Seite:
 python3 tools/fm1_devtest.py --headless            # alles, der Markdown-Block am Ende auf dem Terminal
 python3 tools/fm1_devtest.py --headless --only fpu --only presets
 python3 tools/fm1_devtest.py --dry-run --fast      # ohne Gerät: Beispieldaten, die Seite zum Ausprobieren
+python3 tools/fm1_devtest.py --headless --only own  # das eigene Pattern, das am Gerät läuft, 30 s
 ```
 
-Weitere Optionen: `--minutes 2` (Volllast kürzer), `--hold 10` (Sekunden je Preset), `--audio NAME` (der
+Weitere Optionen: `--minutes 2` (Volllast kürzer), `--hold 10` (Sekunden je Preset), `--seconds 30` und
+`--loop-steps 16` (das eigene Pattern: Aufnahmelänge, Loop-Länge in Sechzehnteln), `--audio NAME` (der
 Audio-Eingang, ein Teil des Namens oder seine Nummer; ohne Angabe der, in dessen Namen „Felucca“ oder „FM-1“
 steht), `--midi NAME`, `--console /dev/cu.usbmodem1234`, `--out ORDNER`, `--no-render` (kein Host-Render).
 
 Die Ergebnisse liegen unter `devtest-results/<Datum-Uhrzeit>/` (nicht in git): `results.json` (alles, auch die
-rohen Konsolenantworten), die Aufnahmen als WAV (`01_wshape_soft_fold.wav` ..., `fullload.wav`), `results.md`
+rohen Konsolenantworten), die Aufnahmen als WAV (`01_wshape_soft_fold.wav` ..., `fullload.wav`, `own.wav`), `results.md`
 (der Markdown-Block) und `results.csv`.
 
 ## Am Gerät und am Computer
