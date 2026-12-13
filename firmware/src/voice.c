@@ -825,7 +825,7 @@ typedef struct {                                        /* a part's terms of the
     int16_t pe_new[8];                                  /* an engine switch's fade: the new engine's values, held back */
     uint8_t fade;
 } vblk_t;
-static vblk_t vblk[NTRK];
+static vblk_t vblk[NTRK] __attribute__((section(".pool")));   /* (160 B: the pool, RAM's 4 KB headroom was 16 B short) */
 static __attribute__((noinline)) void track_render_begin(track_t *t)
 {
     const engine_t *e = ENGINES[t->engine];
