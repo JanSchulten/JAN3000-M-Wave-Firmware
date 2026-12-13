@@ -321,9 +321,18 @@ in the project extras (`XTRA_V4`) and a page (`GR_KEY`: `key_knob` / `key_poll` 
   `perf_throw`, `shimmer_send`) may write only its own state: its `track_t` (`t->spread_on`, `t->esync_k`,
   `t->lfo_wrap`), arrays indexed by its part (`eng_mem`, `sl`, `ins`, `eqa`, `pf.mg`, `mixg`: the mix's gliding gains,
   LEVEL / PAN / the sends, `mixg_t`), its copy `[C1_PI(t)]` (`MOD(t)`,
-  `SPREAD_BUF(t)`, `PLV(t)`), or the sums `SM(..)` it is handed. Scratch buffers go on the stack (FM6's buses, ACID's
-  block, PRTCL's `io`), never in a file-scope `static`. Nothing in it may draw `rng()`: the LFO's S&H is drawn after the
-  parts (`track_lfo_end` in `mix_parts_end`), PHYS's reseed has a generator per part (`PHYS_RSEED`).
+  `SPREAD_BUF(t)`), the core's scratch (`PLV(m)` by `vmod_t.sc`), or the sums `SM(..)` it is handed. Scratch buffers go
+  on the stack (FM6's buses, ACID's block, PRTCL's `io`), never in a file-scope `static`. Nothing in it may draw
+  `rng()`: the LFO's S&H is drawn after the parts (`track_lfo_end` in `mix_parts_end`), PHYS's reseed has a generator
+  per part (`PHYS_RSEED`).
+- A part's voices on both cores (the audio plan's 2.8b, DUALCORE_PLAN step 7): a block's job may carry the voices of a
+  mask of one part besides whole parts (`fx.c C1_ARG`, `c1_voices`, `mix_split`'s second half). `track_render` is three
+  pieces for it (voice.c): the prelude once on CPU0 before the job (`track_render_begin`: the part's per-block work, the
+  terms its voices read in `vblk[]`), the voices of a mask on either core (`track_render_voices`), the end once on CPU0
+  after the two buffers are added (`track_render_end`). A voice render of an engine with `engine_t.vsplit` writes its
+  voice's state and the core's scratch only, nothing of the part's (WSHAPE, HRMNC; PRTCL and SWARM draw the part's
+  random numbers a voice, WTABLE fills the part's wave cache: not splittable). tests/dualcore_test.c renders every
+  scene with fixed voice masks too (`C1_MASK=v<part>:<mask>`), and the rotation carries voice splits.
 - A new engine or track stage: add a scene to `tests/dualcore_test.c` if it keeps state the existing ones do not cover,
   and run `TSAN=1 tests/run_tests.sh` (or build `dualcore_test.c` with `-fsanitize=thread`, ~8 min).
 - Host tests that poke the matrix or the Plaits buffers use `MOD(&trk[0])`, `MOD_W_CLEAR()`, `PLV(&trk[0])->o`,

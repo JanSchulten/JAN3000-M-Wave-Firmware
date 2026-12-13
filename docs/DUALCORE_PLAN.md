@@ -86,7 +86,7 @@ geteilter Zustand, der pro Part oder pro Kern werden muss:
 | `eng_phys.c` | `phys_reset(..., rng())` beim Modellwechsel unter klingender Note | Seed aus einem Generator pro Part (`PHYS_RSEED`, wie upstream); der Note-on zieht weiter `rng()` |
 | `eng_part.c` | `static float io[CTL]` (PRTCL-Diffusor) | auf dem Stack |
 | `fm6_core.c` | `fm6_bus[2][FM6_N]` (FM6) | auf dem Stack (wie upstream) |
-| `plaits_voice.c` | **`plv_out`, `plv_aux`, `plv_o`** (alle Plaits-Engines; fehlte in der Durchsicht) | `plv_buf_t plv_w[C1_NP]` (Pool), `PLV(t)` |
+| `plaits_voice.c` | **`plv_out`, `plv_aux`, `plv_o`** (alle Plaits-Engines; fehlte in der Durchsicht) | `plv_buf_t plv_w[C1_NP]` (Pool), `PLV(t)`; seit Schritt 7 je Kern: `plv_w[2]`, `PLV(m)` über `vmod_t.sc` |
 | `eng_acid.c` | **`acid_osc`, `acid_o`** (ACID; fehlte in der Durchsicht) | auf dem Stack von `acid_render` |
 | `perform.c` | `perf_mute`, `perf_throw` | geprüft: schreiben nur `pf.mg[k]` (pro Track) und die übergebenen Summen; `pf` sonst nur gelesen (`perf_begin` vorher) |
 | `voice.c` | `voice_kills`, `vage` | geprüft: nur bei Note-on/Stealing (`events_block`) und in audio.c, nicht beim Rendern |
@@ -183,8 +183,28 @@ Ursprüngliche Schätzung (Zahlen vom 2026-10-27):
    Einschalten mit OFF (darf sich nichts ändern), dann ON; Lastszenen messen; 10 Minuten Volllast; Projekt speichern,
    Settings, USB DISK, Update mit CPU1 an; alle Reset-Wege. Ergebnisse in `CHECKLISTE.md`.
 6. **FPU-Probe auf CPU1**, danach die Maske aufheben.
-7. **Später, eigener Schritt:** Aufteilung pro Stimme statt pro Part, falls ein einzelner Part mit 8 teuren Stimmen
-   der Engpass ist (die Teilung pro Part hilft dann nicht).
+7. **Aufteilung pro Stimme** (Audio-Plan 2.8b, `claude/audio-split`, 2026-12): ein einzelner Part mit 8 teuren Stimmen
+   war der Engpass (Messlauf 1: 8 HRMNC-AIR-PAD-Stimmen 156 % eines Halbpuffers, CPU1 bei 0 %). *Erledigt:* der
+   Auftrag eines Blocks trägt neben ganzen Parts die Stimmen einer Maske **eines** Parts (`fx.c C1_ARG`: Parts-Maske,
+   n, der geteilte Part, seine Stimmen für CPU1; Mailbox-Protokoll unverändert, ein Auftrag je Block). CPU1 rendert sie
+   nach seinen ganzen Parts in sein `mx[1].b` (`c1_voices`), CPU0 die übrigen Stimmen in sein `b`, wartet, addiert
+   (Ganzzahlsummen: bitgleich mit einem Kern, egal in welcher Reihenfolge) und führt den Part dann einmal zu Ende
+   (`track_render_end`: SPREAD-Summe, `post` der Engine, dann DRIVE, EQ, Sends in `mix_part`). `track_render` ist
+   dafür dreigeteilt (`voice.c`: `track_render_begin` einmal je Block auf CPU0 vor der Übergabe (Protokollschritt 1;
+   die Terme des Blocks in `vblk[]`), `track_render_voices` für eine Stimmenmaske auf beiden Kernen,
+   `track_render_end`). Nur Engines, deren Stimme nichts vom Part schreibt, dürfen teilen (`engine_t.vsplit`: WSHAPE,
+   HRMNC; PRTCL und SWARM ziehen je Stimme Zufallszahlen des Parts, WTABLE füllt je Stimme den Wave-Cache des Parts),
+   nie ein SPREAD-Part, nie mit ungeprüfter FPU. Der Plaits-Scratch ist jetzt je Kern statt je Part (`vmod_t.sc`,
+   `PLV(m)`, 768 B Pool frei). Die Entscheidung je Block (`mix_split`): der teuerste teilbare Part zu seinen Kosten je
+   Stimme (gemessene Ticks durch Stimmen) gegen jede Maske der anderen Parts, v Stimmen hinüber, wo der vollere Kern
+   niedriger wird als mit ganzen Parts; `C1_HAND` einmal je Auftrag. Die Wartezeit im Join zählt zu `wait`, nicht
+   zum Part; die Ticks des Parts sind die beider Kerne. Die Stimmenaufnahme (2.8c) rechnet dann mit beiden Kernen
+   (`voice.c voice_two`, von `cpu2.c` gesetzt, wenn CPU1 mit richtiger FPU läuft: 140 % gesamt, ein unteilbarer Part
+   höchstens 65 %): **8 AIR-PAD-Töne klingen als 7** (136,5 %: 4 Stimmen auf CPU1 = 78 %, 3 auf CPU0 = 58,5 % + 15 %
+   Grundlast = 73,5 %; die achte wären 78 und 93 %), GLASS BELL (ohne AUX) alle 8 (68 + 83 %). Host-Tests:
+   `dualcore_test` (jede Szene zusätzlich mit festen Stimmenmasken, die Rotation mit Stimmenteilungen, eine Szene mit
+   8 AIR-PAD-Tönen; `mix_split`-Fälle), `voice_budget_test` (die Zeilen mit zwei Kernen). CPU1-Stack: dieselbe Kette
+   wie ein ganzer Part (`pad_render` mit seinen 288 B), 676 von 2 816 B gemessen.
 
 ## 6. Was es bringt
 

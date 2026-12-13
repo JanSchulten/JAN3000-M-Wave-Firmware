@@ -29,11 +29,10 @@ static void swm_note_on(track_t *t, voice_t *v)
 
 /* the model s's n samples of voice v into plv_o; its float side, on the FPU */
 FM1_FPU __attribute__((noinline)) static void swm_model(const track_t *t, voice_t *v, psw_t *s, uint32_t *rng,
-                                                        uint32_t n, const vmod_t *m)
+                                                        uint32_t n, const vmod_t *m, plv_buf_t *w)
 {
     plv_par_t q;
     float density, spread, size_ratio;
-    plv_buf_t *w = PLV(t);
     plv_params(t, m, &q);
     if (v->s[4]) {
         psw_init(s);
@@ -50,7 +49,8 @@ static void swm_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const v
     swm_mem_t *M = (swm_mem_t *)ENG_MEM(trk_index(t));
     if (n > CTL)
         n = CTL;
-    swm_model(t, v, &M->v[voice_index(t, v)], &M->rng, n, m);
+    swm_model(t, v, &M->v[voice_index(t, v)], &M->rng, n, m, PLV(m));   /* (the core's scratch from here: the
+                                                         * model's loops laid out as before the audio plan's 2.8b) */
     plv_post(t, v, out, n, m);
 }
 
