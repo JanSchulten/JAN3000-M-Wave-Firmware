@@ -169,6 +169,8 @@ function renderOwn(o) {
   $("own").innerHTML = `<div class="kv">
     <b>Stand</b><span><span class="light ${o.status === "running" ? "running" : (v.light || "")}"></span> ${o.status}${v.reasons && v.reasons.length ? " (" + v.reasons.join(", ") + ")" : ""}</span>
     <b>Loop</b><span>${o.loop_steps} Steps bei ${num(o.bpm)} BPM = ${num(o.loop_s)} s, ${num(o.loops)} Loops in ${num(o.seconds)} s</span>
+    <b>Szene</b><span>${o.scene ? o.scene + " (per SysEx, geladen: " + (o.loaded_by || "–") + ")" : "das Pattern am Gerät"}</span>
+    <b>Transport</b><span>${o.transport || "–"}${o.clock_pulses != null ? " (MIDI-Clock, " + o.clock_pulses + " Pulse)" : ""}, playing ${num(o.playing)}</span>
     <b>CPU</b><span>${o.cpu != null ? o.cpu + " % (" + o.cpu_text + ")" : "–"}</span>
     <b>audio_late</b><span>${num(o.audio_late)}${o.audio_late > 0 && o.loops ? " (" + (o.audio_late / o.loops).toFixed(2) + " je Loop)" : ""}</span>
     <b>voices_shed</b><span>${num(o.voices_shed)}</span>

@@ -174,7 +174,7 @@ desc = ROOT / "build" / "host" / "desc.json"
 if desc.exists():
     tp = json.loads(desc.read_text())["TP"]
     want = {"LEVEL": "LVL", "ATK": "ATK", "DEC": "DEC", "SUS": "SUS", "REL": "REL", "AMODE": "MODE", "ARATE": "RATE",
-            "AOCT": "OCT", "AGATE": "GATE", "AHOLD": "HOLD", "CHOR": "CHO", "DLY": "DLY", "REV": "REV", "VOICE": "VCE",
+            "AOCT": "OCT", "AGATE": "GATE", "AHOLD": "HOLD", "SLEN": "LEN", "SDIV": "DIV", "CHOR": "CHO", "DLY": "DLY", "REV": "REV", "VOICE": "VCE",
             "PAN": "PAN", "MUTE": "MUTE", "CHRD": "CHRD", "VOIC": "VOIC", "ITYPE": "INSRT", "IA": "INS A", "IMIX": "MIX",
             "SHIM": "SHIM"}
     bad = {k: (tp[i]["label"], want[k]) for k, i in D.P.items() if tp[i]["label"] != want[k]}
@@ -301,6 +301,55 @@ ok("### 6. Eigenes Pattern am Gerät, 8.0 s (4.0 Loops von 16 Steps bei 120 BPM)
    "the Markdown has the own pattern's section with the loop grid line")
 ok((out3 / "results.csv").read_text().strip().split("\n")[-1].startswith("own,"), "the CSV ends with the own row")
 ok(json.loads((out3 / "results.json").read_text())["own"]["seconds"] == 8.0, "the JSON carries the own pattern")
+
+# --------------------------------------------- a scene over SysEx, the transport over MIDI clock ---
+ok(D.scene_step(36) == ([36], 0, 0, 100, 0, 0) and D.scene_step([57, 60, 64, 67]) == ([57, 60, 64, 67], 0, 0, 100, 0, 0)
+   and D.scene_step("tie")[1] == 1 and D.scene_step(0)[1] == 2 and D.scene_step("rest")[1] == 2
+   and D.scene_step({"notes": [48], "slide": True, "acc": True, "vel": 90}) == ([48], 0, 3, 90, 0, 0)
+   and D.scene_step({"hit": 9, "accent": 1}) == ([], 0, 0, 100, 9, 1), "scene_step: notes, ties, rests, flags and the drum grid's masks")
+scene = D.load_scene(D.ROOT / "tools" / "devtest_scenes" / "loop_click.json")
+ok(scene["bpm"] == 120 and scene["loop_steps"] == 16 and scene["seconds"] == 30.0 and len(scene["tracks"]) == 4
+   and all(len(t["steps"]) == 16 for t in scene["tracks"]) and [t["engine"] for t in scene["tracks"]] == ["ACID", "WSHAPE", "NOISE", "VDRUM"],
+   "the loop click scene: four tracks of 16 steps")
+try:
+    D.load_scene.__wrapped__  # noqa
+except AttributeError:
+    pass
+bad_scene = Path(tempfile.mkdtemp()) / "bad.json"
+bad_scene.write_text('{"tracks": [{"track": 0, "engine": "ACID", "params": {"NOPE": 1}}]}')
+try:
+    D.load_scene(bad_scene)
+    ok(False, "a scene with an unknown parameter is refused")
+except ValueError as e:
+    ok("NOPE" in str(e), "a scene with an unknown parameter is refused")
+scene["seconds"] = 8.0
+out4 = Path(tempfile.mkdtemp(prefix="devtest_scene_"))
+clock4 = D.Clock(400.0)
+midi4 = D.DryMidi(clock4)
+runner4 = D.Runner(midi4, D.DryConsole(clock4, midi4), D.DryAudio(clock4, midi4), out=out4, clock=clock4, host=None,
+                   scene=scene, log=lambda s: None)
+ok(runner4.transport == "midi" and runner4.seconds == 8.0 and runner4.loop_steps == 16, "a scene brings its seconds and loop, the transport is MIDI")
+runner4.start(["own"])
+runner4.thread.join(60)
+st4 = runner4.snapshot()
+own4 = st4.get("own") or {}
+ok(st4["phase"] == "done" and own4.get("status") == "done" and own4.get("loaded_by") == "sysex", f"the scene's dry run ends ({st4['phase']}), loaded by SysEx")
+sx4 = [e for e in midi4.log if e[1] == "sysex"]
+ok(sum(1 for e in sx4 if e[2] == D.CMD["PRESET"]) == 4 and sum(1 for e in sx4 if e[2] == D.CMD["TRACK_STEP"]) == 64,
+   "four presets and 64 steps went over SysEx")
+ok(midi4.steps[(1, 0)][:8] == (4, 57, 60, 64, 67, 0, 0, 100) and midi4.steps[(1, 1)][5] == 1 and midi4.steps[(0, 2)][6] == 2
+   and midi4.steps[(3, 0)][8:11] == (9, 1, 0), "the pad's chord, a TIE, ACID's slide and the drum grid's masks as the protocol wants them")
+ok(midi4.params.get((0, D.P["SLEN"])) == 16 and midi4.params.get((0, D.P["SDIV"])) == D.SDIV_16TH and midi4.params.get((1, D.P["REV"])) == 60,
+   "LEN 16, DIV 1/16 and the scene's parameters set")
+sets = [(e[3][1], D.unv14(e[3][2], e[3][3])) for e in sx4 if e[2] == D.CMD["SET"]]
+ok((D.G["BPM"], 120) in sets and sets.count((D.G["CLOCK"], D.CLOCK_USB)) == 1 and sets[-1] == (D.G["CLOCK"], 0),
+   "the tempo set, CLOCK on USB for the run and put back at the end")
+rts = [e[2] for e in midi4.log if e[1] == "rt"]
+ok(rts == [0xFA, 0xFC] and midi4.pulses > 100 and own4.get("clock_pulses") == midi4.pulses, f"Start, clock pulses ({midi4.pulses}) and Stop")
+ok(own4.get("playing") == 1 and not [e for e in midi4.log if e[1] in ("on", "off", "cc")], "the unit played (status playing 1) with nothing played over MIDI")
+md4 = (out4 / "results.md").read_text()
+ok("Szene `loop click: ACID, WSHAPE, WIND, VDRUM with the sends on` per SysEx aufgebaut" in md4 and "Transport midi (MIDI-Clock" in md4,
+   "the Markdown names the scene and the transport")
 runner.abort()
 runner.thread.join(30)
 
