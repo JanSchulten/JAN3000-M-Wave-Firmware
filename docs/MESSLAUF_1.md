@@ -216,7 +216,7 @@ Kompressor-Zustände brauchen keine Untergrenze.
 | **2.8c Stimmen nach Kosten** | **erledigt** (`claude/audio-split`): statt einer festen Grenze je Engine ein Kostenmodell in `voice.c` (`VOICE_PM`: je Stimme in Zehntelprozent eines Halbpuffers, aus der Tabelle oben; HRMNC nach AUX 19,5 / 17 / 10,6 %, PRTCL und WTABLE 12, SWARM 10,6, WSHAPE 6,7, VDRUM 3,3, die Integer-Engines aus `ENG_VCOST`). Eine Note über 65 % (`VOICE_LIMIT`: 80 % minus 15 % für Events, Master, Out) stiehlt wie eine neunte Note (die älteste gehaltene, nie der Bass; weitere, bis es passt), statt aufgenommen und zwei Halbpuffer später weggenommen zu werden: 8 AIR-PAD-Töne klingen als 3 von Anfang an (DRAWBARS 6, PRTCL / WTABLE 5, SWARM 6, WSHAPE und die Integer-Engines alle 8), `voices_shed` bleibt 0. Die Kette ist nicht im Modell; das Wegnehmen bleibt die Sicherung dahinter. Host-Test `tests/voice_budget_test.c` (der echte ISR mit einer Uhr, die das Modell liest: ohne Modell 8 Töne, 6 weggenommen, wie am Gerät). Goldens: die vier HRMNC-Presets mit 4-Ton-Akkorden über 65 % (AIR PAD, GLASS BELL, COMB KEYS, SPECTRAL) klingen jetzt mit 3 Stimmen. Nach 2.8b steigt die Grenze auf zwei Kerne |
 | 2.9 Gerätelauf 2 | am 2026-12-13 mit und ohne USB-Audio gemessen, Ergebnisse unten |
 | 2.10 `mix_split()` nach dem längeren der beiden Renderpfade | am 2026-12-13 am Gerät gemessen (`claude/mix-split-critical-path`, noch nicht eingecheckt): die Grundlast von CPU0 (`ap.fixb`) ist aus der Teilung heraus, weil Events vor dem Auftrag und FX, Master und Out nach dem Zusammenführen laufen und bei jeder Teilung gleich lang sind. Ergebnisse unter Gerätelauf 3 |
-| 2.11 Kettenlast im Stimmenmodell | Host-Tests grün, **am Gerät noch nicht gemessen** (`claude/mix-split-critical-path`): `audio.c` mittelt Events, FX, Master und Out der letzten Halbpuffer (`voice_fix_q4`, 16 Halbpuffer); was über den festen 15 % liegt, geht von der Stimmengrenze ab (`voice.c voice_over`, höchstens 40 Punkte). In der Volllast von Lauf 3 (41 %) bleiben den Stimmen damit 39 % statt 65 %. Mit zwei Kernen gilt die Grenze für den volleren Kern bei der besten Teilung statt für die Summe (`VOICE_CORE2` 68 %): ein Halbpuffer ist die feste Kette plus der längere der beiden Renderpfade. 8 AIR-PAD-Töne klingen als 6 statt 7 (die siebte nahm das Gerät in Lauf 2 und 3 weg: `voices_shed` 1), GLASS BELL weiter 8. Host-Test `voice_budget_test`: mit Kette 3 PRTCL- und 5 WSHAPE-Stimmen, mit zwei Kernen 4 AIR-PAD-Stimmen, keine weggenommen; ohne die Änderung nimmt der Schutz je 3 weg. Erwartung für Lauf 4: `voices_shed` in der Volllast nahe 0, AIR PAD 0 |
+| 2.11 Kettenlast im Stimmenmodell | Host-Tests grün, am Gerät gemessen in Gerätelauf 4: AIR PAD wie erwartet, die Volllast unverändert (`claude/mix-split-critical-path`): `audio.c` mittelt Events, FX, Master und Out der letzten Halbpuffer (`voice_fix_q4`, 16 Halbpuffer); was über den festen 15 % liegt, geht von der Stimmengrenze ab (`voice.c voice_over`, höchstens 40 Punkte). In der Volllast von Lauf 3 (41 %) bleiben den Stimmen damit 39 % statt 65 %. Mit zwei Kernen gilt die Grenze für den volleren Kern bei der besten Teilung statt für die Summe (`VOICE_CORE2` 68 %): ein Halbpuffer ist die feste Kette plus der längere der beiden Renderpfade. 8 AIR-PAD-Töne klingen als 6 statt 7 (die siebte nahm das Gerät in Lauf 2 und 3 weg: `voices_shed` 1), GLASS BELL weiter 8. Host-Test `voice_budget_test`: mit Kette 3 PRTCL- und 5 WSHAPE-Stimmen, mit zwei Kernen 4 AIR-PAD-Stimmen, keine weggenommen; ohne die Änderung nimmt der Schutz je 3 weg. Die Erwartung für Lauf 4 (`voices_shed` in der Volllast nahe 0) traf nicht ein, siehe unten |
 
 ## Gerätelauf 2 mit Phase 2.8 (2026-12-13)
 
@@ -350,3 +350,42 @@ Unverändert, wie erwartet: die Teilung je Stimme (2.8b) bestimmt diese Szene, n
 Die Berichte und WAVs liegen lokal in `devtest-results/20261213-175529-mix-split-74041f38/`; `auswertung.md`
 enthält die Wertepaare und die unbearbeiteten `results.md`-Blöcke. Die Aufnahmen entstanden ohne
 Host-Referenzrender. Die übrigen sieben Presets und die FPU-Sonde wurden in diesem Lauf nicht wiederholt.
+
+## Gerätelauf 4 mit der Kettenlast im Stimmenmodell (2026-12-13)
+
+Derselbe FM-1, 2ND CORE ON, dieselben fünf Durchgänge wie Lauf 3, dieselbe FX-Kette am Gerät. Installiert war
+`jan3000-voice-chain-58cbb42-e2345a7c.fwsc` (`FM-1_953`, App-Image 581 096 B, Commit `58cbb42`). Die Wertepaare
+zeigen Lauf 3 (`mix_split()`-Fix allein) → Lauf 4.
+
+| Durchgang | INFO CPU | `audio_late` | `voices_shed` | `audio_max_us` | `wait` max % |
+| --- | --- | --- | --- | --- | --- |
+| Projekt A, ohne USB-Audio | 62+21 → 57+18 | 2 → 0 | 2 → 1 | 2 729 → 2 668 | 12 → 12 |
+| Volllast, USB-Audio 44,1 kHz | 72+32 → 76+35 | 1 864 → 2 766 | 4 116 → 4 590 | 3 616 → 3 728 | 29 → 31 |
+| Volllast, ohne USB-Audio | 77+37 → 75+34 | 1 634 → 2 053 | 4 901 → 4 574 | 3 616 → 3 840 | 29 → 30 |
+| AIR PAD, USB-Audio | 67+52 → 72+53 | 0 → 0 | 1 → 0 | – | 11 → 1 |
+| AIR PAD, ohne USB-Audio | 66+52 → 71+53 | 0 → 0 | 1 → 0 | – | – → 1 |
+
+**AIR PAD.** Die Grenze je Kern greift: 8 Töne klingen als 6, der Schutz nimmt keine Stimme mehr weg, `p1` über
+beide Kerne 113–116 % Spitze statt 130–132 %, `parts` auf CPU0 weiter 68–69 %.
+
+**Projekt A.** Kein verspäteter Halbpuffer mehr, der längste Halbpuffer 2 668 µs (92 %).
+
+**Volllast.** Keine Wirkung: `voices_shed` bleibt bei rund 4 600, `audio_late` liegt mit 2 766 und 2 053 über
+Lauf 3 (die Streuung zwischen zwei Läufen desselben Stands war am 12. Dezember größer: 3 626 und 10 038). `prof`
+ist praktisch gleich: ev 186 / fx 821 / master 177 / out 32 µs im Mittel (zusammen 42 % eines Halbpuffers), `parts`
+978 µs, `wait` 131 µs; p1 / p2 / p3 / p4 im Mittel 532 / 790 / 406 / 121 µs. Der Grund steht in den Zählern:
+`voices_given_up` stieg um 4 595, `voices_shed` um 4 590, das Modell hat also in fünf Minuten nur fünfmal eine
+Stimme gestohlen, alles andere nahm der Schutz. Die Szene hat wenige Stimmen (SWARM mit ARP, eine PRTCL-Linie,
+ein langer GRAIN-Ton, das VDRUM-Kit); ihre Summe im Modell bleibt auch unter der gesenkten Grenze, und je Part ist
+der tiefste gehaltene Ton ohnehin geschützt. Die Last kommt hier aus den Kosten je Part, die das Modell nicht
+kennt: der eine GRAIN-Ton kostet gemessen 14 % im Mittel und 28 % Spitze (`VOICE_PM` rechnet 1,2 %), das VDRUM-Kit
+bis 29 %. Mit 42 % fester Kette bleibt für den volleren Kern 38 %, die Parts brauchen im Mittel 64 % zusammen.
+
+Was daraus folgt: in der Volllast ist nicht die Stimmenaufnahme der Hebel, sondern die Kette (billiger, oder ein
+Teil davon auf CPU1, wo 65 % frei sind). Die Zahlen der Integer-Engines in `VOICE_PM` (aus `ENG_VCOST` skaliert,
+nie am Gerät gemessen) sind für GRAIN um eine Größenordnung zu niedrig. Ob `voice_over` am Gerät den erwarteten
+Wert hat, zeigt die Konsole nicht (kein Feld für `voice_fix_q4`): belegt ist die Kettenlast im Modell nur durch
+den Host-Test.
+
+Die Berichte liegen lokal in `devtest-results/20261213-211820-voice-chain-58cbb42/`. Alle fünf Durchgänge meldeten
+`no crash record`.
