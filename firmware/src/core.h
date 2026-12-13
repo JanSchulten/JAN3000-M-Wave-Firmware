@@ -213,6 +213,9 @@ typedef struct {                 /* per-voice control-rate modulation, computed 
     int32_t shape;               /* 0..127 << 8 */
     int32_t envq15;              /* env value (for engines that use it as a mod source) */
     int32_t fine;                /* the residual below 1/16 semitone in inc: unison detune, TUNE, bend (1/4096) */
+    uint32_t sc;                 /* the scratch the render may use (plaits_voice.c PLV): the core's, 0 or 1, as a part's
+                                  * voices render on both at once (fx.c c1_voices, the audio plan's 2.8b). A word: a byte
+                                  * may alias the models' float stores, and the compiler reloads it in their loops */
 } vmod_t;
 
 typedef struct {
@@ -243,6 +246,10 @@ typedef struct {                 /* an engine (engines.c ENGINES[]; the eng_*.c 
                                   * no phases over a retrigger, spreads none for UNISON, renders at SUS 0 */
     uint8_t keep;                /* bit k: s[k] is kept when a sounding voice is retriggered (filters) */
     uint8_t oneshot;             /* 1 = hits (DRUM): always POLY, no glide; amp ends its voices (eng_drum.c) */
+    uint8_t vsplit;              /* 1 = its voices may render on both cores at once (fx.c mix_split, c1_voices): a
+                                  * render touches its voice's state and the core's scratch (vmod_t.sc) only, nothing of
+                                  * the part's (WSHAPE, HRMNC; not PRTCL and SWARM, which draw a part's random numbers
+                                  * a voice, nor WTABLE, whose voices fill the part's wave cache) */
     void (*note_on)(struct track *t, voice_t *v);
     void (*render)(struct track *t, voice_t *v, int32_t *out, uint32_t n, const vmod_t *m);
     /* optional (0 = none): the voice amplitude instead of the ADSR curve, once per control tick;

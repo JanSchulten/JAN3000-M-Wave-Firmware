@@ -27,7 +27,7 @@ FM1_FPU __attribute__((noinline)) static void har_model(const track_t *t, voice_
                                                         const vmod_t *m)
 {
     plv_par_t q;
-    plv_buf_t *w = PLV(t);
+    plv_buf_t *w = PLV(m);
     plv_params(t, m, &q);
     if (v->s[4]) {
         pad_start(s, plv_phase(v), q.f0);
@@ -69,4 +69,5 @@ static const engine_t ENG_HARMON = {
     .knob = {P_E0, P_E1, P_E2, P_E4},                 /* HOME: HARM TIMB MORPH, as the Grind's three, and CUT */
     .keep = 0x17,                                     /* the filter, the DC blocker; the start flag (a running 0) */
     .mem = sizeof(har_mem_t),
+    .vsplit = 1,                                      /* a voice touches its own state and the core's scratch only */
 };

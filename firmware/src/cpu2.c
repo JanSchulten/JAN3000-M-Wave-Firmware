@@ -52,6 +52,7 @@ static void c1_boot(void)
     if (fm1_cpu1_run(c1_fpu_job, 0) && !fm1_cpu1_wait()) {
         fm1_cpu1_sync();
         c1_fpu_ok = c1_fpu_res == 1u;
+        voice_two = c1_fpu_ok;                  /* the voices' budget is both cores' (voice.c: the Plaits parts split) */
     }
 }
 static void c1_poll(void)
@@ -61,6 +62,7 @@ static void c1_poll(void)
     if (!n || told)
         return;
     told = 1;
+    voice_two = 0;                              /* one core's budget again (the halves in between: the shedding) */
     c1_tell(n);
 }
 #endif

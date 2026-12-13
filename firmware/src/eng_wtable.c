@@ -33,7 +33,7 @@ FM1_FPU __attribute__((noinline)) static void wtb_model(const track_t *t, voice_
 {
     plv_par_t q;
     pwt_par_t w;
-    plv_buf_t *pb = PLV(t);
+    plv_buf_t *pb = PLV(m);
     plv_params(t, m, &q);
     w.timbre = q.timb;
     w.morph = q.morph;

@@ -42,7 +42,7 @@ FM1_FPU __attribute__((noinline)) static void prt_model(const track_t *t, voice_
 {
     plv_par_t q;
     ppa_par_t pq;
-    plv_buf_t *w = PLV(t);
+    plv_buf_t *w = PLV(m);
     plv_params(t, m, &q);
     if (v->s[4]) {
         ppa_init(s);

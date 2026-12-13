@@ -19,6 +19,8 @@
 #ifdef DUALCORE_BREAK
 #define C1_PI(t) 0u                                 /* (dualcore_test.c: the parts' copies put back into one; the
                                                      * second core's output must then differ, or the check proves nothing) */
+#define C1_SC(sc) 0u                                /* .. and the cores' Plaits scratch (plaits_voice.c PLV), the
+                                                     * part's until the audio plan's 2.8b: SWARM and PRTCL share it then */
 #endif
 #define main hostsim_main
 #include "hostsim.c"
@@ -233,6 +235,17 @@ int main(int argc, char **argv)
     check(msg, one.tail_peak <= LIM_TAIL && one.tail_dc <= LIM_TAIL_DC && one.tail_dc >= -LIM_TAIL_DC);
     printf("worstcase: cost %.0f ns a sample on this host (%u s of the scene; a figure, not a check)\n", one.ns, secs);
     ok2 = render_fork(1, &two);
+#ifdef DUALCORE_BREAK
+    {   /* the mutation (C1_PI, C1_SC above) corrupts only where the two threads overlap on what they now share, and
+         * one scene is one chance (dualcore_test has 39 scenes for the same proof): up to five two-core renders, the
+         * first that differs is the proof; five alike and the check below passes, which the suite reads as unseen */
+        int tries;
+        for (tries = 1; tries < 5 && ok2 && one.hash == two.hash; tries++)
+            ok2 = render_fork(1, &two);
+        printf("worstcase: the parts' copies put back into one: %d two-core render(s) until one differs (must differ)\n",
+               tries);
+    }
+#endif
     check("the scene renders with a thread as the second core, every split of the parts in turn", ok2);
     snprintf(msg, sizeof msg, "the second core's output is bit for bit one core's (%016llx)", (unsigned long long)one.hash);
     check(msg, ok1 && ok2 && one.hash == two.hash);

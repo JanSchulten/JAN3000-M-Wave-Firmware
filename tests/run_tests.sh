@@ -353,6 +353,11 @@
 # BUDGET (tests/budget_test.c, M-Vave-OP1): the shared voice budget (src/voice.c voice_space): NVOICE at a full load
 #                   (the host's), one voice past NVOICE a half while the last half's load is under VOICE_ADMIT, up to
 #                   every part's NVOICE, none at the line; four chords in one half: one past NVOICE, the rest taken.
+# VOICE BUDGET (tests/voice_budget_test.c, M-Vave-OP1, audio plan 2.8c): admission by the cost model (src/voice.c
+#                   VOICE_PM, VOICE_LIMIT) through the real audio ISR with a clock that reads what the model says the
+#                   voices cost on the unit: 8 HRMNC AIR PAD notes at once sound as 3 (the bass and the newest kept),
+#                   DRAWBARS 6, PRTCL / WTABLE 5, SWARM 6, WSHAPE / VDRUM / ANALOG / LOFI all 8, none shed by
+#                   audio.c's rule in the first second; four expensive parts at random stay within the model.
 # SWARM (tests/swarm_test.c, M-Vave-OP1): the Plaits swarm engine (src/eng_swarm.c around src/plaits_swarm.c): presets
 #                   and corners bounded without DC, in tune, a note's burst, Plaits' level through the limiter, a part
 #                   from rest alike, switches; demos in build/swarm_demo/.
@@ -754,6 +759,9 @@ if [ -f build/gen/felucca_tables.h ]; then
     run "WTABLE: presets sound without DC, bounded, in tune, MONO / UNISON, SHP, the wave cache, switches, demos" "$OUT/wtable_test" build/wtable_demo
     $CC -O2 $HW -Ibuild/gen -Ifirmware/src -o "$OUT/budget_test" tests/budget_test.c -lm
     run "BUDGET: NVOICE at a full load; past it one voice a half while the CPU has room; chords at once not past it" "$OUT/budget_test"
+    $CC $HW -Ibuild/gen -Ifirmware/src -o "$OUT/voice_budget_test" tests/voice_budget_test.c -lm
+    run "VOICE BUDGET (audio plan 2.8c): a chord past the cost model steals instead of being shed: 8 AIR PAD notes sound as 3 (the bass and the newest), the other engines' counts, none shed in the first second, four expensive parts at random within the model" \
+        "$OUT/voice_budget_test"
     $CC -O2 $HW -Ibuild/gen -Ifirmware/src -o "$OUT/swarm_test" tests/swarm_test.c -lm
     mkdir -p build/swarm_demo
     run "SWARM: presets and corners bounded, no DC, in tune, a note's burst, Plaits' level, switches, demos" "$OUT/swarm_test" build/swarm_demo

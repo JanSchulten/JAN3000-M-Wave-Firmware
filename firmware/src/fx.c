@@ -1011,6 +1011,8 @@ typedef struct {
     uint8_t shl;
     uint8_t used;                                       /* a part added into the sums (M-Vave-OP1: mix_block clears
                                                          * them before the next block only when something did) */
+    uint8_t vnr;                                        /* the second core's: the voices of a split part it rendered
+                                                         * into b (c1_voices, the audio plan's 2.8b) */
 } mixsum_t;
 static mixsum_t mx[2] __attribute__((section(".pool")));
 #define mix_l (mx[0].l)
@@ -1024,12 +1026,17 @@ static mixsum_t mx[2] __attribute__((section(".pool")));
 #define SM_DECL , mixsum_t *sm                          /* mix_part, mix_spread, shimmer_send: the sums they add into */
 #define SM_ARG(x) , (x)
 #define SM(f) (sm->f)
+#define VX_DECL , uint32_t vx                           /* mix_part: the part's voices on the second core (bits 0..7,
+                                                         * c1_voices) and bit 8, its prelude ran (mix_part_begin) */
+#define VX_ARG(x) , (x)
 #else
 /* one core: the arrays of before, the same code (SM(l) = mix_l, ...; send_c .. mix_r are declared below) */
 static int32_t part_buf[CTL];                            /* a part's block (mix_part); the fade of a model change */
 static uint8_t mix_used;                                 /* (as mixsum_t's) */
 #define SM_DECL
 #define SM_ARG(x)
+#define VX_DECL
+#define VX_ARG(x)
 #define SM(f) SM1_##f
 #define SM1_l mix_l
 #define SM1_r mix_r
@@ -1572,18 +1579,37 @@ static const uint16_t ENG_VCOST[NENGINES] = {
 };
 #endif
 
+/* a part's prelude: what runs once a block before its voices, on this core (the matrix's per-block values into t->p,
+ * mod.c; SPREAD this block; voice.c track_render_begin). mix_part's, unless the part's voices go to both cores: then
+ * before the job is handed over (mix_parts2: the second core reads what it wrote) */
+static void mix_part_begin(track_t *t)
+{
+    mod_begin(t);
+    T_SPREAD(t) = t->p[P_SPRD] > 0 && (trk_vmode(t) == V_POLY || trk_vmode(t) == V_UNISON);   /* (SPREAD, mix_spread) */
+    track_render_begin(t);
+}
+#if FELUCCA_CPU2
+static uint32_t c1_voices_join(track_t *t, int32_t *b, uint32_t n, uint32_t vm);   /* (below) */
+#endif
 /* one synth part into the dry mix and the sends of sm (mx[0]; mx[1] on the second core); a part with no voice sounding
- * costs the LFO tick and a cleared buffer only (after the DRIVE tail has run out) */
-static void mix_part(track_t *t, uint32_t n SM_DECL)
+ * costs the LFO tick and a cleared buffer only (after the DRIVE tail has run out). vx: the part's voices the second
+ * core renders meanwhile (c1_voices): this core renders the others, adds its buffer in, and the part goes on as one */
+static void mix_part(track_t *t, uint32_t n SM_DECL VX_DECL)
 {
     int32_t *b = SM(b);
     uint32_t i, k = trk_index(t), nr;
     mixg_t *g = &mixg[k % NTRK];
-    mod_begin(t);                                       /* the matrix's per-block values into t->p (mod.c) */
-    T_SPREAD(t) = t->p[P_SPRD] > 0 && (trk_vmode(t) == V_POLY || trk_vmode(t) == V_UNISON);   /* (SPREAD, mix_spread) */
-    nr = track_render(t, b, n);
 #if FELUCCA_CPU2
+    if (!(vx & 0x100u))
+        mix_part_begin(t);
+    nr = track_render_voices(t, b, n, ~vx & 0xFFu, (uint32_t)(sm - mx));
+    if (vx & 0xFFu)
+        nr += c1_voices_join(t, b, n, vx & 0xFFu);
+    nr = track_render_end(t, b, n, nr);
     t->nr = (uint8_t)nr;                                /* (the split's fallback, part_ticks) */
+#else
+    mix_part_begin(t);
+    nr = track_render_end(t, b, n, track_render_voices(t, b, n, 0xFFu, 0));
 #endif
     if (nr)
         t->tail = 16;                                   /* blocks of DRIVE / EQ state to run out after the last voice */
@@ -1713,15 +1739,55 @@ static __attribute__((noinline)) void perf_master(int32_t *out, uint32_t n)
 #endif
 static uint32_t c1_blocks;                              /* blocks the second core took parts of (console, INFO) */
 
-static void c1_parts(uint32_t arg)                      /* arg: the parts (bit k = part k) | n << 8 */
+/* ---- a part's voices on both cores (the audio plan's 2.8b, docs/DUALCORE_PLAN.md step 7): a single part with eight
+ * expensive voices is the case the split by parts cannot help (the run of 2026-12-12: 8 HRMNC AIR PAD voices 156 % of
+ * a half, the second core at 0 %). So a block's job may carry, besides whole parts, the voices of a mask of one part:
+ * the second core renders them into its b (c1_voices, after its whole parts, which use b as scratch), this core renders
+ * the part's other voices into its own b, waits, adds the two (integer sums: the same bits as one core's, whatever the
+ * order) and goes on with the part once (SPREAD's sum, the engine's post, DRIVE, EQ, the sends: mix_part). What the
+ * two halves share is read only: the part's terms of the block (voice.c vblk, written by the prelude on this core
+ * before the job is handed over, protocol step 1 of hal/fm1_cpu1.h), its values (mod_begin before the job, mod_end
+ * after), the tables; each voice writes its own state and the core's scratch (vmod_t.sc: plaits_voice.c PLV). Only
+ * engines whose voices touch nothing of the part's may split (engine_t.vsplit: WSHAPE, HRMNC), never a SPREAD part
+ * (its left voices share a buffer), and only with the second core's FPU right (C1_FPU). The job's argument: the parts'
+ * mask (bits 0..3), n (8..13), the split part (14..15) and its voices for the second core (16..23); the mailbox's
+ * protocol is as it was, one job a block */
+#define C1_ARG(m, n, k, vm) ((m) | (n) << 8 | (k) << 14 | (vm) << 16)
+static void c1_voices(uint32_t k, uint32_t vm, uint32_t n)   /* on the second core: the voices vm of part k into mx[1].b */
 {
-    uint32_t i, n = arg >> 8;
+    mx[1].vnr = (uint8_t)track_render_voices(&trk[k], mx[1].b, n, vm, 1);
+}
+static void c1_parts(uint32_t arg)                      /* arg: C1_ARG */
+{
+    uint32_t i, n = arg >> 8 & 63u, vm = arg >> 16 & 255u;
     mixsum_t *sm = &mx[1];
     for (i = 0; i < n; i++)
         sm->l[i] = sm->r[i] = sm->c[i] = sm->d[i] = sm->v[i] = sm->sh[i] = 0;
     for (i = 0; i < NPART; i++)
         if (arg >> i & 1u)
-            AP_PART(ap_part_c1[i], mix_part(&trk[i], n, sm));
+            AP_PART(ap_part_c1[i], mix_part(&trk[i], n, sm, 0));
+    if (vm)
+        AP_PART(ap_part_c1[arg >> 14 & 3u], c1_voices(arg >> 14 & 3u, vm, n));
+}
+/* this core, the split part's own voices rendered into b: the second core's added in (its ticks waited for go to the
+ * wait, not the part: ap_vwait, mix_parts2); returns the voices it rendered. It stopped answering: its voices here */
+static uint32_t ap_vwait;
+static __attribute__((noinline)) uint32_t c1_voices_join(track_t *t, int32_t *b, uint32_t n, uint32_t vm)
+{
+    uint32_t i, t0 = AP_TICKS();
+    if (C1_WAIT())
+        c1_voices(trk_index(t) % NPART, vm, n);
+    ap_vwait = AP_TICKS() - t0;
+    for (i = 0; i < n; i++)
+        b[i] += mx[1].b[i];
+    return mx[1].vnr;
+}
+/* whether part k's voices may go to both cores this block (the engine, SPREAD, the FPU) */
+static uint32_t mix_vsplit_ok(uint32_t k)
+{
+    const track_t *t = &trk[k];
+    return ENGINES[t->engine]->vsplit && C1_FPU() &&
+           !(t->p[P_SPRD] > 0 && (trk_vmode(t) == V_POLY || trk_vmode(t) == V_UNISON));
 }
 
 /* the parts that compute on the FPU: the Plaits engines and ACID (ENGINES[] 17..22, core.h FM1_FPU) and a part whose
@@ -1741,12 +1807,13 @@ static __attribute__((noinline)) uint32_t mix_fpu_parts(void)
  * cleared buffer and the LFO tick), the estimate: its voices now x ENG_VCOST, 5/2 ticks a unit (a WSHAPE voice 450 =
  * 1 125 ticks, 6.5 % of a block, the first run's 6.3 %), and 150 for the DRIVE, EQ and sends while it sounds or its
  * tail runs. The voices are counted after events_block (the chord struck this block is in the count) */
-static uint32_t part_ticks(uint32_t k)
+static uint32_t part_ticks(uint32_t k, uint32_t *nv)   /* *nv: its voices sounding */
 {
     const track_t *t = &trk[k];
     uint32_t c = ap_part_last(k), n = 0, i;
     for (i = 0; i < NVOICE; i++)
         n += t->v[i].active;
+    *nv = n;
     if (c && (t->nr || !n))
         return c;
     return n * ENG_VCOST[eng_idx(t->engine)] * 5u / 2u + (n || t->tail ? 150u : 0u);
@@ -1757,19 +1824,28 @@ static uint32_t part_ticks(uint32_t k)
  * adds, ~4 us; the second core's load its parts alone); none when a split saves less than that. With nothing of its
  * own this core and the mask's complement weigh the same, so the heavier side goes over and the lighter one stays with
  * the hand-over (the first of two masks that tie wins: a strict <); all four may go over (15) when this core's own
- * load outweighs them, never on the host (fixb 0) */
+ * load outweighs them, never on the host (fixb 0). Then the voices (2.8b): the dearest part that may split (mix_vsplit_ok,
+ * two voices at least) at its cost a voice (its ticks over its voices sounding) against every mask of the other parts:
+ * v of its voices on the second core where the busier core comes out lower still; the hand-over counts once, the job
+ * carries both. Returns C1_ARG without n (the parts' mask, the split part, its voices for the second core: the first v
+ * sounding) */
 #define C1_HAND 100u
 static uint32_t mix_split(void)
 {
     uint32_t m, i, best = 0, all, lo, fix = ap.fixb, keep = C1_FPU() ? 0u : mix_fpu_parts();
+    uint32_t nv[NPART], k = NPART, ck = 0, bv = 0, vm = 0;
     uint32_t a[1u << NPART];                            /* every set's cost: a[m] = a[m less its top part] + that part's
                                                          * (15 adds; before, the four parts tested and summed for each of
                                                          * the 14 masks a block) */
     a[0] = 0;
     for (i = 0; i < NPART; i++) {
-        uint32_t c = part_ticks(i);
+        uint32_t c = part_ticks(i, &nv[i]);
         for (m = 0; m < 1u << i; m++)
             a[m | 1u << i] = a[m] + c;
+        if (c > ck && nv[i] >= 2u && !(keep >> i & 1u) && mix_vsplit_ok(i)) {
+            ck = c;
+            k = i;
+        }
     }
     all = a[(1u << NPART) - 1u];
     lo = fix + all;
@@ -1782,6 +1858,34 @@ static uint32_t mix_split(void)
         if (w < lo) {
             lo = w;
             best = m;
+        }
+    }
+    if (k < NPART) {
+        uint32_t cv = ck / nv[k], v;                    /* a voice's ticks (the one divide a block) */
+        for (m = 0; m < 1u << NPART; m++) {
+            uint32_t c0, c1;
+            if ((m & keep) || (m >> k & 1u))
+                continue;
+            c0 = fix + (all - a[m]) + C1_HAND;          /* this core with the split part whole .. */
+            c1 = a[m];
+            for (v = 1; v < nv[k]; v++) {               /* .. v of its voices moved over, while the busier core falls */
+                uint32_t w0 = c0 - v * cv, w1 = c1 + v * cv, w = w0 > w1 ? w0 : w1;
+                if (w >= lo && w1 >= w0)
+                    break;
+                if (w < lo) {
+                    lo = w;
+                    best = m;
+                    bv = v;
+                }
+            }
+        }
+        if (bv) {
+            for (i = 0; i < NVOICE && bv; i++)
+                if (trk[k].v[i].active) {
+                    vm |= 1u << i;
+                    bv--;
+                }
+            return best | k << 14 | vm << 16;
         }
     }
     return best;
@@ -1803,21 +1907,41 @@ static __attribute__((noinline)) void c1_add(uint32_t n)
     }
 }
 
-/* the parts of a block: those of the split (mix_split) on the second core, the others here, then its sums added */
+/* the parts of a block: those of the split (mix_split) on the second core, the others here, then its sums added; a
+ * split part's voices on both (c1_voices): its prelude before the job, the part itself last here, its join inside
+ * mix_part (the second core's whole parts are done by then too: one job) */
 static __attribute__((noinline)) void mix_parts2(uint32_t n)
 {
-    uint32_t i, m = C1_SPLIT() & ((1u << NPART) - 1u);
-    if (m && !C1_RUN(c1_parts, m | n << 8))
-        m = 0;
-    c1_blocks += m != 0;
+    uint32_t i, d = C1_SPLIT(), m = d & ((1u << NPART) - 1u), k = d >> 14 & 3u, vm = d >> 16 & 255u, vx = 0;
+    if (vm && !(m >> k & 1u) && mix_vsplit_ok(k)) {
+        mix_part_begin(&trk[k]);                        /* (protocol step 1: the job reads what it wrote) */
+        vx = 0x100u;
+    } else
+        vm = 0;
+    if ((m | vm) && !C1_RUN(c1_parts, C1_ARG(m, n, k, vm)))
+        m = vm = 0;
+    c1_blocks += (m | vm) != 0;
+    vx |= vm;
     for (i = 0; i < NPART; i++)
-        if (!(m >> i & 1u))
-            AP_PART(ap_part_c0[i], mix_part(&trk[i], n, &mx[0]));
+        if (!(m >> i & 1u) && !(vx && i == k))
+            AP_PART(ap_part_c0[i], mix_part(&trk[i], n, &mx[0], 0));
+    if (vx) {                                           /* the split part last (its join waits for the whole job) */
+        ap_vwait = 0;
+        AP_PART(ap_part_c0[k], mix_part(&trk[k], n, &mx[0], vx));
+        ap_part_c0[k] -= ap_vwait;
+        ap.half[AP_WAIT] += ap_vwait;
+        ap.t += ap_vwait;                               /* (not the parts' stage) */
+        if (vm) {                                       /* the part's ticks: both cores' (the next split's measure of
+                                                         * the whole part); the second core's share into its load */
+            ap_part_c0[k] += ap_part_c1[k];
+            ap.c1_half += ap_part_c1[k];
+        }
+    }
     if (m) {
         AP_MARK(AP_PARTS);
         if (C1_WAIT()) {                                /* it stopped answering (held from now on): its parts here */
             AP_MARK(AP_WAIT);
-            c1_parts(m | n << 8);
+            c1_parts(C1_ARG(m, n, 0u, 0u));
         } else
             AP_MARK(AP_WAIT);
         c1_add(n);
@@ -1875,7 +1999,7 @@ static void mix_block(int32_t *out, uint32_t n)
 #endif
     {
         for (i = 0; i < NPART; i++) {
-            AP_PART(ap_part_c0[i], mix_part(&trk[i], n SM_ARG(&mx[0])));
+            AP_PART(ap_part_c0[i], mix_part(&trk[i], n SM_ARG(&mx[0]) VX_ARG(0)));
 #ifdef FX_PART_TAP
             FX_PART_TAP(i, n);                          /* (M-Vave-OP1, web/bounce: each part's share of mix_l / mix_r;
                                                          * one core) */

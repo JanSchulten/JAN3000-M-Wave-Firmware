@@ -144,17 +144,96 @@ static uint32_t voices_busy(void)                       /* sounding voices of al
     return n;
 }
 
-/* M-Vave-OP1: as many voices as the CPU allows. NVOICE sound at once always; one more (up to every part's NVOICE)
- * while the last half buffer's load (audio.c, the render and TIMER5 nested in it) was under VOICE_ADMIT, one a half
- * at the most, so the next half measures it before another comes (a chord on four parts at once: the ninth voice
- * now, the rest taken as before). audio.c's shedding (85 % twice) stays the guard. Before the first half, and on the
+/* M-Vave-OP1 (the audio plan's 2.8c): what a voice costs, in tenths of a percent of a half buffer (2.9 ms), ENGINES[]
+ * order, a retired number 0. From the device run of 2026-12-12 (docs/MESSLAUF_1.md: 8 notes held 10 s a preset, the
+ * FX chain off, 2ND CORE ON; the worst half's `parts` over the voices): a HRMNC voice with OUT and AUX 0.56 ms = 19.5 %
+ * (AIR PAD at AUX 30: 156 % over 8), OUT alone 17 (BRIGHT LEAD, one voice, 29 % with the mix's rest), AUX alone 10.6
+ * (DRAWBARS at AUX 127: 85 % over 8; plaits_voice.c plv_params derives which outputs the model computes from AUX),
+ * PRTCL and WTABLE 12 (96 % over 8), SWARM 10.6 (85 %), WSHAPE 6.7 (54 %), a VDRUM lane 3.3 (26 %); ACID's one voice
+ * and the integer engines scaled from ENG_VCOST (fx.c) against WSHAPE's 450 = 6.7 %. The same figures are in
+ * hardware.md (the FPU) */
+static const uint8_t VOICE_PM[NENGINES] = {
+    22,                 /* 0 ANALOG */
+    0, 0,               /* 1 DIGITAL, 2 PHASE (retired) */
+    10,                 /* 3 LOFI */
+    12,                 /* 4 SAMPLE */
+    0, 0,               /* 5 VOICE, 6 TRIO (retired) */
+    21,                 /* 7 WHEEL */
+    12,                 /* 8 GRAIN */
+    22,                 /* 9 PHYS */
+    17,                 /* 10 DRUM */
+    21,                 /* 11 NOISE */
+    22,                 /* 12 FM6 */
+    0,                  /* 13 SLICE (retired) */
+    25,                 /* 14 ANALOG2 */
+    33,                 /* 15 VDRUM (a lane) */
+    0,                  /* 16 DBOX (retired) */
+    67,                 /* 17 WSHAPE */
+    195,                /* 18 HRMNC with OUT and AUX (voice_pm: OUT alone 170, AUX alone 106) */
+    120,                /* 19 PRTCL */
+    120,                /* 20 WTABLE */
+    106,                /* 21 SWARM */
+    60,                 /* 22 ACID */
+};
+static uint32_t voice_pm(const track_t *t)      /* a voice of part t (the engine it renders; HRMNC by AUX) */
+{
+    uint32_t e = eng_idx(t->engine);
+    if (e == ENGI_HARMON)
+        return !t->p[P_E3] ? 170u : t->p[P_E3] >= 127 ? 106u : 195u;
+    return VOICE_PM[e];
+}
+/* the voices may cost 80 % of a half less a fixed share for the events, the master and out (the run: ev 8 %, master 5,
+ * out 9 with the USB tap running, 2 to 3 without): 65 %. The FX chain is not in the model (its cost varies with the
+ * types and the sends, 26 % in the run's full load): audio.c's shedding (85 % twice in a row) stays the guard behind
+ * it. With the second core rendering (voice_two: cpu2.c sets it once the core is up with its FPU right, clears it when
+ * the core retires; the tests set it) the voices have its 80 % less the hand-over (5 %) as well: 140 % in all, where a
+ * part whose voices cannot be split (engine_t.vsplit 0: it goes to a core whole) may take one core's 65 % at most.
+ * Eight AIR PAD notes are then 7 (136.5 %: four on the second core at 78 %, three here at 58.5 + the fixed 15 %; the
+ * eighth would be 78 and 93 %) */
+#define VOICE_LIMIT 650u
+#define VOICE_LIMIT2 1400u
+static uint8_t voice_two;                       /* the second core renders: the two-core limit */
+
+/* M-Vave-OP1: as many voices as the CPU allows. First the cost model (2.8c): a new voice starts without taking one only
+ * while the voices sounding (the fading ones aside; those started this half are among them) and the new one are within
+ * VOICE_LIMIT, so a chord that would not fit the half steals as a ninth note always did (voice_alloc: the oldest held
+ * note goes, never the bass) instead of being admitted and shed held two halves later (the run: 8 AIR PAD notes at 156 %,
+ * 6 of them shed, the chord thinning 6 ms after it was struck; now 3 sound from the start). A part whose voices are all
+ * its basses is over the model with nothing to take: then the note is admitted over it (voice_room, hard) and the
+ * shedding guards. Deterministic on the unit and the host alike (nothing measured goes in). Then the live load: NVOICE
+ * sound at once always; one more (up to every part's NVOICE) while the last half buffer's load (audio.c, the render and
+ * TIMER5 nested in it) was under VOICE_ADMIT, one a half at the most, so the next half measures it before another comes
+ * (a chord on four parts at once: the ninth voice now, the rest taken as before). Before the first half, and on the
  * host (no audio.c), the load reads full: the budget is NVOICE, as Felucca's */
 #define VOICE_ADMIT (75u * 256u / 100u)         /* the load under which a voice past NVOICE may start, Q8 */
 static volatile uint8_t voice_load_q8 = 255;    /* audio.c: the last half's load, Q8 (255: full or unknown) */
 static volatile uint8_t voice_extra;            /* a voice past NVOICE started this half (audio.c clears it) */
-static int voice_space(void)                    /* a voice may start without taking one */
+/* the model's sum: the voices sounding (the fading ones aside) and a new one of part t; *busy their count (out of line:
+ * a note-on's work, not the ISR's every block). Returns 0 while it fits (VOICE_LIMIT; both cores': VOICE_LIMIT2 and a
+ * part that cannot be split within one core's), else the sum */
+static __attribute__((noinline)) uint32_t voice_sum(const track_t *t, uint32_t *busy)
 {
-    const uint32_t n = voices_busy();
+    uint32_t p, i, n = 0, pm = voice_pm(t), top = 0;
+    for (p = 0; p < NPART; p++) {
+        const uint32_t c = voice_pm(&trk[p]);
+        uint32_t s = &trk[p] == t ? c : 0u;             /* the part's own, the new voice in it */
+        for (i = 0; i < NVOICE; i++)
+            if (trk[p].v[i].active && trk[p].v[i].stage != 4u) {
+                n++;
+                s += c;
+            }
+        pm += s - (&trk[p] == t ? c : 0u);
+        if (s > top && !ENGINES[trk[p].engine]->vsplit)
+            top = s;
+    }
+    *busy = n;
+    return voice_two ? (pm > VOICE_LIMIT2 || top > VOICE_LIMIT ? pm : 0u) : pm > VOICE_LIMIT ? pm : 0u;
+}
+static int voice_space(const track_t *t)        /* a voice of part t may start without taking one */
+{
+    uint32_t n;
+    if (voice_sum(t, &n))
+        return 0;
     if (n < NVOICE)
         return 1;
     if (n >= NPART * NVOICE || voice_extra || voice_load_q8 >= VOICE_ADMIT)
@@ -215,19 +294,25 @@ static void voice_kill(voice_t *v)                      /* fade out over the nex
     voice_kills++;
 }
 
-/* the budget is full: free a voice for part t. 0 = nothing to take (soft) */
+/* the budget is full: free a voice for part t, and more while the cost model still does not fit (a cheaper voice taken
+ * for a dearer one: the voices sounding never creep over VOICE_LIMIT while there is one to take; one voice a note
+ * where the live load alone is full, as before). 0 = nothing to take (soft) */
 static int voice_room(track_t *t, int soft)
 {
     track_t *vp = 0;
-    uint32_t k;
-    if (voice_space())
+    uint32_t k, n;
+    if (voice_space(t))
         return 1;
-    k = voice_victim(t, soft, &vp);
-    if (k == NVOICE)
-        return !soft;                                   /* hard: over the budget (cannot happen: each of the
-                                                         * NPART < NVOICE parts protects one voice at most) */
-    voice_kill(&vp->v[k]);
-    return 1;
+    for (;;) {
+        k = voice_victim(t, soft, &vp);
+        if (k == NVOICE)
+            return !soft;                               /* hard: over the budget with nothing to take (every part down
+                                                         * to its bass, which the model lets through; the live load
+                                                         * alone: cannot happen, NPART < NVOICE) */
+        voice_kill(&vp->v[k]);
+        if (!voice_sum(t, &n))
+            return 1;
+    }
 }
 
 static voice_t *voice_reuse(track_t *t, voice_t *v)
@@ -259,13 +344,19 @@ static voice_t *voice_alloc(track_t *t, uint32_t note)
             return voice_reuse(t, &t->v[i]);
         nfree += !t->v[i].active;
     }
-    if (nfree && !voice_space()) {
+    if (nfree && !voice_space(t)) {                     /* (voices go until the model fits: voice_room) */
         track_t *vp = 0;
-        uint32_t k = voice_victim(t, 0, &vp);
-        if (k < np && vp == t)
-            return &t->v[k];                            /* our own: restart it in place (no click) */
-        if (k < NVOICE)
+        uint32_t k, n;
+        for (;;) {
+            k = voice_victim(t, 0, &vp);
+            if (k == NVOICE)
+                break;
+            if (k < np && vp == t)
+                return &t->v[k];                        /* our own: restart it in place (no click) */
             voice_kill(&vp->v[k]);
+            if (!voice_sum(t, &n))
+                break;
+        }
     }
     if (t->p[P_ALLOC] || t->p[P_GLIDE]) {
         for (i = 0; i < np; i++) {
@@ -721,18 +812,29 @@ static inline int32_t tune_of(int32_t cents, int32_t *fine)   /* the terms of ce
  * 0 .. 15, negated for a negative r (tests/divcache_test.c checks the 31 against the formula) */
 static const int8_t BEND_FINE[16] = {0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 12, 13};
 
-/* render one block of a part into out (cleared here); returns the voices rendered */
+/* render one block of a part into out (cleared here); returns the voices rendered. In three parts since the audio plan's
+ * 2.8b (a part's voices on both cores, fx.c mix_parts2): the prelude once a block on this core (track_render_begin: the
+ * part's per-block work and the terms every voice reads, into vblk[]), the voices (track_render_voices: those of a mask,
+ * on either core, each touching its own state, the core's scratch and the part's terms, which nothing writes meanwhile),
+ * and the end once on this core after the cores' buffers are added (track_render_end: SPREAD's sum, the engine's post,
+ * the fade's values back). track_render is the three in a row, the one-core path */
 /* Channel bend is live performance state, outside projects/presets. Q8 semitones. */
 static int32_t midi_bend_q8[NTRK], midi_bend_target[NTRK];
-static uint32_t track_render(track_t *t, int32_t *out, uint32_t n)
+typedef struct {                                        /* a part's terms of the block, for its voices on either core */
+    int32_t lfo, tune, tune_fine, bend16, bend_fine;
+    int16_t pe_new[8];                                  /* an engine switch's fade: the new engine's values, held back */
+    uint8_t fade;
+} vblk_t;
+static vblk_t vblk[NTRK] __attribute__((section(".pool")));   /* (160 B: the pool, RAM's 4 KB headroom was 16 B short) */
+static __attribute__((noinline)) void track_render_begin(track_t *t)
 {
     const engine_t *e = ENGINES[t->engine];
-    const int16_t *p = t->p;
+    vblk_t *b = &vblk[trk_index(t) % NTRK];
     uint32_t i;
     int32_t lfo = mulq15(t->lfo_val, t->lfo_fade);
-    int32_t tune_fine, tune = tune_of(song.g[G_TUNE], &tune_fine);   /* TUNE's terms (tune_c, above) */
-    int32_t bend, bend16, bend_fine, br;
+    int32_t bend, bend16, br;
     uint32_t ti = trk_index(t);
+    b->tune = tune_of(song.g[G_TUNE], &b->tune_fine);   /* TUNE's terms (tune_c, above) */
     if (ENGINES[eng_idx(t->eng_req)] == &ENG_DRUM) {
         midi_bend_q8[ti] = midi_bend_target[ti] = 0;
     } else {
@@ -744,18 +846,17 @@ static uint32_t track_render(track_t *t, int32_t *out, uint32_t n)
     bend = midi_bend_q8[ti];
     bend16 = bend >= 0 ? bend >> 4 : -((15 - bend) >> 4);   /* (bend / 16 and -((-bend + 15) / 16): positive, so shifts) */
     br = bend - bend16 * 16;                              /* -15 .. 15 */
-    bend_fine = br >= 0 ? BEND_FINE[br] : -BEND_FINE[-br];
-    uint32_t nr = 0, fade = t->xf_on && t->xf;
-    int16_t pe_new[8];
-    for (i = 0; i < n; i++)
-        out[i] = 0;
+    b->bend16 = bend16;
+    b->bend_fine = br >= 0 ? BEND_FINE[br] : -BEND_FINE[-br];
+    b->fade = (uint8_t)(t->xf_on && t->xf);
     if (MOD(t).on && MOD(t).ldep < 32767)               /* the matrix's DEPTH (mod.c) */
         lfo = mulq15(lfo, MOD(t).ldep);
+    b->lfo = lfo;
     if (T_SPREAD(t))
         spread_clear(SPREAD_BUF(t));
-    if (fade)                                           /* engine switch: the old engine, its own values */
+    if (b->fade)                                        /* engine switch: the old engine, its own values */
         for (i = 0; i < 8u; i++) {
-            pe_new[i] = t->p[P_E0 + i];
+            b->pe_new[i] = t->p[P_E0 + i];
             t->p[P_E0 + i] = t->pe_old[i];
         }
 #if FELUCCA_CPU2
@@ -766,12 +867,27 @@ static uint32_t track_render(track_t *t, int32_t *out, uint32_t n)
     esync_coef(t);                                      /* this block's envelope steps for env_tick (ENV SYNC) */
     if (e->block)                                       /* the engine's per-part work (WHEEL: bars, rotor) */
         e->block(t);
+}
+/* the voices of vmask (bit i: voice i) into out (cleared here), on the core whose scratch is sc; returns those rendered */
+static __attribute__((noinline)) uint32_t track_render_voices(track_t *t, int32_t *out, uint32_t n, uint32_t vmask,
+                                                              uint32_t sc)
+{
+    const engine_t *e = ENGINES[t->engine];
+    const int16_t *p = t->p;
+    const vblk_t *b = &vblk[trk_index(t) % NTRK];
+    const int32_t lfo = b->lfo, tune = b->tune, tune_fine = b->tune_fine, bend16 = b->bend16, bend_fine = b->bend_fine;
+    const uint32_t fade = b->fade;
+    uint32_t i, nr = 0;
+    for (i = 0; i < n; i++)
+        out[i] = 0;
     for (i = 0; i < NVOICE; i++) {
         voice_t *v = &t->v[i];
         vmod_t m;
         int32_t env, pitch;
-        if (!v->active)
+        if (!(vmask >> i & 1u) || !v->active)        /* (the mask first: a voice outside it is the other core's,
+                                                         * which may be ending it this block) */
             continue;
+        m.sc = sc;
         {
             env = env_tick(t, v);
             if (e->ownenv && v->active) {               /* the engine's envelopes (FM6): they end the voice */
@@ -822,14 +938,27 @@ static uint32_t track_render(track_t *t, int32_t *out, uint32_t n)
         e->render(t, v, T_SPREAD(t) > v->side ? SPREAD_BUF(t) : out, n, &m);   /* (SPREAD: the left ones) */
         nr++;
     }
+    return nr;
+}
+/* after the part's voices (nr of them), on this core: the part's sum out; returns the voices rendered */
+static __attribute__((noinline)) uint32_t track_render_end(track_t *t, int32_t *out, uint32_t n, uint32_t nr)
+{
+    const engine_t *e = ENGINES[t->engine];
+    const vblk_t *b = &vblk[trk_index(t) % NTRK];
+    uint32_t i;
     if (T_SPREAD(t))
         spread_sum(out, SPREAD_BUF(t));                 /* out: every voice; SPREAD_BUF: the left ones */
-    if (e->post && e->post(t, out, n, fade ? (int32_t)(32767u * (t->xf - 1u) / XF_BLOCKS) : 32767))
+    if (e->post && e->post(t, out, n, b->fade ? (int32_t)(32767u * (t->xf - 1u) / XF_BLOCKS) : 32767))
         nr += !nr;                                      /* (VDRUM's resonator rings on: the part still sounds) */
-    if (fade) {
+    if (b->fade) {
         for (i = 0; i < 8u; i++)
-            t->p[P_E0 + i] = pe_new[i];
+            t->p[P_E0 + i] = b->pe_new[i];
         t->xf--;
     }
     return nr;
+}
+static uint32_t track_render(track_t *t, int32_t *out, uint32_t n)
+{
+    track_render_begin(t);
+    return track_render_end(t, out, n, track_render_voices(t, out, n, 0xFFu, 0));
 }

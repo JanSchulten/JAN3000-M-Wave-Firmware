@@ -16,8 +16,10 @@
  *   build/host/dualcore_test          SCENE=text: only the scenes whose name holds it */
 #include "c1_host.h"
 #ifdef DUALCORE_BREAK
-#define C1_PI(t) 0u                                 /* the parts' copies put back into one (the matrix, SPREAD, the
-                                                     * Plaits engines' blocks): the test must see it */
+#define C1_PI(t) 0u                                 /* the parts' copies put back into one (the matrix, SPREAD): the
+                                                     * test must see it */
+#define C1_SC(sc) 0u                                /* .. and the cores' Plaits scratch (plaits_voice.c PLV): a voice
+                                                     * split's two halves then share it */
 #endif
 #define main hostsim_main
 #include "hostsim.c"
@@ -75,6 +77,7 @@ static uint64_t render(const scen_t *sc, int dual, const char *mask)
     host_tracks_init();
     eq_power_on();
     c1h_off = !dual;
+    voice_two = 1;                                  /* the two-core voice budget (voice.c), on the reference too */
     if (mask)
         setenv("C1_MASK", mask, 1);
     for (k = 0; k < NPART; k++) {
@@ -86,6 +89,15 @@ static uint64_t render(const scen_t *sc, int dual, const char *mask)
         uint32_t ms = f / (FS / 1000u);
         for (k = 0; k < NPART; k++) {
             uint32_t on = 100u + 330u * k, off = on + 1400u, base = 48u + 5u * k;
+            if (sc->morph == 2u && k == 0u) {       /* eight notes at once on part 0 (the two-core budget: 7 sound) */
+                if (ms == on)
+                    for (i = 0; i < 8u; i++)
+                        trk_note_on(&trk[0], base + 3u * i, 100);
+                if (ms == off)
+                    for (i = 0; i < 8u; i++)
+                        trk_note_off(&trk[0], base + 3u * i);
+                continue;
+            }
             if (ms == on || ms == on + 700u)
                 for (i = 0; i < 2u; i++)
                     trk_note_on(&trk[k], base + CH[i + (ms != on)], 90 + 10 * k);
@@ -93,7 +105,7 @@ static uint64_t render(const scen_t *sc, int dual, const char *mask)
                 for (i = 0; i < 3u; i++)
                     trk_note_off(&trk[k], base + CH[i]);
         }
-        if (sc->morph && ms == 600u)                /* PHYS: MODEL changed under a sounding note (phys_render) */
+        if (sc->morph == 1u && ms == 600u)          /* PHYS: MODEL changed under a sounding note (phys_render) */
             trk[0].p[P_E0] = (int16_t)((trk[0].p[P_E0] + 1) % PM_COUNT);
         perf_held = ms >= 1200u && ms < 1700u ? PF_BIT(PF_RTHR) | PF_BIT(PF_ETHR) : 0u;   /* THROW: perf_throw */
         perf_solo = ms >= 1900u && ms < 2200u ? 5u : 0u;   /* parts 1 and 3 muted a while: perf_mute(_sd) */
@@ -167,6 +179,7 @@ static uint32_t split_of(const uint8_t eng[NPART], const uint32_t cost[NPART], u
         ap_part_c0[k] = ap_part_c1[k] = 0, eqa.run[k] = 0, trk[k].nr = 0;
     return m;
 }
+static uint32_t vsplit_test(void);
 static uint32_t split_test(void)
 {
     static const uint8_t MIX[NPART] = {ENGI_WSHAPE, 0, 0, 0}, INT[NPART] = {0, 14, 0, 14},
@@ -243,9 +256,72 @@ static uint32_t split_test(void)
         ap_part_c0[k] = 0;
     memset(trk, 0, sizeof trk);
     host_tracks_init();
-    if (m != 2u) bad++, printf("dualcore: split: a chord struck on a silent part: its estimate counts (2), is %u   FAIL\n", m);
+    /* (HRMNC: its voices may split, 2.8b: four of the eight go over with parts 0 and 2, 12 350 - 6 072 here against
+     * 200 + 6 072 there, closer than the part whole either way) */
+    if ((m & 15u) != 5u || (m >> 14 & 3u) != 1u || (m >> 16) != 15u)
+        bad++, printf("dualcore: split: a chord struck on a silent part: its estimate counts, four of its voices over (5, part 1, voices 0..3), is %x   FAIL\n", m);
     if (!bad)
         printf("dualcore: the split from the measured ticks, core 0's own load and the estimate where nothing is measured   ok\n");
+    return bad + vsplit_test();
+}
+
+/* a part's voices on both cores (2.8b, fx.c mix_split's second half): a HRMNC part with eight voices measured at
+ * 12 000 ticks (1 500 a voice) beside three cheap parts of 300 */
+static uint32_t vsplit_of(uint32_t eng, uint32_t nvoices, uint32_t fix, uint32_t spread, uint32_t fpu)
+{
+    uint32_t k, m;
+    memset(trk, 0, sizeof trk);
+    host_tracks_init();
+    eq_power_on();
+    for (k = 0; k < NPART; k++) {
+        trk[k].engine = (uint8_t)(k ? 0u : eng);
+        trk[k].nr = (uint8_t)(k ? 1u : nvoices);
+        ap_part_c0[k] = k ? 300u : 12000u;
+        trk[k].p[P_VOICE] = V_POLY;
+    }
+    for (k = 0; k < nvoices; k++)
+        trk[0].v[k].active = 1;
+    trk[0].p[P_SPRD] = (int16_t)spread;
+    ap.fixb = fix;
+    c1h_fpu = (uint8_t)fpu;
+    m = mix_split();
+    c1h_fpu = 1;
+    ap.fixb = 0;
+    for (k = 0; k < NPART; k++)
+        ap_part_c0[k] = 0;
+    memset(trk, 0, sizeof trk);
+    host_tracks_init();
+    return m;
+}
+static uint32_t popc(uint32_t x) { uint32_t n = 0; while (x) n += x & 1u, x >>= 1; return n; }
+static uint32_t vsplit_test(void)
+{
+    uint32_t bad = 0, m;
+    /* nothing of core 0's own: four of the eight voices over with two of the cheap parts (12 900 - 600 - 6 000 + 100
+     * = 6 400 here, 6 600 there; with all three cheap parts over 6 100 against 6 900) against the part whole over
+     * (12 000) */
+    m = vsplit_of(ENGI_HARMON, 8, 0, 0, 1);
+    if ((m & 15u) != 6u || (m >> 14 & 3u) != 0u || (m >> 16) != 15u)
+        bad++, printf("dualcore: voices: 8 HRMNC voices beside three cheap parts: 4 over with two of them (6, part 0, voices 0..3), is %x   FAIL\n", m);
+    /* core 0's own 7 806 (the device's full load): seven of the eight over, the cheap parts here (7 806 + 1 500 + 900 +
+     * 100 = 10 306 against 10 500; six over with the cheap parts 10 906 against 9 900) */
+    m = vsplit_of(ENGI_HARMON, 8, 7806, 0, 1);
+    if ((m & 15u) != 0u || (m >> 14 & 3u) != 0u || popc(m >> 16) != 7u)
+        bad++, printf("dualcore: voices: .. with core 0's own 7 806: seven over, the cheap parts here (0, part 0, 7 voices), is %x   FAIL\n", m);
+    /* the voices must be ones sounding: 4 of 4 active */
+    m = vsplit_of(ENGI_HARMON, 4, 0, 0, 1);
+    if ((m >> 16) & ~15u)
+        bad++, printf("dualcore: voices: only voices sounding go over (4 active), is %x   FAIL\n", m);
+    /* not for an engine whose voices share the part's state (SWARM: its random numbers), nor a SPREAD part, nor with
+     * the second core's FPU unknown: the split by parts alone */
+    m = vsplit_of(ENGI_SWARM, 8, 0, 0, 1);
+    if (m >> 14) bad++, printf("dualcore: voices: SWARM's voices never split (its part's random numbers), is %x   FAIL\n", m);
+    m = vsplit_of(ENGI_HARMON, 8, 0, 100, 1);
+    if (m >> 14) bad++, printf("dualcore: voices: a SPREAD part's voices never split, is %x   FAIL\n", m);
+    m = vsplit_of(ENGI_HARMON, 8, 0, 0, 0);
+    if (m >> 14) bad++, printf("dualcore: voices: the second core's FPU unknown: no voice split, is %x   FAIL\n", m);
+    if (!bad)
+        printf("dualcore: a part's voices on both cores where that leaves the busier core lower; never for SWARM, SPREAD or an unknown FPU   ok\n");
     return bad;
 }
 
@@ -253,7 +329,7 @@ int main(void)
 {
     static scen_t sc[256];
     static char names[256][40];
-    static const char *const MASKS[] = {"rot", "auto", "5", "10", "3", "12", "1"};
+    static const char *const MASKS[] = {"rot", "auto", "5", "10", "3", "12", "1", "v0:170", "v1:85", "v2:255", "v3:1"};
     uint32_t n = 0, e, i, k, g, fail = 0;
     for (e = 0; e < NENGINES; e++) {                    /* every preset: four parts at a time */
         if (!eng_ok(e))                                 /* (a retired number) */
@@ -272,8 +348,10 @@ int main(void)
     sc[n++] = (scen_t){"GRAIN NOISE WSHAPE LOFI", {8, 11, ENGI_WSHAPE, 3}, {1, 2, 3, 4}, 0};
     sc[n++] = (scen_t){"WHEEL HRMNC WTABLE FM6", {7, ENGI_HARMON, ENGI_WTABLE, ENGI_FM6}, {1, 4, 3, 6}, 0};
     sc[n++] = (scen_t){"PRTCL SWARM ACID VDRUM", {ENGI_PRTCL, ENGI_SWARM, ENGI_ACID, ENGI_VDRUM}, {0, 1, 2, 0}, 0};
-    sc[n++] = (scen_t){"PHYS morph + DRUM GRAIN ANALOG2", {ENGI_PHYS, ENGI_DRUM, 8, 14}, {2, 1, 3, 5}, 1};
+    sc[n++] = (scen_t){"PHYS morph + DRUM GRAIN ANALOG2", {ENGI_PHYS, ENGI_DRUM, 8, 14}, {2, 1, 3, 5}, 1};   /* (morph 1) */
     sc[n++] = (scen_t){"SAMPLE ANALOG2 PRTCL WSHAPE", {ENGI_SAMPLE, 14, ENGI_PRTCL, ENGI_WSHAPE}, {0, 2, 3, 4}, 0};
+    sc[n++] = (scen_t){"AIR PAD chord + LOFI ANALOG VDRUM", {ENGI_HARMON, 3, 0, ENGI_VDRUM}, {1, 0, 1, 0}, 2};   /* (morph 2:
+                                                     * eight notes on part 0, the voice split's case: every mask of them) */
     for (i = 0; i < n; i++) {
         uint64_t ref;
         uint32_t m, bad = 0, quiet = 0, taken = 0, took = 0;
