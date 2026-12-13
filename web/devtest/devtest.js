@@ -7,7 +7,7 @@
 
 const $ = (id) => document.getElementById(id);
 let state = null;
-let selected = null;          // the row shown in the detail card: a row index, or "fullload"
+let selected = null;          // the row shown in the detail card: a row index, "fullload" or "own"
 
 // ------------------------------------------------------------------ helpers ---
 const api = (path, body) => fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" },
@@ -117,10 +117,11 @@ function drawSpec(canvas, bins) {
 }
 
 function renderDetail() {
-  const row = selected === "fullload" ? state.fullload : (state.rows || [])[selected];
+  const row = selected === "fullload" ? state.fullload : selected === "own" ? state.own : (state.rows || [])[selected];
   show("detail", !!row);
   if (!row) return;
-  txt("detail-title", selected === "fullload" ? `Volllast, ${row.minutes} Minuten` : `${row.engine} ${row.preset}`);
+  txt("detail-title", selected === "fullload" ? `Volllast, ${row.minutes} Minuten`
+      : selected === "own" ? `Eigenes Pattern, ${row.seconds} s` : `${row.engine} ${row.preset}`);
   renderBars(row.prof);
   const a = row.analysis || {};
   drawWave($("wave"), row.waveform, a.frames || 1, a);
@@ -158,6 +159,27 @@ function renderFullload(fl) {
   $("show-fullload").onclick = (e) => { e.preventDefault(); selected = "fullload"; renderDetail(); renderRows(state.rows || []); };
 }
 
+function renderOwn(o) {
+  show("own-card", !!o);
+  if (!o) return;
+  const a = o.analysis || {};
+  const v = o.verdict || {};
+  const sa = o.status_after || {};
+  const ph = o.phase;
+  $("own").innerHTML = `<div class="kv">
+    <b>Stand</b><span><span class="light ${o.status === "running" ? "running" : (v.light || "")}"></span> ${o.status}${v.reasons && v.reasons.length ? " (" + v.reasons.join(", ") + ")" : ""}</span>
+    <b>Loop</b><span>${o.loop_steps} Steps bei ${num(o.bpm)} BPM = ${num(o.loop_s)} s, ${num(o.loops)} Loops in ${num(o.seconds)} s</span>
+    <b>CPU</b><span>${o.cpu != null ? o.cpu + " % (" + o.cpu_text + ")" : "–"}</span>
+    <b>audio_late</b><span>${num(o.audio_late)}${o.audio_late > 0 && o.loops ? " (" + (o.audio_late / o.loops).toFixed(2) + " je Loop)" : ""}</span>
+    <b>voices_shed</b><span>${num(o.voices_shed)}</span>
+    <b>audio_max_us</b><span>${num(sa.audio_max_us)}</span>
+    <b>Aussetzer / Knacken</b><span>${a.dropouts ? a.dropouts.length : "–"} / ${a.clicks ? a.clicks.length : "–"}</span>
+    <b>im Loop-Raster</b><span>${ph ? ph.grouped + " von " + ph.n + " an einer Stelle des Loops" + (ph.grouped === ph.n && ph.n > 1 ? ": das Loop-Ende" : ph.n > 1 ? ": verstreut, die Klänge selbst" : "") : "–"}</span>
+    <b>von Hand</b><span>${o.manual || ""}</span>
+  </div><p class="small"><a href="#" id="show-own">Aufnahme und prof zeigen</a></p>`;
+  $("show-own").onclick = (e) => { e.preventDefault(); selected = "own"; renderDetail(); renderRows(state.rows || []); };
+}
+
 function renderFpu(f) {
   show("fpu-card", !!f);
   if (!f) return;
@@ -178,7 +200,7 @@ function render() {
   txt("editor-line", "SysEx-Editor: " + (ed ? `Firmware ${ed.version}, ${ed.nengines} Engines, ${ed.ntrk} Spuren (Presets werden per SysEx geladen)` : (state.phase === "idle" ? "noch nicht gefragt" : "keine Antwort: Presets von Hand laden")));
   txt("host-line", "Host-Render: " + (state.host_render || "–"));
   const running = state.phase === "running";
-  for (const id of ["run-all", "run-presets", "run-fullload", "run-fpu"]) $(id).disabled = running;
+  for (const id of ["run-all", "run-presets", "run-fullload", "run-fpu", "run-own"]) $(id).disabled = running;
   $("abort").disabled = !running;
   txt("phase", { idle: "bereit", running: "läuft: " + (state.step || "") + (state.message ? " – " + state.message : ""),
                  done: "fertig", aborted: "abgebrochen", error: "Fehler: " + state.message }[state.phase] || state.phase);
@@ -187,6 +209,7 @@ function render() {
   if (state.waiting) txt("waiting-text", state.waiting.text);
   renderRows(state.rows || []);
   renderFullload(state.fullload);
+  renderOwn(state.own);
   renderFpu(state.fpu);
   renderConsole(state.console_log);
   txt("out-line", "Ergebnisse unter " + (state.out || "–"));
@@ -232,6 +255,7 @@ $("run-all").onclick = () => api("/api/run", { what: "all" });
 $("run-presets").onclick = () => api("/api/run", { what: "presets" });
 $("run-fullload").onclick = () => api("/api/run", { what: "fullload" });
 $("run-fpu").onclick = () => api("/api/run", { what: "fpu" });
+$("run-own").onclick = () => api("/api/run", { what: "own" });
 $("abort").onclick = () => api("/api/abort", {});
 $("next").onclick = () => api("/api/next", {});
 $("console-form").onsubmit = (e) => {

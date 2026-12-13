@@ -19,6 +19,11 @@ Runs (docs/MESSLAUF_1.md is the protocol they follow):
   fullload TESTLISTE.md section K as far as MIDI reaches: four tracks (SWARM with chords and the arp, PRTCL, GRAIN,
            VDRUM), CC sweeps, 5 minutes by default (--minutes); `status` and `prof` before and after, the recording
   fpu      the FPU probe once (it refuses in the first 30 s after boot: the runner waits)
+  own      the user's own pattern, playing on the unit (--only own; not in the default run: it needs the unit
+           playing): `status`, `dbg` and `prof` before, a recording of --seconds (30), the three again; the
+           recording's clicks and dropouts laid onto the loop's grid (status's bpm, --loop-steps 1/16 steps):
+           grouped at one phase of the loop they come from the loop's end (a late half there, a retrigger),
+           not from the sounds
 
   python3 tools/fm1_devtest.py                  the page at http://127.0.0.1:<port>/ (web/devtest/)
   python3 tools/fm1_devtest.py --headless       everything without the page: JSON and a Markdown block
@@ -1094,6 +1099,9 @@ class DryAudio:
                 self._tone(out, t, note, v, int(s * FS), min(e, n), n)
         for (ch, note), (s, v) in held.items():
             self._tone(out, t, note, v, int(s * FS), n, n)
+        if not events and not held:               # nothing sent (the own pattern's step): the unit's own playing,
+            out += (0.6 + 0.4 * np.sin(2 * np.pi * t)) * (6000.0 * np.sin(2 * np.pi * 440.0 * t)   # loud enough that
+                                                        + 3000.0 * np.sin(2 * np.pi * 880.0 * t))  # the marks are heard
         if self.marks and n > 6 * FS:
             a = 3 * FS
             out[a:a + 48] = out[a - 1]
@@ -1177,6 +1185,28 @@ class Editor:
 # ------------------------------------------------------------------ runner ---
 
 STEPS = ("fpu", "presets", "fullload")
+OWN_STEP = "own"                 # the user's own pattern: not in STEPS (it needs the unit playing), --only own
+ALL_STEPS = STEPS + (OWN_STEP,)
+OWN_SECONDS = 30.0
+OWN_MANUAL = ("Am Gerät das eigene Pattern starten (PLAY) und laufen lassen; nichts drücken, bis die Aufnahme vorbei "
+              "ist. Dann Weiter")
+
+
+def loop_phase(times, period, window=0.06):
+    """where in the loop the marks (seconds into the recording) fall: the largest group within `window` s of one
+    phase of the loop (its period in s, circular). The recording does not start on step 1, so the phase's value
+    says nothing; the grouping does: all of them at one phase, they come from the loop's end -> {period, n,
+    grouped, phase, window}, None without a period"""
+    if not period or period <= 0:
+        return None
+    ph = sorted(t % period for t in times)
+    best, best_n = None, 0
+    for p in ph:
+        n = sum(1 for q in ph if min(abs(q - p), period - abs(q - p)) <= window)
+        if n > best_n:
+            best, best_n = p, n
+    return {"period": round(period, 4), "n": len(ph), "grouped": best_n,
+            "phase": round(best, 3) if best is not None else None, "window": window}
 
 
 class Runner:
@@ -1184,8 +1214,9 @@ class Runner:
     the headless loop) follows the events; a manual step waits on `go` ("Weiter")"""
 
     def __init__(self, midi=None, console=None, audio=None, out=None, clock=None, host=None, minutes=5.0,
-                 hold_s=HOLD_S, rows=None, log=print):
+                 hold_s=HOLD_S, rows=None, log=print, seconds=OWN_SECONDS, loop_steps=16):
         self.midi, self.console, self.audio = midi, console, audio
+        self.seconds, self.loop_steps = seconds, loop_steps
         self.editor = Editor(midi) if midi else None
         self.clock = clock or Clock()
         self.host = host
@@ -1281,10 +1312,11 @@ class Runner:
         self.go.set()
 
     # --- playing a scene while recording ---
-    def play(self, events, length_s, progress=None, at=None):
+    def play(self, events, length_s, progress=None, at=None, notes_off=True):
         """notes and CCs at their times (the clock's), the audio recorded meanwhile -> the recording (int16 (n, 2)).
         at = (t, fn): fn() once at t into the scene (a `status` while the notes sound: the load meter averages
-        ~93 ms, audio.c CPU_AVG, so a reading after the release says nothing about the scene)"""
+        ~93 ms, audio.c CPU_AVG, so a reading after the release says nothing about the scene). notes_off: all
+        notes off on the four channels at the end (not for a recording of the unit's own playing: nothing was sent)"""
         if self.audio:
             self.audio.start()
         t0 = self.clock.now()
@@ -1312,7 +1344,7 @@ class Runner:
             nxt = events[i][0] - now if i < len(events) else length_s - now
             if not self.clock.sleep(min(max(nxt, 0.001), 0.05)):
                 break
-        if self.midi:
+        if self.midi and notes_off:
             self.midi.all_off()
         if self.audio:
             rec = self.audio.stop()
@@ -1502,12 +1534,56 @@ class Runner:
             self.emit("message", text=FULLLOAD_RESTORE)
         self.set_state(fullload=res, progress=1.0)
 
+    def run_own(self):
+        """the user's own pattern, playing on the unit: status, dbg and prof before, a recording of --seconds, the
+        three again (nothing sent over MIDI); the recording's clicks and dropouts on the loop's grid (loop_phase)"""
+        res = {"seconds": self.seconds, "loop_steps": self.loop_steps, "status": "running", "manual": OWN_MANUAL}
+        self.set_state(own=res, progress=0.0, message="Eigenes Pattern")
+        if not self.wait_user(OWN_MANUAL + ": die Aufnahme dauert %.0f Sekunden" % self.seconds, "own"):
+            res["status"] = "aborted"
+            return
+        before = self.status()
+        res["status_before"] = before
+        res["dbg_before"] = parse_kv(self.cmd("dbg"))
+        res["prof_before"] = self.prof()
+        bpm = before.get("bpm") or 120
+        res["bpm"] = bpm
+        res["loop_s"] = round(self.loop_steps * 15.0 / bpm, 4)      # a 1/16 step is a quarter of a beat
+        res["playing"] = before.get("playing")
+        if self.console and not before.get("playing"):
+            self.emit("message", text="status sagt playing 0: läuft das Pattern am Gerät?")
+        during = {}
+        rec = self.play([], self.seconds, progress=lambda p: self.set_state(progress=p),
+                        at=(self.seconds / 2.0, lambda: during.update(self.status())), notes_off=False)
+        res["prof"] = self.prof()
+        after = self.status()
+        res["status_during"], res["status_after"] = during, after
+        res["dbg_after"] = parse_kv(self.cmd("dbg"))
+        res["nested"] = (res["dbg_after"].get("nested", 0) or 0) - (res["dbg_before"].get("nested", 0) or 0)
+        res["cpu"], res["cpu_text"] = cpu_figure(during)
+        res["audio_late"] = (after.get("audio_late", 0) or 0) - (before.get("audio_late", 0) or 0)
+        res["voices_shed"] = (after.get("voices_shed", 0) or 0) - (before.get("voices_shed", 0) or 0)
+        res["loops"] = round(self.seconds / res["loop_s"], 1) if res["loop_s"] else None
+        res["analysis"] = analyze(rec) if len(rec) else None
+        res["waveform"] = waveform_overview(rec) if len(rec) else []
+        a = res["analysis"] or {}
+        marks = [c["t"] for c in a.get("clicks", [])] + [d["t"] for d in a.get("dropouts", [])]
+        res["phase"] = loop_phase(marks, res["loop_s"]) if marks else None
+        if len(rec):
+            wav = self.out / "own.wav"
+            write_wav(wav, rec)
+            res["wav"] = wav.name
+        res["verdict"] = verdict(res)
+        res["status"] = "done"
+        self.set_state(own=res, progress=1.0)
+
     # --- results ---
     def results(self):
         s = self.snapshot()
         return {"version": 1, "started": s.get("started"), "connections": s["connections"], "editor": s.get("editor"),
                 "host_render": s.get("host_render"), "minutes": self.minutes, "hold_s": self.hold_s,
-                "fpu": s.get("fpu"), "rows": s.get("rows", []), "fullload": s.get("fullload"),
+                "fpu": s.get("fpu"), "rows": s.get("rows", []), "fullload": s.get("fullload"), "own": s.get("own"),
+                "seconds": self.seconds, "loop_steps": self.loop_steps,
                 "crash": s.get("crash"), "console_log": self.console_log}
 
     def write_results(self):
@@ -1603,6 +1679,34 @@ def markdown(r):
             L.append("| `prof` | " + ", ".join(f"{k} {v['avg_us']}/{v['max_us']}/{v['max_pct']}" for k, v in st.items())
                      + " | avg_us / max_us / max_pct je Stufe nach dem Lauf |")
         L.append("")
+    own = r.get("own")
+    if own:
+        L.append(f"### 6. Eigenes Pattern am Gerät, {own.get('seconds', '-')} s "
+                 f"({own.get('loops', '-')} Loops von {own.get('loop_steps', '-')} Steps bei {own.get('bpm', '-')} BPM)")
+        L.append("")
+        L.append("| Wert | gemessen | Bedeutung |")
+        L.append("| --- | --- | --- |")
+        a = own.get("analysis") or {}
+        sa = own.get("status_after") or {}
+        L.append(f"| INFO > CPU | {own.get('cpu_text', 'offen')} | dieser Kern + die Parts des zweiten Kerns, mitten in der "
+                 f"Aufnahme |")
+        L.append(f"| `audio_late` | {own.get('audio_late', '-')} | Halbpuffer, die der DMA in der Aufnahme überholt hat "
+                 f"(jeder ein Knacken; einer je Loop: der Block am Takt 1 ist zu lang) |")
+        L.append(f"| `voices_shed` | {own.get('voices_shed', '-')} | Stimmen, die die Firmware in der Aufnahme weggenommen hat |")
+        L.append(f"| `audio_max_us` | {sa.get('audio_max_us', '-')} | das längste Halbpuffer-Rendern in us (2 902 ist ein "
+                 f"ganzer Halbpuffer) |")
+        L.append(f"| `nested` | {own.get('nested', '-')} | TIMER5-Ticks im Audio-Interrupt (erwartet, kein Fehler) |")
+        L.append(f"| Aussetzer in der Aufnahme | {len(a.get('dropouts', []))} | Läufe gleicher Frames länger als ein Block |")
+        L.append(f"| Knacken in der Aufnahme | {len(a.get('clicks', []))} | Sprünge weit über dem Pegel davor |")
+        ph = own.get("phase")
+        if ph:
+            L.append(f"| im Loop-Raster | {ph['grouped']} von {ph['n']} an einer Stelle des Loops ({ph['period']} s) | "
+                     f"alle an einer Stelle: das Loop-Ende, nicht die Klänge; verstreut: die Klänge selbst |")
+        st = (own.get("prof") or {}).get("stages", {})
+        if st:
+            L.append("| `prof` | " + ", ".join(f"{k} {v['avg_us']}/{v['max_us']}/{v['max_pct']}" for k, v in st.items())
+                     + " | avg_us / max_us / max_pct je Stufe in der Aufnahme |")
+        L.append("")
     fpu = r.get("fpu")
     if fpu and "fpu_state" in fpu:
         L.append("### 1. `fpu`")
@@ -1649,6 +1753,16 @@ def csv_text(r):
                     _stage(fl.get("prof"), "wait"), len(a.get("dropouts", [])), len(a.get("clicks", [])),
                     lv.get("peak_dbfs"), lv.get("rms_dbfs"), lv.get("dc"), "", "", (fl.get("verdict") or {}).get("light"),
                     fl.get("wav")])
+    own = r.get("own")
+    if own:
+        a = own.get("analysis") or {}
+        lv = a.get("levels", {})
+        w.writerow(["own", "-", f"{own.get('seconds')} s", "-", "-", own.get("cpu"), (own.get("status_after") or {}).get("cpu_pct"),
+                    (own.get("status_after") or {}).get("cpu2_pct"), own.get("audio_late"), own.get("voices_shed"),
+                    _stage(own.get("prof"), "parts"), _stage(own.get("prof"), "fx"), _stage(own.get("prof"), "master"),
+                    _stage(own.get("prof"), "wait"), len(a.get("dropouts", [])), len(a.get("clicks", [])),
+                    lv.get("peak_dbfs"), lv.get("rms_dbfs"), lv.get("dc"), "", "", (own.get("verdict") or {}).get("light"),
+                    own.get("wav")])
     return buf.getvalue()
 
 
@@ -1719,7 +1833,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             what = body.get("what") or list(STEPS)
             if isinstance(what, str):
                 what = [what] if what != "all" else list(STEPS)
-            what = [w for w in what if w in STEPS]
+            what = [w for w in what if w in ALL_STEPS]
             return self._json({"started": r.start(what), "what": what})
         if u.path == "/api/next":
             r.next()
@@ -1800,7 +1914,10 @@ def main(argv=None):
     ap.add_argument("--fast", action="store_true", help="with --dry-run: time runs 50x faster")
     ap.add_argument("--minutes", type=float, default=5.0, help="the full-load scene's length (default 5)")
     ap.add_argument("--hold", type=float, default=HOLD_S, help="seconds the 8 notes are held (default 10)")
-    ap.add_argument("--only", choices=STEPS, action="append", help="run only this step (repeatable)")
+    ap.add_argument("--only", choices=ALL_STEPS, action="append",
+                    help="run only this step (repeatable); own: the unit's own pattern, not in the default run")
+    ap.add_argument("--seconds", type=float, default=OWN_SECONDS, help="the own pattern's recording (default 30)")
+    ap.add_argument("--loop-steps", type=int, default=16, help="the own pattern's loop in 1/16 steps (default 16)")
     ap.add_argument("--audio", metavar="NAME", help="the audio input device (part of its name, or its index)")
     ap.add_argument("--midi", metavar="NAME", help="the MIDI port (part of its name)")
     ap.add_argument("--console", metavar="DEV", help="the serial console device")
@@ -1814,7 +1931,8 @@ def main(argv=None):
     for k, v in why.items():
         print(f"{k}: {v}", file=sys.stderr)
     host = None if a.no_render else HostRender()
-    runner = Runner(midi, console, audio, out=a.out, clock=clock, host=host, minutes=a.minutes, hold_s=a.hold)
+    runner = Runner(midi, console, audio, out=a.out, clock=clock, host=host, minutes=a.minutes, hold_s=a.hold,
+                    seconds=a.seconds, loop_steps=a.loop_steps)
     what = a.only or list(STEPS)
     try:
         if a.headless:
