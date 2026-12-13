@@ -302,6 +302,35 @@ ok("### 6. Eigenes Pattern am Gerät, 8.0 s (4.0 Loops von 16 Steps bei 120 BPM)
 ok((out3 / "results.csv").read_text().strip().split("\n")[-1].startswith("own,"), "the CSV ends with the own row")
 ok(json.loads((out3 / "results.json").read_text())["own"]["seconds"] == 8.0, "the JSON carries the own pattern")
 
+# ------------------------------------------------------ an abort during the full load ---
+out5 = Path(tempfile.mkdtemp(prefix="devtest_abort_"))
+clock5 = D.Clock(400.0)
+midi5 = D.DryMidi(clock5)
+runner5 = D.Runner(midi5, D.DryConsole(clock5, midi5), D.DryAudio(clock5, midi5), out=out5, clock=clock5, host=None,
+                   minutes=5.0, log=lambda s: None)
+
+
+def presser5():
+    while runner5.thread is None or runner5.thread.is_alive():
+        if runner5.snapshot().get("waiting"):
+            runner5.next()
+        if (runner5.snapshot().get("progress") or 0) > 0.1:   # into the recording: the user's Ctrl-C / Abbrechen
+            runner5.abort()
+            return
+        time.sleep(0.02)
+
+
+threading.Thread(target=presser5, daemon=True).start()
+runner5.start(["fullload"])
+runner5.thread.join(60)
+st5 = runner5.snapshot()
+fl5 = st5.get("fullload") or {}
+ok(st5["phase"] == "aborted" and fl5.get("status") == "done" and fl5.get("prof") and fl5.get("status_after")
+   and (out5 / "fullload.wav").exists() and (out5 / "results.md").exists(),
+   f"an abort in the full load: the step finishes with prof, status, the recording so far and the results ({st5['phase']})")
+ok(fl5.get("cleaned") is True, "the tracks are cleaned after the abort")
+ok(0 < (fl5.get("analysis") or {}).get("seconds", 0) < 60, f"the recording is the part played ({(fl5.get('analysis') or {}).get('seconds')} s of 300)")
+
 # --------------------------------------------- a scene over SysEx, the transport over MIDI clock ---
 ok(D.scene_step(36) == ([36], 0, 0, 100, 0, 0) and D.scene_step([57, 60, 64, 67]) == ([57, 60, 64, 67], 0, 0, 100, 0, 0)
    and D.scene_step("tie")[1] == 1 and D.scene_step(0)[1] == 2 and D.scene_step("rest")[1] == 2

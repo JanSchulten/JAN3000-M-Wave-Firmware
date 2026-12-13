@@ -89,6 +89,11 @@ Die Ergebnisse liegen unter `devtest-results/<Datum-Uhrzeit>/` (nicht in git): `
 rohen Konsolenantworten), die Aufnahmen als WAV (`01_wshape_soft_fold.wav` ..., `fullload.wav`, `own.wav`), `results.md`
 (der Markdown-Block) und `results.csv`.
 
+**Nicht abbrechen, warten.** Die Volllast endet von selbst nach `--minutes`; erst danach liest der Runner `status`,
+`prof`, `dbg` und `crash`, schreibt die Aufnahme und die Ergebnisse und setzt die Spuren per SysEx zurück. Muss es
+doch sein: „Abbrechen“ auf der Seite oder Ctrl-C im Terminal beenden den laufenden Schritt sauber (die Aufnahme bis
+dahin, `prof` und `status` danach, die Ergebnisse geschrieben, CLOCK zurückgestellt), Stand dann „abgebrochen“.
+
 ## Am Gerät und am Computer
 
 - MENU > SYSTEM > **USB SERIAL ON** (ab Werk ON). Ohne die Konsole läuft der Rest, aber ohne `status`, `prof`
