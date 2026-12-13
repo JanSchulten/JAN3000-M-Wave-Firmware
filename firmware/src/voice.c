@@ -183,15 +183,31 @@ static uint32_t voice_pm(const track_t *t)      /* a voice of part t (the engine
     return VOICE_PM[e];
 }
 /* the voices may cost 80 % of a half less a fixed share for the events, the master and out (the run: ev 8 %, master 5,
- * out 9 with the USB tap running, 2 to 3 without): 65 %. The FX chain is not in the model (its cost varies with the
- * types and the sends, 26 % in the run's full load): audio.c's shedding (85 % twice in a row) stays the guard behind
- * it. With the second core rendering (voice_two: cpu2.c sets it once the core is up with its FPU right, clears it when
- * the core retires; the tests set it) the voices have its 80 % less the hand-over (5 %) as well: 140 % in all, where a
- * part whose voices cannot be split (engine_t.vsplit 0: it goes to a core whole) may take one core's 65 % at most.
- * Eight AIR PAD notes are then 7 (136.5 %: four on the second core at 78 %, three here at 58.5 + the fixed 15 %; the
- * eighth would be 78 and 93 %) */
+ * out 9 with the USB tap running, 2 to 3 without): 65 %. The FX chain's cost varies with the types and the sends, so
+ * it is measured: audio.c keeps the last halves' events, FX, master and out (aprof.c ap.fix) as an average in
+ * voice_fix_q4, and what it has over the fixed 15 % comes off the limit (voice_over; the device run of 2026-12-13,
+ * docs/MESSLAUF_1.md run 3: 41 % in the full load with DELAY CLOUD, the FLANGER, the EQ and the COMP, where the model
+ * without it admitted voices the shedding then took, 4 116 in five minutes), down to 25 % at the least. The host has
+ * no timer (nothing over: the limit is 65 %, deterministic); a chain that wakes under a chord struck on silence is
+ * measured a half late, and audio.c's shedding (85 % twice in a row) stays the guard behind it.
+ * With the second core rendering (voice_two: cpu2.c sets it once the core is up with its FPU right, clears it when the
+ * core retires; the tests set it) a half is the fixed share and the longer of the two cores' renders (fx.c mix_split
+ * balances those alone), so the limit is on the busier core at the best split the model finds (voice_sum), not on the
+ * sum: VOICE_CORE2, 68 % (83 % with the fixed 15 %, under the guard's 85; the fixed share measured with the chain off
+ * is 10 %). Eight AIR PAD notes are then 6 (three a core, 58.5 %; a fourth is 78 %, which the unit shed in runs 2 and
+ * 3: `voices_shed` 1 with the sum's 140 %), eight GLASS BELL all 8 (four a core, 68 %); a part whose voices cannot be
+ * split (engine_t.vsplit 0) goes to a core whole */
 #define VOICE_LIMIT 650u
-#define VOICE_LIMIT2 1400u
+#define VOICE_CORE2 680u
+#define VOICE_FIXED 150u                        /* the fixed share the limits leave room for */
+#define VOICE_OVER_MAX 400u                     /* .. and the most a dearer chain takes off them */
+static volatile uint16_t voice_fix_q4;          /* audio.c: the halves' ev + fx + master + out averaged, tenths of a
+                                                 * percent of a half, Q4 (0: nothing measured) */
+static uint32_t voice_over(void)                /* what the chain costs over the fixed share */
+{
+    uint32_t f = voice_fix_q4 >> 4;
+    return f <= VOICE_FIXED ? 0u : f - VOICE_FIXED > VOICE_OVER_MAX ? VOICE_OVER_MAX : f - VOICE_FIXED;
+}
 static uint8_t voice_two;                       /* the second core renders: the two-core limit */
 
 /* M-Vave-OP1: as many voices as the CPU allows. First the cost model (2.8c): a new voice starts without taking one only
@@ -209,25 +225,46 @@ static uint8_t voice_two;                       /* the second core renders: the 
 static volatile uint8_t voice_load_q8 = 255;    /* audio.c: the last half's load, Q8 (255: full or unknown) */
 static volatile uint8_t voice_extra;            /* a voice past NVOICE started this half (audio.c clears it) */
 /* the model's sum: the voices sounding (the fading ones aside) and a new one of part t; *busy their count (out of line:
- * a note-on's work, not the ISR's every block). Returns 0 while it fits (VOICE_LIMIT; both cores': VOICE_LIMIT2 and a
- * part that cannot be split within one core's), else the sum */
+ * a note-on's work, not the ISR's every block). Returns 0 while it fits, else the sum. One core: the sum within
+ * VOICE_LIMIT less the chain's (voice_over). Both: the busier core within VOICE_CORE2 less the chain's at the best
+ * split, found as fx.c mix_split finds it: every set of parts on the second core, and the dearest part whose voices
+ * may split (two at least) a voice at a time over while the busier core falls */
 static __attribute__((noinline)) uint32_t voice_sum(const track_t *t, uint32_t *busy)
 {
-    uint32_t p, i, n = 0, pm = voice_pm(t), top = 0;
+    uint32_t p, i, n = 0, pm = 0, over = voice_over(), s[NPART], k = NPART, m, lo;
     for (p = 0; p < NPART; p++) {
         const uint32_t c = voice_pm(&trk[p]);
-        uint32_t s = &trk[p] == t ? c : 0u;             /* the part's own, the new voice in it */
+        s[p] = &trk[p] == t ? c : 0u;                   /* the part's own, the new voice in it */
         for (i = 0; i < NVOICE; i++)
             if (trk[p].v[i].active && trk[p].v[i].stage != 4u) {
                 n++;
-                s += c;
+                s[p] += c;
             }
-        pm += s - (&trk[p] == t ? c : 0u);
-        if (s > top && !ENGINES[trk[p].engine]->vsplit)
-            top = s;
+        pm += s[p];
+        if (ENGINES[trk[p].engine]->vsplit && s[p] > c && (k == NPART || s[p] > s[k]))
+            k = p;
     }
     *busy = n;
-    return voice_two ? (pm > VOICE_LIMIT2 || top > VOICE_LIMIT ? pm : 0u) : pm > VOICE_LIMIT ? pm : 0u;
+    if (!voice_two)
+        return pm > VOICE_LIMIT - over ? pm : 0u;
+    lo = pm;
+    for (m = 0; m < 1u << NPART; m++) {
+        uint32_t c1 = 0, c0, cv;
+        for (p = 0; p < NPART; p++)
+            if (m >> p & 1u)
+                c1 += s[p];
+        c0 = pm - c1;
+        if (k < NPART && !(m >> k & 1u))
+            for (cv = voice_pm(&trk[k]), i = s[k] / cv; i > 1u && c0 >= c1 + 2u * cv; i--) {
+                c0 -= cv;
+                c1 += cv;
+            }
+        if (c0 < c1)
+            c0 = c1;
+        if (c0 < lo)
+            lo = c0;
+    }
+    return lo > VOICE_CORE2 - over ? pm : 0u;
 }
 static int voice_space(const track_t *t)        /* a voice of part t may start without taking one */
 {

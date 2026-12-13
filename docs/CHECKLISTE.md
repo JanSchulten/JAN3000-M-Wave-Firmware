@@ -100,6 +100,8 @@ eingecheckt), 2ND CORE ON. Von den acht Presets wurde nur HRMNC AIR PAD wiederho
 USB-Audio fiel von 104 auf 2 verspätete Halbpuffer, die Volllast von 24 154 auf 1 864 (mit USB-Audio) und von
 14 955 auf 1 634 (ohne). Das Ziel 0 in der Volllast ist weiter offen. Die Tabellen stehen in
 [MESSLAUF_1.md](MESSLAUF_1.md#gerätelauf-3-mit-dem-mix_split-fix-2026-12-13).
+- [ ] Gerätelauf 4 nach 2.11 (die Kettenlast im Stimmenmodell, die Zwei-Kern-Grenze je Kern): AIR PAD 8 Töne klingen
+      als 6 mit `voices_shed` 0; Volllast mit `voices_shed` nahe 0 und weniger verspäteten Halbpuffern.
 
 ### Stimmen nach CPU (neu)
 

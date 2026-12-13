@@ -15,6 +15,9 @@
  * 3. four expensive parts played at random for 2 s: after every block the model's sum of the voices sounding is within
  *    the limit, or every voice sounding is its part's bass (each part protects one: then a note is admitted over it,
  *    and the shedding stays the guard); none shed while a victim existed */
+#include <stdint.h>
+static uint32_t ap_clk, ap_step;                        /* the profile's clock: a step a read (the chain case: 74, 16 reads a half in the fixed stages) */
+#define AP_TICKS() (ap_clk += ap_step)
 #define main hostsim_main
 #include "hostsim.c"
 #undef main
@@ -44,6 +47,8 @@ static int32_t fm1_adc_read(uint32_t ch) { return ch == FM1_ADC_MASTER ? 1023 : 
 #define HALF_US (HALF_FRAMES * 1000000u / FS)           /* 2 902 */
 #define FIXED_PM 150u                                   /* events, master and out: the run's ev 8, master 5, out 2 */
 
+static uint32_t fixed_pm = FIXED_PM;                    /* what a half costs whatever the voices (the chain case: more) */
+
 static int bad;
 static void check(const char *what, int ok)
 {
@@ -62,6 +67,10 @@ static void fresh(void)
     voice_load_q8 = 255; voice_extra = 0;
     host_clock = host_us = host_acks = 0;
     transport_req = panic_req = 0;
+    memset(&ap, 0, sizeof ap);
+    voice_fix_q4 = 0;
+    ap_step = 0;
+    fixed_pm = FIXED_PM;
 }
 
 /* the model's cost of the voices sounding (as voice.c voice_space sums it), in tenths of a percent of a half */
@@ -75,12 +84,12 @@ static uint32_t model_pm(void)
     return pm;
 }
 
-/* with the second core (voice_two): this core's half is its share plus the fixed 15 %, the second core's its share; a
- * part whose voices may split (engine_t.vsplit) is divided voice by voice where the busier core comes out lowest, as
- * fx.c mix_split does, a part that cannot goes whole to whichever core is the lower. The clock reads the busier core */
+/* with the second core (voice_two): a half is the fixed share and the longer of the two cores' renders (fx.c mix_split
+ * balances those alone). A part whose voices may split (engine_t.vsplit) is divided a voice at a time to the lower
+ * core, a part that cannot goes whole to the lower one */
 static uint32_t model_two_us(void)
 {
-    uint32_t p, i, c0 = FIXED_PM, c1 = 0;
+    uint32_t p, i, c0 = 0, c1 = 0;
     for (p = 0; p < NPART; p++) {
         uint32_t c = voice_pm(&trk[p]), n = 0, s, v;
         for (i = 0; i < NVOICE; i++)
@@ -93,12 +102,12 @@ static uint32_t model_two_us(void)
         for (v = 0; v < n; v++)                         /* a voice at a time to the lower core */
             if (c0 <= c1) c0 += c; else c1 += c;
     }
-    return (c0 > c1 ? c0 : c1) * HALF_US / 1000u;
+    return (fixed_pm + (c0 > c1 ? c0 : c1)) * HALF_US / 1000u;
 }
 /* one half through the real ISR, its time what the voices sounding cost on the unit */
 static void half(void)
 {
-    host_us = voice_two ? model_two_us() : (model_pm() + FIXED_PM) * HALF_US / 1000u;
+    host_us = voice_two ? model_two_us() : (model_pm() + fixed_pm) * HALF_US / 1000u;
     fm1_alnk0_irq();
 }
 
@@ -116,7 +125,7 @@ static uint32_t held_notes(const track_t *t, uint8_t *notes)   /* the notes held
 }
 
 /* a preset's 8 notes at once, then a second of halves: the voices that sound, the ones kept, the voices shed */
-typedef struct { const char *name; uint8_t e, pi, want; } row_t;
+typedef struct { const char *name; uint8_t e, pi, want, chain; } row_t;
 static void chord_row(const row_t *r)
 {
     static const uint8_t NOTES[8] = {48, 52, 55, 59, 62, 65, 69, 72};
@@ -127,6 +136,12 @@ static void chord_row(const row_t *r)
     char msg[200];
     int oneshot;
     fresh();
+    if (r->chain) {                                     /* the chain on: the profile's clock runs, the average settles */
+        ap_step = r->chain;
+        for (i = 0; i < 200u; i++)
+            half();
+        fixed_pm = voice_fix_q4 >> 4;
+    }
     host_preset(t, r->e, r->pi);
     oneshot = ENGINES[t->engine]->oneshot;
     t->p[P_VOICE] = V_POLY;
@@ -136,7 +151,8 @@ static void chord_row(const row_t *r)
         trk_note_on(t, oneshot ? KIT[i] : NOTES[i], 100);
     n = voices_busy();
     pm = model_pm();
-    model_n = (voice_two && ENGINES[t->engine]->vsplit ? VOICE_LIMIT2 : VOICE_LIMIT) / voice_pm(t);
+    model_n = voice_two && ENGINES[t->engine]->vsplit ? 2u * ((VOICE_CORE2 - voice_over()) / voice_pm(t))
+                                                      : (VOICE_LIMIT - voice_over()) / voice_pm(t);
     if (model_n > NVOICE)
         model_n = NVOICE;
     for (i = 0; i < FS / HALF_FRAMES; i++)              /* a second */
@@ -148,6 +164,11 @@ static void chord_row(const row_t *r)
         for (i = 1; i < k; i++)
             kept_ok &= notes[i] == NOTES[8u - k + i];
     }
+    if (r->chain)                                       /* (the case means something: the chain well over the 15 %) */
+        kept_ok &= fixed_pm >= 300u && fixed_pm <= 500u;
+    if (r->chain)
+        printf("voice budget:   the chain measured %u.%u %% of a half (the limit less %u.%u)\n", fixed_pm / 10u,
+               fixed_pm % 10u, voice_over() / 10u, voice_over() % 10u);
     snprintf(msg, sizeof msg, "%s%s, 8 notes at once: %u sound (%u.%u %% of a half; the model's %u, want %u), %u after 1 s, "
              "%u shed", voice_two ? "two cores: " : "", r->name, n, pm / 10u, pm % 10u, model_n, r->want, n1, shed_count);
     check(msg, n == r->want && (oneshot || (n == model_n && n1 == n && kept_ok)) && shed_count == 0u);
@@ -259,16 +280,27 @@ int main(void)
         {"ANALOG SOFT PAD (2.2 %)", 0, 1, 8},
         {"LOFI (1 %)", 3, 0, 8},
     };
-    /* the second core rendering (voice_two, the audio plan's 2.8b: a part's voices on both cores): 140 % in all, a
-     * part that cannot split within one core's 65 %. AIR PAD: 7 (136.5 %: four on the second core 78 %, three here
-     * 58.5 + 15 %; the eighth would be 78 and 93 %), GLASS BELL 8 (136 %: 4 + 4, 68 and 83 %), WSHAPE 8; PRTCL and
-     * WTABLE stay at 5, SWARM at 6 (their voices cannot split) */
+    /* the second core rendering (voice_two, the audio plan's 2.8b: a part's voices on both cores): the busier core
+     * within 68 % (VOICE_CORE2). AIR PAD: 6 (three a core, 58.5 + 15 %; a fourth is 78 + 15 = 93 %, shed on the unit),
+     * GLASS BELL 8 (4 + 4, 68 + 15 %), WSHAPE 8; PRTCL and WTABLE stay at 5, SWARM at 6 (their voices cannot split:
+     * the part is one core's) */
     static const row_t TWO[] = {
-        {"HRMNC AIR PAD (19.5 % a voice: 7 of 8 fit both cores)", ENGI_HARMON, 1, 7},
+        {"HRMNC AIR PAD (19.5 % a voice: 6 of 8, three a core)", ENGI_HARMON, 1, 6},
         {"HRMNC GLASS BELL (17 %: all 8)", ENGI_HARMON, 4, 8},
         {"WSHAPE SOFT FOLD (6.7 %)", ENGI_WSHAPE, 0, 8},
         {"PRTCL DUST CLOUD (12 %, its voices on one core: 5)", ENGI_PRTCL, 0, 5},
         {"SWARM SAW CLOUD (10.6 %, on one core: 6)", ENGI_SWARM, 0, 6},
+    };
+    /* the FX chain on (voice_over; the device run of 2026-12-13: ev + fx + master + out 41 % of a half in the full
+     * load): the profile's clock steps, so audio.c measures the fixed share, and the limit gives way by what it has
+     * over 15 %. Without that the 5 PRTCL voices and the chain are over 85 % and the guard sheds */
+    static const row_t CHAIN[] = {
+        {"the chain on, PRTCL DUST CLOUD (12 %: 3 in 39.3 %)", ENGI_PRTCL, 0, 3, 74},
+        {"the chain on, WSHAPE SOFT FOLD (6.7 %: 5)", ENGI_WSHAPE, 0, 5, 74},
+    };
+    static const row_t CHAIN2[] = {                     /* .. and both cores: the busier one within 68 - 25.7 % */
+        {"the chain on, HRMNC AIR PAD (19.5 %: two a core)", ENGI_HARMON, 1, 4, 74},
+        {"the chain on, WSHAPE SOFT FOLD (6.7 %: four a core, all 8)", ENGI_WSHAPE, 0, 8, 74},
     };
     uint32_t i;
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -278,6 +310,12 @@ int main(void)
     voice_two = 1;
     for (i = 0; i < sizeof TWO / sizeof TWO[0]; i++)
         chord_row(&TWO[i]);
+    voice_two = 0;
+    for (i = 0; i < sizeof CHAIN / sizeof CHAIN[0]; i++)
+        chord_row(&CHAIN[i]);
+    voice_two = 1;
+    for (i = 0; i < sizeof CHAIN2 / sizeof CHAIN2[0]; i++)
+        chord_row(&CHAIN2[i]);
     voice_two = 0;
     printf(bad ? "voice budget: %d FAILED\n" : "voice budget: all passed\n", bad);
     return bad != 0;

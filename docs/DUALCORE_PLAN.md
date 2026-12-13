@@ -203,7 +203,10 @@ Ursprüngliche Schätzung (Zahlen vom 2026-10-27):
    höchstens 65 %): **8 AIR-PAD-Töne klingen als 7** (136,5 %: 4 Stimmen auf CPU1 = 78 %, 3 auf CPU0 = 58,5 % + 15 %
    Grundlast = 73,5 %; die achte wären 78 und 93 %), GLASS BELL (ohne AUX) alle 8 (68 + 83 %). Host-Tests:
    `dualcore_test` (jede Szene zusätzlich mit festen Stimmenmasken, die Rotation mit Stimmenteilungen, eine Szene mit
-   8 AIR-PAD-Tönen; `mix_split`-Fälle), `voice_budget_test` (die Zeilen mit zwei Kernen). CPU1-Stack: dieselbe Kette
+   8 AIR-PAD-Tönen; `mix_split`-Fälle), `voice_budget_test` (die Zeilen mit zwei Kernen). Seit 2.11 (MESSLAUF_1.md)
+   gilt die Grenze nicht mehr für die Summe, sondern für den volleren Kern bei der besten Teilung (`VOICE_CORE2`,
+   68 %, abzüglich der gemessenen Kettenlast über 15 %): **8 AIR-PAD-Töne klingen als 6** (3 je Kern; die siebte
+   nahm das Gerät in Lauf 2 und 3 wieder weg), GLASS BELL weiter alle 8. CPU1-Stack: dieselbe Kette
    wie ein ganzer Part (`pad_render` mit seinen 288 B), 676 von 2 816 B gemessen.
 
 ## 6. Was es bringt

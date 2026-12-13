@@ -55,10 +55,13 @@ AL-255/FM-1-RE (reverse engineering of the stock firmware), measurements from bu
   from `ENG_VCOST` against WSHAPE's 450): a note past 65 % of a half (`VOICE_LIMIT`: 80 % less 15 % for the events, the
   master and out) steals a voice instead of being admitted and shed, so 8 AIR PAD notes sound as 3 from the start
   (DRAWBARS 6, PRTCL and WTABLE 5, SWARM 6, WSHAPE and the integer engines all 8); the shedding stays the guard behind
-  it (the FX chain is not in the model). With the second core up (`voice_two`, set by cpu2.c once its FPU is right)
-  the limit is both cores' (140 %; a part whose voices cannot split within one core's 65 %): AIR PAD 7, GLASS BELL 8.
-  tests/voice_budget_test.c drives the real ISR with a clock that reads what the model says, and shows the run's
-  8-then-6-shed without the model.
+  it. The FX chain is measured, not modelled: audio.c averages the halves' events, FX, master and out
+  (`voice_fix_q4`), and what that has over the fixed 15 % comes off the limit (`voice_over`, at most 40 points; 41 %
+  in the full load of 2026-12-13, so 39 % for the voices there). With the second core up (`voice_two`, set by cpu2.c
+  once its FPU is right) a half is the fixed share and the longer of the two renders, so the limit is on the busier
+  core at the best split (`VOICE_CORE2`, 68 %, less the chain's): AIR PAD 6 (three a core; the unit shed the seventh),
+  GLASS BELL 8. tests/voice_budget_test.c drives the real ISR with a clock that reads what the model says, and shows
+  the run's 8-then-6-shed without the model and the shedding with the chain on and not counted.
 - **SDK:** only three files of `fw-AC79_AIoT_SDK` (Apache-2.0) go into each package: `cpu/wl82/tools/uboot.boot`,
   `cfg_tool.bin`, `cfg/eq_cfg_hw.bin`. The firmware itself does not link the SDK.
 

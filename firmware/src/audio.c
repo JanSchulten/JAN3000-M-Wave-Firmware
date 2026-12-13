@@ -178,6 +178,9 @@ void fm1_alnk0_irq(void)                       /* via isr_alnk0 (hal/fm1_isr.S) 
             uint32_t load = c1_cpu_q8 * (CPU_AVG - 1u) + (c1 >= HALF_TICKS ? 256u : c1 * 256u / HALF_TICKS) + c1_cpu_rem;
             c1_cpu_q8 = load / CPU_AVG;
             c1_cpu_rem = load % CPU_AVG;
+            load = ap.fix >= HALF_TICKS ? 1000u : ap.fix * 1000u / HALF_TICKS;   /* the chain's share, tenths of a
+                                                                                  * percent (voice.c voice_over) */
+            voice_fix_q4 = (uint16_t)(voice_fix_q4 - (voice_fix_q4 >> 4) + load);   /* (16 halves: 46 ms) */
         }
         felucca_dbg.halves++;
         felucca_dbg.last_us = us;

@@ -21,6 +21,8 @@ static struct {
     uint32_t max[AP_N];                      /* .. the worst half's */
     uint32_t halves;                         /* halves summed */
     uint32_t c1_half;                        /* this half: the second core's parts' ticks (its load: audio.c) */
+    uint32_t fix;                            /* the last half's ev + fx + master + out: what a half costs whatever
+                                              * the voices (voice.c voice_over; audio.c averages it) */
     uint8_t c1m;                             /* the parts the second core rendered last block (bit k) */
     volatile uint8_t reset;                  /* the console asks for a fresh count (taken at a half's end) */
 } ap;
@@ -61,6 +63,7 @@ static uint32_t ap_half_end(void)            /* audio ISR, a half rendered: its 
             ap.max[i] = 0;
         }
     }
+    ap.fix = ap.half[AP_EV] + ap.half[AP_FX] + ap.half[AP_MASTER] + ap.half[AP_OUT];
     for (i = 0; i < AP_N; i++) {
         uint32_t h = ap.half[i];
         ap.sum[i] += h;
