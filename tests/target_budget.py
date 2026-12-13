@@ -51,7 +51,9 @@ FUNCS = ["analog_render", "analog_loop", "analog2_render", "a2_osc", "digital_re
          "cho_bus", "cho_side_mix", "chain_scale",          # .. M-Vave-OP1: the CHORUS, the chain's first stage (stereo); a level
          "track_insert", "ins_drive",                       # the per-track DRIVE (fx.c; the INSERT of 1.5), while a TYPE plays
          "mix_part", "mix_spread",                          # M-Vave-OP1: a part's render and its mix (fx.c; out of line since the
-                                                            # second core's structure: the voices' loop, LEVEL / PAN / the sends gliding)
+                                                            # second core's structure: LEVEL / PAN / the sends gliding)
+         "track_render_voices",                             # .. the voices' loop (voice.c; its own since the audio plan's 2.8b:
+                                                            # a part's voices on both cores)
          "mix_parts_end",                                   # the second core's structure (fx.c): after the parts, every block
          "cloud_render", "cl_spawn", "fx1_block", "cloud_side"]   # M-Vave-OP1: FX1's CLOUD (fx1.c), while it is the TYPE
 # built only with FELUCCA_FM4=1 (DIGITAL, src/eng_digital.c; not in the default build, so not in BUDGET): absent,

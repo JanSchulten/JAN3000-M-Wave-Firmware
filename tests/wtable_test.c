@@ -242,7 +242,7 @@ static void test_shape(void)
                 m.shape = (64 + (k ? 60 : 0)) << 8;
             }
             wtb_model(&trk[0], &trk[0].v[0], model_of(0), &((wtb_mem_t *)ENG_MEM(0))->c, CTL, &m);
-            memcpy(y + i * CTL, PLV(&trk[0])->o, sizeof(int32_t) * CTL);
+            memcpy(y + i * CTL, PLV_SC(0)->o, sizeof(int32_t) * CTL);
         }
     }
     for (i = 0; i < CTL * 16u; i++)
@@ -256,7 +256,7 @@ static void test_shape(void)
             m.shape = (64 + 87) << 8;
             wtb_model(&trk[0], &trk[0].v[0], model_of(0), &((wtb_mem_t *)ENG_MEM(0))->c, CTL, &m);
             for (k = 0; k < CTL; k++)
-                eq &= PLV(&trk[0])->o[k] == c[i * CTL + k];
+                eq &= PLV_SC(0)->o[k] == c[i * CTL + k];
         }
     }
     check("SHP moves TIMBRE (another sound); past the end clamped (as TIMB at 127)", diff && eq);
@@ -310,7 +310,9 @@ static void test_cache(void)
         }
     check("the cache: every wave decoded as plaits_wt8.h says; map and slots agree (192 waves, 3 rounds)",
           ok && slots == PWC_SLOTS);
-    {   /* 8 voices, each its own TIMB (ENV -> SHP, notes a moment apart, a long decay), MORPH swept over the table */
+    {   /* 8 voices, each its own TIMB (ENV -> SHP, notes a moment apart, a long decay), MORPH swept over the table.
+         * The voices are started by hand (voice_start): the admission's cost model (voice.c, the audio plan's 2.8c)
+         * lets 5 WTABLE voices sound at once, and the cache is what this checks */
         static int32_t b[CTL];
         uint32_t n, act = 0, d0;
         setup(0, 0);
@@ -318,7 +320,7 @@ static void test_cache(void)
         trk[0].p[P_DEC] = 127;
         trk[0].p[P_SUS] = 0;
         for (n = 0; n < 8u; n++) {
-            trk_note_on(&trk[0], 48u + 3u * n, 100);
+            voice_start(&trk[0], &trk[0].v[n], 48u + 3u * n, 100, 0);
             for (i = 0; i < 20u; i++) {
                 track_render(&trk[0], b, CTL);
                 wtb_post(&trk[0], b, CTL, 32767);

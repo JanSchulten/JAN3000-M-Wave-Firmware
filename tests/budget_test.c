@@ -25,7 +25,8 @@ static void setup(void)
     memset(trk, 0, sizeof trk);
     host_tracks_init();
     for (p = 0; p < NPART; p++) {
-        host_preset(&trk[p], ENGI_WSHAPE, 3);       /* (a pad: long release) */
+        host_preset(&trk[p], 0, 1);                 /* ANALOG SOFT PAD (long release; 2.2 % a voice: 20 of them are
+                                                     * within the cost model, 2.8c, which WSHAPE's 6.7 % are not) */
         trk[p].p[P_VOICE] = V_POLY;
         trk[p].p[P_SUS] = 127;
     }

@@ -19,6 +19,8 @@
 #ifdef DUALCORE_BREAK
 #define C1_PI(t) 0u                                 /* (dualcore_test.c: the parts' copies put back into one; the
                                                      * second core's output must then differ, or the check proves nothing) */
+#define C1_SC(sc) 0u                                /* .. and the cores' Plaits scratch (plaits_voice.c PLV), the
+                                                     * part's until the audio plan's 2.8b: SWARM and PRTCL share it then */
 #endif
 #define main hostsim_main
 #include "hostsim.c"
