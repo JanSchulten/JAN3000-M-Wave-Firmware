@@ -195,14 +195,14 @@ static void scene_room(void)
 }
 
 /* ------------------------------------------------------- 4. the split --- */
-/* fx.c mix_split without the table: every mask's cost summed from the parts one by one, 1 .. 15, the busier core as
- * mix_split weighs it (core 0: its parts, its own load fix, the hand-over; core 1: its parts) */
-static uint32_t split_ref(const uint32_t *cost, uint32_t fix, uint32_t keep)
+/* Reference without the subset table: sum each core's parts one by one, then add a job's hand-over to the
+ * longer render. Events and FX are serial with the render for every candidate. */
+static uint32_t split_ref(const uint32_t *cost, uint32_t keep)
 {
     uint32_t m, i, best = 0, all = 0, lo;
     for (i = 0; i < NPART; i++)
         all += cost[i];
-    lo = fix + all;
+    lo = all;
     for (m = 1; m < 1u << NPART; m++) {
         uint32_t a = 0, w0, w;
         if (m & keep)
@@ -210,8 +210,8 @@ static uint32_t split_ref(const uint32_t *cost, uint32_t fix, uint32_t keep)
         for (i = 0; i < NPART; i++)
             if (m >> i & 1u)
                 a += cost[i];
-        w0 = fix + all - a + C1_HAND;
-        w = w0 > a ? w0 : a;
+        w0 = all - a;
+        w = (w0 > a ? w0 : a) + C1_HAND;
         if (w < lo) {
             lo = w;
             best = m;
@@ -232,7 +232,7 @@ static int test_split(void)
         }
         idle_fpu = keep ? 0 : 1;
         for (n = 0; n < 4000u; n++) {
-            uint32_t r, ref, got, c1m, fix;
+            uint32_t r, ref, got, c1m;
             for (k = 0; k < NPART; k++) {
                 seed ^= seed << 13;
                 seed ^= seed >> 17;
@@ -246,19 +246,17 @@ static int test_split(void)
             seed ^= seed >> 17;
             seed ^= seed << 5;
             c1m = seed & 15u;                           /* measured on either core: the other core's slot is stale */
-            fix = n & 1u ? seed >> 4 & 16383u : 0u;     /* core 0's own load, or none (the host: the symmetric case) */
             for (k = 0; k < NPART; k++) {
                 ap_part_c0[k] = c1m >> k & 1u ? 31u : cost[k];
                 ap_part_c1[k] = c1m >> k & 1u ? cost[k] : 31u;
             }
             ap.c1m = (uint8_t)c1m;
-            ap.fixb = fix;
-            ref = split_ref(cost, fix, keep);
+            ref = split_ref(cost, keep);
             got = mix_split();
             if (ref != got) {
                 if (bad < 10u)
-                    printf("idle: split keep %u costs %u %u %u %u own %u: %u, the plain enumeration %u\n", keep, cost[0],
-                           cost[1], cost[2], cost[3], fix, got, ref);
+                    printf("idle: split keep %u costs %u %u %u %u: %u, the plain enumeration %u\n", keep, cost[0],
+                           cost[1], cost[2], cost[3], got, ref);
                 bad++;
             }
             cases++;
@@ -266,10 +264,9 @@ static int test_split(void)
     }
     idle_fpu = 1;
     ap.c1m = 0;
-    ap.fixb = 0;
     for (keep = 0; keep < NPART; keep++)
         ap_part_c0[keep] = ap_part_c1[keep] = 0, eqa.run[keep] = 0, trk[keep].nr = 0;
-    printf("idle: the split's mask as the enumeration of before, %u cases, every keep mask ... %s\n", cases,
+    printf("idle: the split's mask against plain enumeration, %u cases, every keep mask ... %s\n", cases,
            bad ? "FAIL" : "ok");
     return bad != 0;
 }

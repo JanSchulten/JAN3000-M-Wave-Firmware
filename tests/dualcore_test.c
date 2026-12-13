@@ -150,13 +150,10 @@ static uint64_t render_fork(const scen_t *sc, int dual, const char *mask, uint32
 }
 
 /* the split (fx.c mix_split) from the parts' measured ticks (aprof.c: the last block's on whichever core had it, the
- * test's hook: ap_part_c0 / ap_part_c1 and the mask ap.c1m, as the ISR leaves them) and core 0's own load (ap.fixb:
- * the events, the chain, the master and out, a block's share), with the second core's FPU right or not known to be
- * (C1_FPU 0: the parts that compute on it, a Plaits engine or ACID, a part whose EQ runs, stay on core 0, the others
- * are split as ever); nr: a part's voices rendered last block (track_t.nr: 0 with voices sounding now says the measure
- * is of a silent part, and the estimate counts) */
-static uint32_t split_of(const uint8_t eng[NPART], const uint32_t cost[NPART], uint32_t c1m, uint32_t fix, uint32_t eq,
-                         uint32_t fpu)
+ * test's hook: ap_part_c0 / ap_part_c1 and the mask ap.c1m, as the ISR leaves them). When C1_FPU is 0, Plaits,
+ * ACID and parts with active EQ stay on core 0. A part with voices sounding now and nr == 0 was silent in the
+ * last block, so the split uses the voice cost estimate. */
+static uint32_t split_of(const uint8_t eng[NPART], const uint32_t cost[NPART], uint32_t c1m, uint32_t eq, uint32_t fpu)
 {
     uint32_t k, m;
     host_tracks_init();
@@ -169,12 +166,10 @@ static uint32_t split_of(const uint8_t eng[NPART], const uint32_t cost[NPART], u
         eqa.run[k] = (uint8_t)(eq >> k & 1u);
     }
     ap.c1m = (uint8_t)c1m;
-    ap.fixb = fix;
     c1h_fpu = (uint8_t)fpu;
     m = mix_split();
     c1h_fpu = 1;
     ap.c1m = 0;
-    ap.fixb = 0;
     for (k = 0; k < NPART; k++)
         ap_part_c0[k] = ap_part_c1[k] = 0, eqa.run[k] = 0, trk[k].nr = 0;
     return m;
@@ -186,52 +181,51 @@ static uint32_t split_test(void)
                          FPU[NPART] = {ENGI_WSHAPE, ENGI_HARMON, ENGI_ACID, ENGI_SWARM},
                          LOAD[NPART] = {ENGI_SWARM, ENGI_PRTCL, 8, ENGI_VDRUM};
     static const uint32_t C1[NPART] = {900, 300, 300, 300}, C2[NPART] = {300, 300, 300, 300},
+                          NOGAIN[NPART] = {50, 50, 50, 50},
                           /* the full-load scene of 2026-12-12 (docs/MESSLAUF_1.md): p1 SWARM 404 us, p2 PRTCL 663,
                            * p3 GRAIN 332, p4 VDRUM 95 a half, in ticks a block */
-                          DEV[NPART] = {2424, 3978, 1992, 570};
+                          DEV[NPART] = {2424, 3978, 1992, 570},
+                          /* 2026-12-13, no USB audio: p1..p4 418, 602, 374, 115 us per half, 24 ticks/us / 4 blocks */
+                          RUN2[NPART] = {2508, 3612, 2244, 690};
     uint32_t bad = 0, m, k;
-    m = split_of(MIX, C1, 0, 0, 0, 1);
+    m = split_of(MIX, C1, 0, 0, 1);
     if (m != 1u) bad++, printf("dualcore: split, FPU right: WSHAPE against three ANALOG: the heavy part goes over (1), is %u   FAIL\n", m);
-    m = split_of(MIX, C1, 0, 0, 0, 0);
+    m = split_of(MIX, C1, 0, 0, 0);
     if (m != 14u) bad++, printf("dualcore: split, FPU unknown: the WSHAPE part must stay (14), is %u   FAIL\n", m);
-    m = split_of(INT, C2, 0, 0, 1u << 2, 0);
+    m = split_of(INT, C2, 0, 1u << 2, 0);
     if (!m || (m & 4u)) bad++, printf("dualcore: split, FPU unknown: the part with an EQ must stay, is %u   FAIL\n", m);
-    m = split_of(INT, C2, 0, 0, 0, 0);
+    m = split_of(INT, C2, 0, 0, 0);
     if (!m) bad++, printf("dualcore: split, FPU unknown: integer parts are split as ever, is 0   FAIL\n");
-    m = split_of(FPU, C1, 0, 0, 0, 0);
+    m = split_of(FPU, C1, 0, 0, 0);
     if (m) bad++, printf("dualcore: split, FPU unknown: four FPU parts all stay (0), is %u   FAIL\n", m);
-    m = split_of(FPU, C1, 0, 0, 0, 1);
+    m = split_of(FPU, C1, 0, 0, 1);
     if (!m) bad++, printf("dualcore: split, FPU right: four FPU parts are split, is 0   FAIL\n");
     if (!bad)
         printf("dualcore: until core 1's FPU is checked, the parts that compute on it stay on core 0   ok\n");
     /* the measured ticks steer it: the part that was on core 1 last block is read from core 1's slot */
-    m = split_of(MIX, C1, 1u, 0, 0, 1);
+    m = split_of(MIX, C1, 1u, 0, 1);
     if (m != 1u) bad++, printf("dualcore: split: the heavy part's ticks from core 1's slot (it was there), is %u   FAIL\n", m);
-    m = split_of(MIX, C1, 14u, 0, 0, 1);
+    m = split_of(MIX, C1, 14u, 0, 1);
     if (m != 1u) bad++, printf("dualcore: split: the light parts' ticks from core 1's slot (they were there), is %u   FAIL\n", m);
-    /* core 0's own load tips it: with 3 000 ticks of its own, 7 000 for the parts the heavy one must go over (core 0
-     * 3 000 + 900 + 100 against 7 000; the other way 3 000 + 7 000 + 100) */
-    {
-        static const uint32_t C3[NPART] = {7000, 300, 300, 300};
-        m = split_of(MIX, C3, 0, 3000, 0, 1);
-        if (m != 1u) bad++, printf("dualcore: split: core 0's own load, the heavy part goes over (1), is %u   FAIL\n", m);
-        m = split_of(MIX, C3, 0, 0, 0, 1);
-        if (m != 1u) bad++, printf("dualcore: split: no load of its own, the heavy part goes over too (1), is %u   FAIL\n", m);
-    }
-    /* the device's full load: with core 0's own 7 806 ticks a block (ev 142 + fx 757 + master 146 + out 256 us a half)
-     * SWARM, PRTCL and GRAIN go over (8 394 against 7 806 + 570 + 100: the closest the four allow); with less of its
-     * own (3 000) PRTCL and GRAIN (5 970 against 3 000 + 2 424 + 570 + 100 = 6 094) */
-    m = split_of(LOAD, DEV, 0, 7806, 0, 1);
-    if (m != 7u) bad++, printf("dualcore: split: the device's full load, core 0's own 7 806: SWARM PRTCL GRAIN over (7), is %u   FAIL\n", m);
-    m = split_of(LOAD, DEV, 0, 3000, 0, 1);
-    if (m != 6u) bad++, printf("dualcore: split: the device's full load, core 0's own 3 000: PRTCL GRAIN over (6), is %u   FAIL\n", m);
-    m = split_of(LOAD, DEV, 6u, 3000, 0, 1);
-    if (m != 6u) bad++, printf("dualcore: split: .. the same read from core 1's slots, is %u   FAIL\n", m);
-    /* all four go over when core 0's own load outweighs them; never with nothing of its own */
-    m = split_of(LOAD, C2, 0, 20000, 0, 1);
-    if (m != 15u) bad++, printf("dualcore: split: core 0's own load outweighs the parts: all four over (15), is %u   FAIL\n", m);
-    m = split_of(LOAD, C2, 0, 0, 0, 1);
-    if (m == 15u || !m) bad++, printf("dualcore: split: nothing of its own: a split, not all four (15), is %u   FAIL\n", m);
+    /* The 1 189 us of events, FX, master and out are outside the parallel render. The cheapest render pairs
+     * SWARM + GRAIN with PRTCL + VDRUM (792 vs 717 us), regardless of the core each pair gets. */
+    ap.half[AP_EV] = 183u * 24u;
+    ap.half[AP_FX] = 806u * 24u;
+    ap.half[AP_MASTER] = 181u * 24u;
+    ap.half[AP_OUT] = 19u * 24u;
+    ap_half_end();
+    m = split_of(LOAD, RUN2, 0, 0, 1);
+    ap.reset = 1;
+    ap_half_end();
+    if (m != 5u && m != 10u)
+        bad++, printf("dualcore: run 2 critical path: expected mask 5 or 10, got %u   FAIL\n", m);
+    m = split_of(LOAD, DEV, 6u, 0, 1);
+    if (m != 5u && m != 10u)
+        bad++, printf("dualcore: run 1 critical path with mixed tick sources: expected mask 5 or 10, got %u   FAIL\n", m);
+    /* Two parts on each core save 100 ticks, exactly the hand-over cost. */
+    m = split_of(LOAD, NOGAIN, 0, 0, 1);
+    if (m)
+        bad++, printf("dualcore: no split at the hand-over cost: expected mask 0, got %u   FAIL\n", m);
     /* nothing measured (the host, the first block): the estimate from the voices sounding, ENG_VCOST */
     {
         static const uint32_t Z[NPART] = {0, 0, 0, 0};
@@ -239,7 +233,7 @@ static uint32_t split_test(void)
         for (k = 0; k < 3u; k++)
             trk[1].v[k].active = 1;                     /* three ANALOG voices on part 1 */
         trk[0].v[0].active = 1;                         /* one WSHAPE voice on part 0: 1 125 against 1 102 + 150 */
-        m = split_of(MIX, Z, 0, 0, 0, 1);
+        m = split_of(MIX, Z, 0, 0, 1);
         memset(trk, 0, sizeof trk);
         host_tracks_init();
         if (m != 1u && m != 2u) bad++, printf("dualcore: split: nothing measured, the estimate from the voices (1 or 2), is %u   FAIL\n", m);
@@ -261,13 +255,13 @@ static uint32_t split_test(void)
     if ((m & 15u) != 5u || (m >> 14 & 3u) != 1u || (m >> 16) != 15u)
         bad++, printf("dualcore: split: a chord struck on a silent part: its estimate counts, four of its voices over (5, part 1, voices 0..3), is %x   FAIL\n", m);
     if (!bad)
-        printf("dualcore: the split from the measured ticks, core 0's own load and the estimate where nothing is measured   ok\n");
+        printf("dualcore: render critical path, hand-over and fallback to estimated ticks   ok\n");
     return bad + vsplit_test();
 }
 
 /* a part's voices on both cores (2.8b, fx.c mix_split's second half): a HRMNC part with eight voices measured at
  * 12 000 ticks (1 500 a voice) beside three cheap parts of 300 */
-static uint32_t vsplit_of(uint32_t eng, uint32_t nvoices, uint32_t fix, uint32_t spread, uint32_t fpu)
+static uint32_t vsplit_of(uint32_t eng, uint32_t nvoices, uint32_t spread, uint32_t fpu)
 {
     uint32_t k, m;
     memset(trk, 0, sizeof trk);
@@ -282,43 +276,34 @@ static uint32_t vsplit_of(uint32_t eng, uint32_t nvoices, uint32_t fix, uint32_t
     for (k = 0; k < nvoices; k++)
         trk[0].v[k].active = 1;
     trk[0].p[P_SPRD] = (int16_t)spread;
-    ap.fixb = fix;
     c1h_fpu = (uint8_t)fpu;
     m = mix_split();
     c1h_fpu = 1;
-    ap.fixb = 0;
     for (k = 0; k < NPART; k++)
         ap_part_c0[k] = 0;
     memset(trk, 0, sizeof trk);
     host_tracks_init();
     return m;
 }
-static uint32_t popc(uint32_t x) { uint32_t n = 0; while (x) n += x & 1u, x >>= 1; return n; }
 static uint32_t vsplit_test(void)
 {
     uint32_t bad = 0, m;
-    /* nothing of core 0's own: four of the eight voices over with two of the cheap parts (12 900 - 600 - 6 000 + 100
-     * = 6 400 here, 6 600 there; with all three cheap parts over 6 100 against 6 900) against the part whole over
-     * (12 000) */
-    m = vsplit_of(ENGI_HARMON, 8, 0, 0, 1);
-    if ((m & 15u) != 6u || (m >> 14 & 3u) != 0u || (m >> 16) != 15u)
-        bad++, printf("dualcore: voices: 8 HRMNC voices beside three cheap parts: 4 over with two of them (6, part 0, voices 0..3), is %x   FAIL\n", m);
-    /* core 0's own 7 806 (the device's full load): seven of the eight over, the cheap parts here (7 806 + 1 500 + 900 +
-     * 100 = 10 306 against 10 500; six over with the cheap parts 10 906 against 9 900) */
-    m = vsplit_of(ENGI_HARMON, 8, 7806, 0, 1);
-    if ((m & 15u) != 0u || (m >> 14 & 3u) != 0u || popc(m >> 16) != 7u)
-        bad++, printf("dualcore: voices: .. with core 0's own 7 806: seven over, the cheap parts here (0, part 0, 7 voices), is %x   FAIL\n", m);
+    /* Four voices plus one cheap part on core 1 gives 6 300 against 6 600. Sending two cheap parts instead swaps
+     * those costs, so the first mask wins. Sending the part whole would take 12 000 ticks before hand-over. */
+    m = vsplit_of(ENGI_HARMON, 8, 0, 1);
+    if ((m & 15u) != 2u || (m >> 14 & 3u) != 0u || (m >> 16) != 15u)
+        bad++, printf("dualcore: voices: 8 HRMNC voices beside three cheap parts: expected mask 2, part 0, voices 0..3, got %x   FAIL\n", m);
     /* the voices must be ones sounding: 4 of 4 active */
-    m = vsplit_of(ENGI_HARMON, 4, 0, 0, 1);
+    m = vsplit_of(ENGI_HARMON, 4, 0, 1);
     if ((m >> 16) & ~15u)
         bad++, printf("dualcore: voices: only voices sounding go over (4 active), is %x   FAIL\n", m);
     /* not for an engine whose voices share the part's state (SWARM: its random numbers), nor a SPREAD part, nor with
      * the second core's FPU unknown: the split by parts alone */
-    m = vsplit_of(ENGI_SWARM, 8, 0, 0, 1);
+    m = vsplit_of(ENGI_SWARM, 8, 0, 1);
     if (m >> 14) bad++, printf("dualcore: voices: SWARM's voices never split (its part's random numbers), is %x   FAIL\n", m);
-    m = vsplit_of(ENGI_HARMON, 8, 0, 100, 1);
+    m = vsplit_of(ENGI_HARMON, 8, 100, 1);
     if (m >> 14) bad++, printf("dualcore: voices: a SPREAD part's voices never split, is %x   FAIL\n", m);
-    m = vsplit_of(ENGI_HARMON, 8, 0, 0, 0);
+    m = vsplit_of(ENGI_HARMON, 8, 0, 0);
     if (m >> 14) bad++, printf("dualcore: voices: the second core's FPU unknown: no voice split, is %x   FAIL\n", m);
     if (!bad)
         printf("dualcore: a part's voices on both cores where that leaves the busier core lower; never for SWARM, SPREAD or an unknown FPU   ok\n");

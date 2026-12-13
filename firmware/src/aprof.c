@@ -11,10 +11,8 @@
  * The host's harnesses have no timer (AP_TICKS 0: nothing measured, nothing printed).
  * The second core writes its parts' ticks into a line of its own (ap_part_c1) and nothing else; this core reads them
  * after the wait, as it reads the sums (mx[1]), so the parts share nothing while they render (dualcore_test).
- * The split reads the profile too (the audio plan's 2.8a, fx.c mix_split): a part's last block on whichever core had
- * it (c1m says which), and what this core carries whatever the split, a block's share of the last half's events, FX,
- * master and out (fixb: the device run of 2026-12-12 had the split by ENG_VCOST at 74 + 19 % with the wait at 12 %,
- * where the parts' measured ticks and this core's own 1 300 us a half put it at 62 + 34) */
+ * The split (fx.c mix_split) uses each part's last block on whichever core had it (c1m says which). The stages before
+ * dispatch and after the join contribute to the half's total independently of which core renders a part. */
 enum { AP_EV, AP_PARTS, AP_WAIT, AP_FX, AP_MASTER, AP_OUT, AP_P0, AP_N = AP_P0 + NPART };
 static struct {
     uint32_t t;                              /* this core: when the stage running began */
@@ -23,7 +21,6 @@ static struct {
     uint32_t max[AP_N];                      /* .. the worst half's */
     uint32_t halves;                         /* halves summed */
     uint32_t c1_half;                        /* this half: the second core's parts' ticks (its load: audio.c) */
-    uint32_t fixb;                           /* the last half's ev + fx + master + out, a block's share (mix_split) */
     uint8_t c1m;                             /* the parts the second core rendered last block (bit k) */
     volatile uint8_t reset;                  /* the console asks for a fresh count (taken at a half's end) */
 } ap;
@@ -64,7 +61,6 @@ static uint32_t ap_half_end(void)            /* audio ISR, a half rendered: its 
             ap.max[i] = 0;
         }
     }
-    ap.fixb = (ap.half[AP_EV] + ap.half[AP_FX] + ap.half[AP_MASTER] + ap.half[AP_OUT]) >> 2;   /* (4 blocks a half) */
     for (i = 0; i < AP_N; i++) {
         uint32_t h = ap.half[i];
         ap.sum[i] += h;

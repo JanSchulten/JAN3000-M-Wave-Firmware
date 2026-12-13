@@ -1818,21 +1818,15 @@ static uint32_t part_ticks(uint32_t k, uint32_t *nv)   /* *nv: its voices soundi
         return c;
     return n * ENG_VCOST[eng_idx(t->engine)] * 5u / 2u + (n || t->tail ? 150u : 0u);
 }
-/* which parts go to the second core: the split of the parts' costs (part_ticks) that leaves the busier core the least,
- * this core's load being its parts, what it carries whatever the split (a block's share of the last half's events,
- * FX chain, master and out: aprof.c ap.fixb) and the hand-over (C1_HAND: the mailbox, the wait's polls, c1_add's 192
- * adds, ~4 us; the second core's load its parts alone); none when a split saves less than that. With nothing of its
- * own this core and the mask's complement weigh the same, so the heavier side goes over and the lighter one stays with
- * the hand-over (the first of two masks that tie wins: a strict <); all four may go over (15) when this core's own
- * load outweighs them, never on the host (fixb 0). Then the voices (2.8b): the dearest part that may split (mix_vsplit_ok,
- * two voices at least) at its cost a voice (its ticks over its voices sounding) against every mask of the other parts:
- * v of its voices on the second core where the busier core comes out lower still; the hand-over counts once, the job
- * carries both. Returns C1_ARG without n (the parts' mask, the split part, its voices for the second core: the first v
- * sounding) */
+/* Which parts go to the second core: minimize the longer of the two concurrent renders. Events run before the job,
+ * and FX, master and out after its join. Their time is the same for every split. A split must save more than its
+ * hand-over (C1_HAND: mailbox and join, ~4 us), so subtract that cost once from the local-only render's time. Then
+ * try moving voices of the dearest splittable part at its cost per voice, against every mask of the other parts.
+ * Returns C1_ARG without n (the parts' mask, the split part, and its first v sounding voices for the second core). */
 #define C1_HAND 100u
 static uint32_t mix_split(void)
 {
-    uint32_t m, i, best = 0, all, lo, fix = ap.fixb, keep = C1_FPU() ? 0u : mix_fpu_parts();
+    uint32_t m, i, best = 0, all, lo, keep = C1_FPU() ? 0u : mix_fpu_parts();
     uint32_t nv[NPART], k = NPART, ck = 0, bv = 0, vm = 0;
     uint32_t a[1u << NPART];                            /* every set's cost: a[m] = a[m less its top part] + that part's
                                                          * (15 adds; before, the four parts tested and summed for each of
@@ -1848,13 +1842,15 @@ static uint32_t mix_split(void)
         }
     }
     all = a[(1u << NPART) - 1u];
-    lo = fix + all;
+    if (all <= C1_HAND)
+        return 0;
+    lo = all - C1_HAND;
     for (m = 1; m < 1u << NPART; m++) {
         uint32_t w0, w;
         if (m & keep)
             continue;
-        w0 = fix + (all - a[m]) + C1_HAND;              /* this core: its parts, its own, the hand-over */
-        w = w0 > a[m] ? w0 : a[m];                      /* .. against the second core's parts: the busier one */
+        w0 = all - a[m];
+        w = w0 > a[m] ? w0 : a[m];                      /* the longer of the two renders */
         if (w < lo) {
             lo = w;
             best = m;
@@ -1866,7 +1862,7 @@ static uint32_t mix_split(void)
             uint32_t c0, c1;
             if ((m & keep) || (m >> k & 1u))
                 continue;
-            c0 = fix + (all - a[m]) + C1_HAND;          /* this core with the split part whole .. */
+            c0 = all - a[m];                            /* this core with the split part whole .. */
             c1 = a[m];
             for (v = 1; v < nv[k]; v++) {               /* .. v of its voices moved over, while the busier core falls */
                 uint32_t w0 = c0 - v * cv, w1 = c1 + v * cv, w = w0 > w1 ? w0 : w1;

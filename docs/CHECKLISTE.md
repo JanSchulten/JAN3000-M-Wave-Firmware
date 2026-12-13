@@ -62,13 +62,44 @@ Zeilen um die Hälfte zu niedrig.
 - [x] Über 85 % nimmt die Firmware Stimmen weg statt zu knacken: gemessen, kein Knacken in der Aufnahme, aber bei 8
       Tönen HRMNC AIR PAD fallen 6 der 8 Töne weg, bei PRTCL, WTABLE und SWARM 3. Das ist die nächste Baustelle des
       Audio-Plans (2.8: der zweite Kern rendert Stimmen eines Parts mit, DUALCORE_PLAN Schritt 7). Seit 2.8c
-      (`claude/audio-split`) nimmt die Firmware keine gehaltenen Töne mehr weg: eine Note über dem Kostenmodell
-      (`voice.c VOICE_PM`, 65 % eines Halbpuffers) stiehlt wie eine neunte Note; 8 AIR-PAD-Töne klingen als 3,
-      PRTCL / WTABLE 5, SWARM 6, `voices_shed` bleibt 0 (Host-Test `voice_budget_test`).
-- [ ] Nach 2.8 dieselbe Tabelle noch einmal (der Läufer macht sie in 3 Minuten): Ziel `parts` unter 85 % je Kern.
+      (`claude/audio-split`) stiehlt eine Note oberhalb des Kostenmodells (`voice.c VOICE_PM`, 65 % eines Halbpuffers)
+      beim Anschlag wie eine neunte Note. Der Host-Test `voice_budget_test` erwartet auf einem Kern 3 AIR-PAD-Stimmen,
+      5 für PRTCL / WTABLE und 6 für SWARM bei `voices_shed` 0. Der Schutz gegen Überlast wurde beibehalten.
+- [x] Nach 2.8 dieselbe Tabelle noch einmal gemessen. Ziel `parts` unter 85 % je Kern.
       Erwartung mit 2.8b (`claude/audio-split`): AIR PAD 7 Töne (4 Stimmen auf CPU1 = 78 %, 3 auf CPU0 = 58,5 % plus
       Grundlast), `cpu2_pct` nicht mehr 0 bei einer einzelnen HRMNC- oder WSHAPE-Spur; DRAWBARS 6, PRTCL / WTABLE 5,
       SWARM 6 Töne auf einem Kern (ihre Stimmen teilen nicht); `voices_shed` 0 in jeder Zeile.
+
+#### Gerätelauf 2 auf `62010ad` (2026-12-13)
+
+2ND CORE ON, acht MIDI-Töne je Preset. Der Läufer setzte ARP, Sends und INSERT zurück. `fx` lag bei 3–4 % Spitze.
+Die Wertepaare in der Tabelle zeigen den Durchgang mit USB-Audio bei 44,1 kHz und den Durchgang ohne USB-Audio.
+Details zur Volllast und zum Projekt A stehen in [MESSLAUF_1.md](MESSLAUF_1.md#gerätelauf-2-mit-phase-28-2026-12-13).
+
+| Engine / Preset | INFO CPU | `parts` max % (CPU0) | `p1` max % (beide Kerne) | `audio_late` | `voices_shed` |
+| --- | --- | --- | --- | --- | --- |
+| WSHAPE SOFT FOLD | 45+27 / 44+26 | 32 / 32 | 50 / 49 | 0 / 0 | 0 / 0 |
+| HRMNC BRIGHT LEAD | 31+19 / 30+19 | 10 / 10 | 23 / 23 | 0 / 0 | 0 / 0 |
+| HRMNC DRAWBARS | 59+43 / 58+43 | 45 / 45 | 78 / 78 | 0 / 0 | 0 / 0 |
+| HRMNC AIR PAD | 71+54 / 70+54 | 68 / 68 | 130 / 130 | 0 / 0 | 1 / 1 |
+| PRTCL DUST CLOUD | 66+54 / 65+54 | 11 / 11 | 60 / 60 | 0 / 0 | 0 / 0 |
+| WTABLE WAVE SCAN | 63+52 / 62+52 | 11 / 12 | 59 / 61 | 0 / 0 | 0 / 0 |
+| SWARM SAW CLOUD | 69+58 / 70+58 | 10 / 12 | 62 / 62 | 0 / 0 | 0 / 0 |
+| VDRUM Kit 1, 8 Lanes | 28+16 / 28+16 | 10 / 11 | 22 / 22 | 0 / 0 | 0 / 0 |
+
+Alle acht Presets erreichten in beiden Durchgängen `audio_late` 0. Bei AIR PAD griff der Schutz bis zur Messung
+während der zehn gehaltenen Sekunden je einmal ein (vorher sechsmal). `parts` misst CPU0. `p1` summiert die
+Renderzeit der Spur auf beiden Kernen, daher entsprechen die 130 % bei AIR PAD einem Gesamtaufwand über beide Kerne.
+`out` erreichte mit USB-Audio 2 % und ohne USB-Audio 1 % Spitze.
+
+#### Gerätelauf 3 mit dem `mix_split()`-Fix (2026-12-13)
+
+Paket `jan3000-mix-split-critical-path-74041f38.fwsc` vom Zweig `claude/mix-split-critical-path` (noch nicht
+eingecheckt), 2ND CORE ON. Von den acht Presets wurde nur HRMNC AIR PAD wiederholt: mit USB-Audio `67+52`, ohne
+`66+52`, `parts` 68 %, `p1` 132 / 130 %, `audio_late` 0, `voices_shed` 1, also wie in Lauf 2. Projekt A ohne
+USB-Audio fiel von 104 auf 2 verspätete Halbpuffer, die Volllast von 24 154 auf 1 864 (mit USB-Audio) und von
+14 955 auf 1 634 (ohne). Das Ziel 0 in der Volllast ist weiter offen. Die Tabellen stehen in
+[MESSLAUF_1.md](MESSLAUF_1.md#gerätelauf-3-mit-dem-mix_split-fix-2026-12-13).
 
 ### Stimmen nach CPU (neu)
 

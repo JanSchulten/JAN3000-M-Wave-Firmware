@@ -214,4 +214,138 @@ Kompressor-Zustände brauchen keine Untergrenze.
 | **2.8a Kernaufteilung nach gemessenen Ticks** | **erledigt** (`claude/audio-split`): `mix_split` teilt nach den Ticks des letzten Blocks je Part (`ap_part_c0/c1`, von dem Kern, der ihn hatte) und wiegt die Grundlast von CPU0 mit (`ap.fixb`: Events, Kette, Master, Out des letzten Halbpuffers, ein Viertel je Block); `ENG_VCOST` nur noch als Rückfall, wo nichts gemessen ist (erster Block, ein eben angeschlagener Akkord auf einem stillen Part, der Host). Alle vier dürfen hinüber, wenn die Grundlast überwiegt. Host-Tests: dualcore_test (die Volllast-Zahlen: mit 7 806 Ticks Grundlast gehen SWARM, PRTCL und GRAIN hinüber, 8 394 gegen 8 476), idle_test (64 000 Zufallsfälle gegen die einfache Aufzählung). Goldens unverändert. Ziel in der Volllast 62 + 34: Lauf 2 misst es |
 | **2.8b Teilung pro Stimme** | **erledigt** (`claude/audio-split`, DUALCORE_PLAN Schritt 7): der Auftrag eines Blocks trägt die Stimmen einer Maske eines Parts mit (WSHAPE, HRMNC; PRTCL / SWARM / WTABLE nicht: Zufallszahlen und Cache je Part), CPU0 addiert die Puffer bitgleich und führt den Part einmal zu Ende; die Teilung je Block aus den gemessenen Ticks je Stimme. Mit beiden Kernen rechnet die Aufnahme 140 %: **AIR PAD 8 Töne klingen als 7** (4 auf CPU1 = 78 %, 3 auf CPU0 = 58,5 + 15 % = 73,5 %; alle 8 wären 78 und 93 %, über der 85-%-Linie), GLASS BELL alle 8 (68 + 83 %), PRTCL / WTABLE / SWARM wie mit einem Kern (5 / 5 / 6), keine weggenommenen Stimmen. Host-Tests: dualcore_test (39 Szenen, jede mit Stimmenmasken), voice_budget_test. Lauf 2 misst `parts` je Kern |
 | **2.8c Stimmen nach Kosten** | **erledigt** (`claude/audio-split`): statt einer festen Grenze je Engine ein Kostenmodell in `voice.c` (`VOICE_PM`: je Stimme in Zehntelprozent eines Halbpuffers, aus der Tabelle oben; HRMNC nach AUX 19,5 / 17 / 10,6 %, PRTCL und WTABLE 12, SWARM 10,6, WSHAPE 6,7, VDRUM 3,3, die Integer-Engines aus `ENG_VCOST`). Eine Note über 65 % (`VOICE_LIMIT`: 80 % minus 15 % für Events, Master, Out) stiehlt wie eine neunte Note (die älteste gehaltene, nie der Bass; weitere, bis es passt), statt aufgenommen und zwei Halbpuffer später weggenommen zu werden: 8 AIR-PAD-Töne klingen als 3 von Anfang an (DRAWBARS 6, PRTCL / WTABLE 5, SWARM 6, WSHAPE und die Integer-Engines alle 8), `voices_shed` bleibt 0. Die Kette ist nicht im Modell; das Wegnehmen bleibt die Sicherung dahinter. Host-Test `tests/voice_budget_test.c` (der echte ISR mit einer Uhr, die das Modell liest: ohne Modell 8 Töne, 6 weggenommen, wie am Gerät). Goldens: die vier HRMNC-Presets mit 4-Ton-Akkorden über 65 % (AIR PAD, GLASS BELL, COMB KEYS, SPECTRAL) klingen jetzt mit 3 Stimmen. Nach 2.8b steigt die Grenze auf zwei Kerne |
-| 2.9 Gerätelauf 2 | nach 2.8 dieselben Szenen mit dem Läufer, einmal mit `--audio none` für das echte `out` |
+| 2.9 Gerätelauf 2 | am 2026-12-13 mit und ohne USB-Audio gemessen, Ergebnisse unten |
+| 2.10 `mix_split()` nach dem längeren der beiden Renderpfade | am 2026-12-13 am Gerät gemessen (`claude/mix-split-critical-path`, noch nicht eingecheckt): die Grundlast von CPU0 (`ap.fixb`) ist aus der Teilung heraus, weil Events vor dem Auftrag und FX, Master und Out nach dem Zusammenführen laufen und bei jeder Teilung gleich lang sind. Ergebnisse unter Gerätelauf 3 |
+
+## Gerätelauf 2 mit Phase 2.8 (2026-12-13)
+
+Gemessen am selben FM-1 mit 2ND CORE ON. Die Ausgangsmessung lief auf `b92fe47`. Für den Vergleich wurde das
+freigegebene Image `62010ad` (`FM-1_953`) installiert. Der Läufer lief auf `15de276`. Die Änderungen seit `62010ad`
+betreffen den Läufer, seine Tests und seine Dokumentation.
+
+### Projekt A vor der Installation
+
+Der Läufer lud das gespeicherte Projekt A per SysEx und spielte es jeweils 30 Sekunden über MIDI-Clock ab.
+120 BPM und 16 Steps ergeben rund 15 Umläufe. `playing` war in allen drei Durchgängen 1.
+
+| USB-Audio am Gerät | INFO CPU | `audio_late` | `voices_shed` | USB-Unterläufe | Knacken / Aussetzer laut WAV | Im Loop-Raster | `prof` max % (ev / parts / wait / fx / master / out / p1 / p2 / p3 / p4) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 48 kHz, WAV 44,1 kHz | 73+28 | 256 | 535 | 958 | 18 / 0 | 7 von 18 | 17 / 19 / 52 / 30 / 7 / 17 / 20 / 14 / 17 / 19 |
+| 44,1 kHz | 71+32 | 137 | 426 | 488 | 24 / 2 | 16 von 26 | 17 / 21 / 53 / 30 / 7 / 2 / 22 / 13 / 16 / 19 |
+| aus | 66+28 | 111 | 402 | – | – | – | 17 / 21 / 52 / 30 / 7 / 1 / 20 / 13 / 16 / 19 |
+
+Die 111 verspäteten Halbpuffer ohne USB-Audio belegen Überlast im Gerät. Die Häufung bei 44,1 kHz zeigt eine
+wiederkehrende Phase relativ zum Aufnahmestart. Für `audio_late` liegt die Summe über die ganze Aufnahme vor.
+Im 48-kHz-Durchgang stieg das Maximum seit Start auf 3 227 µs (111 % von 2 902 µs).
+
+### Projekt A nach der Installation
+
+| USB-Audio am Gerät | INFO CPU | `audio_late` | `voices_shed` | USB-Unterläufe | Knacken / Aussetzer laut WAV | Im Loop-Raster | `prof` max % (ev / parts / wait / fx / master / out / p1 / p2 / p3 / p4) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 44,1 kHz | 69+30 | 146 | 436 | 523 | 18 / 2 | 13 von 20 | 17 / 24 / 53 / 30 / 8 / 2 / 21 / 16 / 16 / 19 |
+| aus | 68+30 | 104 | 399 | – | – | – | 16 / 21 / 52 / 30 / 7 / 1 / 20 / 14 / 16 / 19 |
+
+Bei gleichem USB-Modus liegt `audio_late` in derselben Größenordnung wie vor dem Update (137 → 146 mit 44,1 kHz,
+111 → 104 ohne USB-Audio). Der 44,1-kHz-Lauf erreichte mit 2 968 µs erneut mehr als einen ganzen Halbpuffer (102 %).
+`wait` blieb bei 52–53 % Spitze und `fx` bei 30 %. Ohne USB-Audio erreicht `out` nur 1 % Spitze. Das Gerät meldete
+bei allen Durchgängen `no crash record`.
+
+### Presets und FPU
+
+Bei allen acht Presets blieb `audio_late` mit und ohne USB-Audio bei 0. Bei HRMNC AIR PAD sank `voices_shed` von
+6 auf 1 je Durchgang. Mit USB-Audio zeigte INFO `71+54`, und CPU0s `parts` erreichte 68 % Spitze (vorher 156 %
+auf CPU0). Das `p1`-Maximum von 130 % summiert die Arbeit der Spur auf beiden Kernen. Ohne USB-Audio lagen die
+Werte bei `70+54`, 68 % und 130 %. Der Vergleich je Preset steht in [CHECKLISTE.md](CHECKLISTE.md#4-cpu-messen-das-wichtigste).
+
+Die FPU-Sonde meldete `fpu_state` 1. `fpu_fmac_ns10` und `fpu_den_ns10` lagen beide bei 337, `fpu_den` blieb bei 0.
+
+### Volllast mit und ohne USB-Audio
+
+Je fünf Minuten mit 41 164 MIDI-Ereignissen und 2ND CORE ON. DELAY CLOUD (FDBK 60), CHORUS FLANGER,
+Vierband-EQ und MASTER COMP wurden am Gerät eingestellt und für beide Durchgänge beibehalten. In den Läufen
+vom 12. Dezember wurden EQ und COMP von Hand unterschiedlich eingestellt. Der gespeicherte Vergleichslauf
+mit `77+23` lief am FM-1 mit 48 kHz USB-Audio. Der neue Durchgang mit USB-Audio lief am FM-1 mit 44,1 kHz.
+
+| Wert | b92fe47, erster Lauf | b92fe47, zweiter Lauf | 62010ad, USB-Audio | 62010ad, ohne USB-Audio |
+| --- | --- | --- | --- | --- |
+| INFO CPU | 74+19 | 77+23 | 85+44 | 82+43 |
+| `audio_late` (Anteil am Soll von rund 103 400 Halbpuffern) | 3 626 (3,5 %) | 10 038 (9,7 %) | 24 154 (23,4 %) | 14 955 (14,5 %) |
+| `voices_shed` | 4 850 | 4 668 | 4 371 | 4 589 |
+| `audio_max_us` seit Start | 4 917 | 4 917 | 3 726 (128 %, neues Maximum) | 3 726 (Maximum aus dem vorherigen Durchgang) |
+| `prof` max % (ev / parts / wait / fx / master / out) | 22 / 76 / 10 / 30 / 7 / 18 | 18 / 74 / 12 / 30 / 7 / 16 | 25 / 54 / 58 / 32 / 8 / 2 | 25 / 59 / 58 / 31 / 8 / 1 |
+| `prof` p1 / p2 / p3 / p4 max % | – | – | 38 / 39 / 30 / 29 | 37 / 37 / 29 / 30 |
+| `wait` avg / max µs | 38 / – | 55 / 353 | 1 114 / 1 687 | 1 058 / 1 704 |
+| `fx` avg µs | 757 | 791 | 822 | 806 |
+| `out` avg / max µs | 256 / – | 260 / 465 | 30 / 79 | 19 / 49 |
+| Knacken / Aussetzer laut WAV | 1 / 0 | 0 / 0 | 46 / 51 | – |
+
+Die Volllast verfehlte das Ziel von 0 verspäteten Halbpuffern in beiden Durchgängen. CPU1 arbeitete mehr als im
+Referenzlauf und `wait` auf CPU0 war mit 58 % Spitze deutlich höher. Ohne USB-Audio sank `out` auf 49 µs Spitze,
+während 14 955 verspätete Halbpuffer verblieben. Die WAV des USB-Durchgangs hat 294,84 s, der USB-Unterlaufzähler
+stieg um 100 304. Die WAV-Markierungen enthalten damit auch mögliche USB-Artefakte. Beide Durchgänge meldeten
+`no crash record`.
+
+Die Berichte und WAVs liegen lokal in `devtest-results/20261213-165647-b92fe47-slot-a*` sowie
+`devtest-results/20261213-170052-62010ad/`. `messbloecke.md` enthält die unbearbeiteten `results.md`-Blöcke
+mit einer Deutung je Durchgang. Die Aufnahmen entstanden ohne Host-Referenzrender (`build/gen` fehlte).
+
+## Gerätelauf 3 mit dem `mix_split()`-Fix (2026-12-13)
+
+Gemessen am selben FM-1 mit 2ND CORE ON, direkt nach Gerätelauf 2. Installiert war das Paket
+`jan3000-mix-split-critical-path-74041f38.fwsc` (`FM-1_953`, App-Image 581 016 B) vom Arbeitsstand des Zweigs
+`claude/mix-split-critical-path` auf `15de276`. Der Vergleich ist `62010ad` aus Gerätelauf 2: dieselben Szenen,
+derselbe Läufer, dieselbe von Hand eingestellte FX-Kette. Die Wertepaare zeigen `62010ad` → mit Fix.
+
+### Projekt A ohne USB-Audio
+
+Slot A per SysEx geladen, 30 Sekunden über MIDI-Clock, 16 Steps bei 120 BPM. `playing` 1, `uac_alt` 0.
+
+| Wert | `62010ad` | mit Fix |
+| --- | --- | --- |
+| INFO CPU | 68+30 | 62+21 |
+| `audio_late` | 104 | 2 |
+| `voices_shed` | 399 | 2 |
+| `audio_max_us` seit Start | 2 968 (102 %) | 2 729 (94 %, frisch gestartetes Gerät) |
+| `wait` avg µs / max % | 955 / 52 | 41 / 12 |
+| `prof` max % (ev / parts / wait / fx / master / out / p1 / p2 / p3 / p4) | 16 / 21 / 52 / 30 / 7 / 1 / 20 / 14 / 16 / 19 | 17 / 46 / 12 / 30 / 7 / 1 / 24 / 16 / 24 / 26 |
+
+CPU0 rendert wieder selbst mit (`parts` 21 → 46 % Spitze), statt auf CPU1 zu warten (`wait` 52 → 12 %). Die
+verspäteten Halbpuffer und die weggenommenen Stimmen sind damit bis auf je 2 verschwunden.
+
+### Volllast mit und ohne USB-Audio
+
+Je fünf Minuten mit 41 164 MIDI-Ereignissen. Der Durchgang mit USB-Audio lief am FM-1 mit 44,1 kHz.
+
+| Wert | USB-Audio | ohne USB-Audio |
+| --- | --- | --- |
+| INFO CPU | 85+44 → 72+32 | 82+43 → 77+37 |
+| `audio_late` (Anteil am Soll von rund 103 400 Halbpuffern) | 24 154 → 1 864 (23,4 → 1,8 %) | 14 955 → 1 634 (14,5 → 1,6 %) |
+| `voices_shed` | 4 371 → 4 116 | 4 589 → 4 901 |
+| `audio_max_us` seit Start | 3 726 → 3 616 (125 %, neues Maximum seit der Installation) | 3 616 (Maximum aus dem Durchgang davor) |
+| `prof` max % (ev / parts / wait / fx / master / out) | 25 / 54 / 58 / 32 / 8 / 2 → 24 / 70 / 29 / 32 / 8 / 3 | 25 / 59 / 58 / 31 / 8 / 1 → 22 / 66 / 29 / 31 / 7 / 1 |
+| `prof` p1 / p2 / p3 / p4 max % | 38 / 39 / 30 / 29 → 45 / 44 / 26 / 34 | 37 / 37 / 29 / 30 → 46 / 44 / 28 / 29 |
+| `wait` avg / max µs | 1 114 / 1 687 → 83 / 864 | 1 058 / 1 704 → 141 / 865 |
+| `fx` avg µs | 822 → 809 | 806 → 804 |
+| `out` avg / max µs | 30 / 79 → 28 / 89 | 19 / 49 → 17 / 46 |
+| Knacken / Aussetzer laut WAV | 46 / 51 → 11 / 2 | – |
+
+`audio_late` fiel in beiden Durchgängen auf rund ein Zehntel, das Ziel von 0 verspäteten Halbpuffern ist aber
+weiter verfehlt, und der längste Halbpuffer liegt mit 3 616 µs noch über einem ganzen (2 902 µs). `voices_shed`
+blieb in der Größenordnung von Lauf 2: der Schutz nimmt in der Volllast weiter Stimmen weg. Die `wait`-Spitze
+halbierte sich auf 29 %, `fx` blieb mit 31–32 % der größte feste Posten auf CPU0. Beide Durchgänge meldeten
+`no crash record`.
+
+### HRMNC AIR PAD
+
+Acht MIDI-Töne, zehn Sekunden gehalten, AUX 30.
+
+| USB-Audio | INFO CPU | `audio_late` | `voices_shed` | `parts` max % (CPU0) | `p1` max % (beide Kerne) |
+| --- | --- | --- | --- | --- | --- |
+| 44,1 kHz | 71+54 → 67+52 | 0 → 0 | 1 → 1 | 68 → 68 | 130 → 132 |
+| aus | 70+54 → 66+52 | 0 → 0 | 1 → 1 | 68 → 68 | 130 → 130 |
+
+Unverändert, wie erwartet: die Teilung je Stimme (2.8b) bestimmt diese Szene, nicht die Grundlast.
+
+Die Berichte und WAVs liegen lokal in `devtest-results/20261213-175529-mix-split-74041f38/`; `auswertung.md`
+enthält die Wertepaare und die unbearbeiteten `results.md`-Blöcke. Die Aufnahmen entstanden ohne
+Host-Referenzrender. Die übrigen sieben Presets und die FPU-Sonde wurden in diesem Lauf nicht wiederholt.
