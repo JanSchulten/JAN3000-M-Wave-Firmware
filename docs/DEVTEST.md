@@ -33,6 +33,16 @@ Gerät umschaltet (`uboot`), wird vom Runner nie gesendet.
    16 Sechzehntel): liegen alle an einer Stelle des Loops, kommen sie vom Loop-Ende (ein zu langer Block am Takt 1,
    `audio_late` zählt dann einen je Loop, oder ein Retrigger dort), verstreut kommen sie von den Klängen selbst.
    Die Aufnahme liegt als `own.wav` bei.
+   **Ohne Hand am Gerät:** mit `--scene DATEI` (`tools/devtest_scenes/*.json`) baut der Runner die Szene selbst
+   auf, per SysEx: je Spur Preset, Parameter (`params`, die Namen aus `P` in `fm1_devtest.py`: LEVEL, VOICE,
+   CHOR, DLY, REV, SHIM, ITYPE ...), die Steps (`TRACK_STEP`: Noten, `"tie"`, `"rest"` oder 0, oder
+   `{notes, time, acc, slide, vel, hit, accent}`; `hit` / `accent` sind die Lane-Masken des Drum-Grids), LEN und
+   DIV 1/16, das Tempo; oder `"project": 0..3` lädt ein gespeichertes Projekt. Den Transport fährt er dann über
+   MIDI (`--transport midi`, mit einer Szene der Default): CLOCK per SysEx auf USB, MIDI-Clock im Tempo der Szene,
+   Start, die Aufnahme, Stop, CLOCK wieder zurück (`--transport hand`: du drückst PLAY wie oben). Nur die FX-Kette
+   (DELAY- und CHORUS-Typ, EQ, COMP) bleibt, wie sie am Gerät steht: sie hat keine SysEx-Parameter.
+   `tools/devtest_scenes/loop_click.json` ist die Szene zum Knacken am Loop-Ende (ACID SQUELCH, WSHAPE WARM PAD,
+   NOISE WIND, VDRUM ELECTRO, die Sends an).
 
 Jede Aufnahme wird analysiert (numpy): **Aussetzer** (Läufe gleicher Frames länger als ein Block von 32, exakte
 Nullen eingeschlossen, wo davor Signal war und, wenn es ein Host-Render gibt, wo der Host dort Signal hat),
@@ -66,10 +76,12 @@ python3 tools/fm1_devtest.py --headless            # alles, der Markdown-Block a
 python3 tools/fm1_devtest.py --headless --only fpu --only presets
 python3 tools/fm1_devtest.py --dry-run --fast      # ohne Gerät: Beispieldaten, die Seite zum Ausprobieren
 python3 tools/fm1_devtest.py --headless --only own  # das eigene Pattern, das am Gerät läuft, 30 s
+python3 tools/fm1_devtest.py --headless --only own --scene tools/devtest_scenes/loop_click.json   # die Szene per SysEx, Transport per MIDI
 ```
 
 Weitere Optionen: `--minutes 2` (Volllast kürzer), `--hold 10` (Sekunden je Preset), `--seconds 30` und
-`--loop-steps 16` (das eigene Pattern: Aufnahmelänge, Loop-Länge in Sechzehnteln), `--audio NAME` (der
+`--loop-steps 16` (das eigene Pattern: Aufnahmelänge, Loop-Länge in Sechzehnteln), `--scene DATEI` und
+`--transport midi|hand` (die Szene per SysEx, der Transport über MIDI-Clock oder von Hand), `--audio NAME` (der
 Audio-Eingang, ein Teil des Namens oder seine Nummer; ohne Angabe der, in dessen Namen „Felucca“ oder „FM-1“
 steht), `--midi NAME`, `--console /dev/cu.usbmodem1234`, `--out ORDNER`, `--no-render` (kein Host-Render).
 

@@ -20,10 +20,15 @@ Runs (docs/MESSLAUF_1.md is the protocol they follow):
            VDRUM), CC sweeps, 5 minutes by default (--minutes); `status` and `prof` before and after, the recording
   fpu      the FPU probe once (it refuses in the first 30 s after boot: the runner waits)
   own      the user's own pattern, playing on the unit (--only own; not in the default run: it needs the unit
-           playing): `status`, `dbg` and `prof` before, a recording of --seconds (30), the three again; the
-           recording's clicks and dropouts laid onto the loop's grid (status's bpm, --loop-steps 1/16 steps):
-           grouped at one phase of the loop they come from the loop's end (a late half there, a retrigger),
-           not from the sounds
+           playing, or a scene): `status`, `dbg` and `prof` before, a recording of --seconds (30), the three
+           again; the recording's clicks and dropouts laid onto the loop's grid (status's bpm, --loop-steps 1/16
+           steps): grouped at one phase of the loop they come from the loop's end (a late half there, a
+           retrigger), not from the sounds. With --scene FILE (tools/devtest_scenes/*.json: presets, parameters
+           and the steps of each track, or a project slot) the runner sets the tracks up over SysEx
+           (TRACK_STEP, TRACK_PARAM, SET bpm) and, --transport midi (the default with a scene), runs the unit's
+           transport itself: CLOCK set to USB, MIDI clock at the scene's tempo, Start, the recording, Stop,
+           CLOCK put back. Nothing is left for a hand on the unit but the FX chain (DELAY / CHORUS type, EQ,
+           COMP: no SysEx), which stays as the unit has it
 
   python3 tools/fm1_devtest.py                  the page at http://127.0.0.1:<port>/ (web/devtest/)
   python3 tools/fm1_devtest.py --headless       everything without the page: JSON and a Markdown block
@@ -72,16 +77,20 @@ CHORD8 = (60, 64, 67, 71, 62, 65, 69, 72)    # tests/hostsim.c CHORD=8: keys 7 1
 
 # the editor protocol (web/EDITOR_PROTOCOL.md): the frame, the commands used here, the ids that are fixed
 SYSEX_HDR = (0x7D, 0x46, 0x4C)
-CMD = {"INFO": 1, "SET": 3, "NAMES": 10, "PRESET": 8, "PING": 25, "TRACK": 27, "TRACK_PARAM": 31, "MENU_SET": 73}
+CMD = {"INFO": 1, "GET": 2, "SET": 3, "NAMES": 10, "PRESET": 8, "PROJECT": 9, "PING": 25, "TRACK": 27, "TRACK_STEP": 30,
+       "TRACK_PARAM": 31, "MENU_SET": 73}
 # the engine numbers (append-only; EDITOR_PROTOCOL.md "engine byte")
 ENGINE = {"ANALOG": 0, "LOFI": 3, "SAMPLE": 4, "WHEEL": 7, "GRAIN": 8, "PHYS": 9, "DRUM": 10, "NOISE": 11, "FM6": 12,
           "ANALOG2": 14, "VDRUM": 15, "WSHAPE": 17, "HRMNC": 18, "PRTCL": 19, "WTABLE": 20, "SWARM": 21, "ACID": 22}
 # track parameter ids (core.h, the P_* enum: append-only; tests/devtest_test.py checks them against descdump's
 # build/host/desc.json when it is there)
 P = {"LEVEL": 0, "ATK": 1, "DEC": 2, "SUS": 3, "REL": 4, "AMODE": 17, "ARATE": 18, "AOCT": 19, "AGATE": 20,
-     "AHOLD": 23, "CHOR": 34, "DLY": 35, "REV": 36, "VOICE": 37, "PAN": 39, "MUTE": 40, "CHRD": 81, "VOIC": 82,
-     "ITYPE": 96, "IA": 97, "IMIX": 100, "SHIM": 103}
-G = {"BPM": 0, "RTYPE": 24}      # global ids (core.h G_*)
+     "AHOLD": 23, "SLEN": 29, "SDIV": 30, "CHOR": 34, "DLY": 35, "REV": 36, "VOICE": 37, "PAN": 39, "MUTE": 40,
+     "CHRD": 81, "VOIC": 82, "ITYPE": 96, "IA": 97, "IMIX": 100, "SHIM": 103}
+G = {"BPM": 0, "CLOCK": 2, "RTYPE": 24}      # global ids (core.h G_*); CLOCK: 0 INT, 1 USB, 2 TRS (params.c N_CLOCK)
+CLOCK_USB = 1
+SDIV_16TH = 2                    # P_SDIV's 1/16 (params.c N_DIV)
+STEP_TIME = {"note": 0, "tie": 1, "rest": 2}   # core.h ST_NOTE, ST_TIE, ST_REST
 MENU_2ND_CORE = 33               # MENU_SET id (EDITOR_PROTOCOL.md: 2ND CORE, 0 ON / 1 OFF, from the next power-on)
 # the standard CC map (midi_control.c MIDI_CC_MAP): the CCs a sweep can turn
 CC = {"LEVEL": 7, "PAN": 10, "RES": 71, "REL": 72, "ATK": 73, "CUT": 74, "DEC": 75, "REV": 91, "CHO": 93, "DLY": 94}
@@ -708,6 +717,10 @@ class MidiLink:
         for ch in range(4):
             self.cc(ch, 123, 0)
 
+    def realtime(self, status):
+        """0xF8 clock, 0xFA start, 0xFC stop (the unit follows them with CLOCK on USB)"""
+        self.out.send(self.mido.Message({0xF8: "clock", 0xFA: "start", 0xFB: "continue", 0xFC: "stop"}[status]))
+
     def request(self, pkt, timeout=0.5):
         """one SysEx request, its reply (the device answers one at a time; a push frame is skipped)"""
         cmd = pkt[4]
@@ -878,6 +891,9 @@ class DryMidi:
         self.track = 0
         self.tracks = [[17, 0] for _ in range(4)]    # engine, preset a track
         self.params = {}
+        self.steps = {}                              # (track, index) -> the TRACK_STEP bytes
+        self.playing = 0                             # the transport (MIDI start / stop with CLOCK on USB)
+        self.pulses = 0                              # MIDI clock pulses seen
 
     def note(self, ch, note, vel, on=True):
         self.log.append((self.clock.now(), "on" if on else "off", ch, note, vel))
@@ -890,9 +906,25 @@ class DryMidi:
     def all_off(self):
         self.held.clear()
 
+    def realtime(self, status):
+        if status == 0xF8:
+            self.pulses += 1                         # (not logged: 48 a second)
+            return
+        self.log.append((self.clock.now(), "rt", status, None, None))
+        if self.params.get(("g", G["CLOCK"]), 0) == CLOCK_USB:   # as the unit: only with CLOCK on USB
+            self.playing = 1 if status in (0xFA, 0xFB) else 0
+
     def request(self, pkt, timeout=0.5):
         cmd, a = pkt[4], list(pkt[5:-1])
         self.log.append((self.clock.now(), "sysex", cmd, tuple(a), None))
+        if cmd == CMD["GET"]:
+            return [a[0], a[1]] + v14(self.params.get(("g", a[1]), 0))
+        if cmd == CMD["PROJECT"]:
+            return [a[0], a[1], 1]
+        if cmd == CMD["TRACK_STEP"]:
+            if len(a) > 2:
+                self.steps[(a[0], a[1])] = tuple(a[2:])
+            return a if len(a) > 2 else [a[0], a[1], 0, 0, 0, 0, 0, 2, 0, 100, 0, 0, 0]
         if cmd == CMD["INFO"]:
             out = list(b"0.2-dev\0") + [len(DRY_ENGINES), 115, 27, 64, 107]
             for n in DRY_ENGINES:
@@ -945,8 +977,8 @@ track {track}
 batt_raw 812
 engine {engine}
 preset {preset}
-bpm 120
-playing 0
+bpm {bpm}
+playing {playing}
 boots 14
 usb_resets 1
 usb_sof 1
@@ -1026,6 +1058,8 @@ class DryConsole:
             e, p = self.midi.tracks[self.midi.track] if self.midi else (17, 0)
             return DRY_STATUS.format(uptime=self.uptime_ms(), cpu=cpu, cpu2=cpu2, max_us=1800 + cpu * 9, late=0,
                                      shed=0, track=(self.midi.track + 1) if self.midi else 1,
+                                     bpm=(self.midi.params.get(("g", G["BPM"])) or 120) if self.midi else 120,
+                                     playing=self.midi.playing if self.midi else 0,
                                      engine=DRY_ENGINES[e], preset=DRY_PRESET_NAMES.get(e, ["-"])[p % 8],
                                      rx=len(self.midi.log) if self.midi else 0, alt=1,
                                      pkts=self.uptime_ms(), blocks=self.uptime_ms() * 1378 // 1000)
@@ -1181,6 +1215,23 @@ class Editor:
         a = self.link.request(sysex(CMD["SET"], 1, gid, *v14(value)))
         return unv14(a[2], a[3]) if a and len(a) >= 4 else None
 
+    def get_global(self, gid):
+        a = self.link.request(sysex(CMD["GET"], 1, gid))
+        return unv14(a[2], a[3]) if a and len(a) >= 4 else None
+
+    def track_step(self, track, index, notes, time_, flags, vel, hit=0, accent=0):
+        """TRACK_STEP: the step's notes (up to 4), time (0 NOTE, 1 TIE, 2 REST), flags (1 accent, 2 slide), velocity
+        and the drum grid's hit / accent lane masks (EDITOR_PROTOCOL.md v5: three bytes); True when the unit echoed"""
+        n = [int(x) & 0x7F for x in notes][:4]
+        hits = [hit & 0x7F, accent & 0x7F, (hit >> 7) | ((accent >> 7) << 1)]
+        a = self.link.request(sysex(CMD["TRACK_STEP"], track, index, len(n), *(n + [0] * (4 - len(n))), time_, flags,
+                                    vel, *hits))
+        return a is not None and a[:2] == [track, index]
+
+    def project_load(self, slot):
+        a = self.link.request(sysex(CMD["PROJECT"], 0, slot), timeout=2.5)
+        return a is not None and a[:2] == [0, slot] and (len(a) < 3 or a[2] == 1)
+
 
 # ------------------------------------------------------------------ runner ---
 
@@ -1190,6 +1241,80 @@ ALL_STEPS = STEPS + (OWN_STEP,)
 OWN_SECONDS = 30.0
 OWN_MANUAL = ("Am Gerät das eigene Pattern starten (PLAY) und laufen lassen; nichts drücken, bis die Aufnahme vorbei "
               "ist. Dann Weiter")
+
+
+def scene_step(x):
+    """one step of a scene file -> (notes, time, flags, vel, hit, accent): a list of notes, a note, "tie", "rest"
+    or 0, or {notes, time, acc, slide, vel, hit, accent} (hit / accent: the drum grid's lane masks)"""
+    if x is None or x == 0 or x == "rest":
+        return [], STEP_TIME["rest"], 0, 100, 0, 0
+    if x == "tie":
+        return [], STEP_TIME["tie"], 0, 100, 0, 0
+    if isinstance(x, int):
+        x = {"notes": [x]}
+    elif isinstance(x, list):
+        x = {"notes": x}
+    notes = [int(n) & 0x7F for n in x.get("notes", [])][:4]
+    time_ = STEP_TIME[x.get("time", "note")]
+    flags = (1 if x.get("acc") else 0) | (2 if x.get("slide") else 0)
+    return notes, time_, flags, int(x.get("vel", 100)) & 0x7F, int(x.get("hit", 0)) & 0xFF, int(x.get("accent", 0)) & 0xFF
+
+
+def load_scene(path):
+    """a scene file (tools/devtest_scenes/*.json): {name, bpm, loop_steps, seconds, tracks: [{track, engine, preset,
+    params: {P name: value}, steps: [..]}], or project: slot 0..3 instead of tracks}; checked, the steps parsed"""
+    sc = json.loads(Path(path).read_text())
+    out = {"name": sc.get("name", Path(path).stem), "bpm": int(sc.get("bpm", 120)),
+           "loop_steps": int(sc.get("loop_steps", 16)), "seconds": float(sc.get("seconds", OWN_SECONDS)),
+           "project": sc.get("project"), "tracks": []}
+    if out["project"] is not None and not 0 <= int(out["project"]) <= 3:
+        raise ValueError("scene: project slot 0..3")
+    for t in sc.get("tracks", []):
+        if t["engine"] not in ENGINE:
+            raise ValueError(f"scene: engine {t['engine']}?")
+        for k in t.get("params", {}):
+            if k not in P:
+                raise ValueError(f"scene: parameter {k}? ({', '.join(P)})")
+        steps = [scene_step(x) for x in t.get("steps", [])]
+        if len(steps) > 128:
+            raise ValueError("scene: at most 128 steps")
+        out["tracks"].append({"track": int(t["track"]) & 3, "engine": t["engine"], "preset": t.get("preset", ""),
+                              "index": int(t.get("index", 0)), "params": dict(t.get("params", {})), "steps": steps})
+    return out
+
+
+class MidiClock:
+    """MIDI clock on the link's port from a thread: 24 pulses a beat at bpm (the firmware takes its tempo from them:
+    midi_clock.c, six clocks a 1/16), scheduled on the clock (the dry run's runs fast), until stop()"""
+
+    def __init__(self, link, bpm, clock=None):
+        self.link, self.bpm, self.clock = link, float(bpm), clock or Clock()
+        self.pulses = 0
+        self._stop = threading.Event()
+        self.thread = None
+
+    def _run(self):
+        step = 60.0 / self.bpm / 24.0
+        nxt = self.clock.now()
+        while not self._stop.is_set():
+            self.link.realtime(0xF8)
+            self.pulses += 1
+            nxt += step
+            wait = nxt - self.clock.now()
+            if wait > 0:
+                self.clock.sleep(wait)
+            elif wait < -1.0:                        # far behind (the host slept): start the schedule afresh
+                nxt = self.clock.now()
+
+    def start(self):
+        self._stop.clear()
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def stop(self):
+        self._stop.set()
+        if self.thread:
+            self.thread.join(2.0)
 
 
 def loop_phase(times, period, window=0.06):
@@ -1214,8 +1339,12 @@ class Runner:
     the headless loop) follows the events; a manual step waits on `go` ("Weiter")"""
 
     def __init__(self, midi=None, console=None, audio=None, out=None, clock=None, host=None, minutes=5.0,
-                 hold_s=HOLD_S, rows=None, log=print, seconds=OWN_SECONDS, loop_steps=16):
+                 hold_s=HOLD_S, rows=None, log=print, seconds=OWN_SECONDS, loop_steps=16, scene=None, transport=None):
         self.midi, self.console, self.audio = midi, console, audio
+        self.scene = scene                           # load_scene's dict, or None: the unit's own pattern
+        self.transport = transport or ("midi" if scene else "hand")   # who starts the unit: MIDI clock, or a hand
+        if scene:
+            seconds, loop_steps = scene["seconds"], scene["loop_steps"]
         self.seconds, self.loop_steps = seconds, loop_steps
         self.editor = Editor(midi) if midi else None
         self.clock = clock or Clock()
@@ -1534,27 +1663,94 @@ class Runner:
             self.emit("message", text=FULLLOAD_RESTORE)
         self.set_state(fullload=res, progress=1.0)
 
+    def setup_scene(self, res):
+        """the scene's tracks on the unit over SysEx (or its project slot): presets, parameters, the steps, LEN and
+        DIV 1/16, the tempo. -> "sysex", "manual" (a preset the unit did not take: by hand) or False (aborted)"""
+        sc = self.scene
+        how = "sysex"
+        if self.editor and self.editor.info:
+            self.editor.set_global(G["BPM"], sc["bpm"])
+        if sc.get("project") is not None:
+            if not (self.editor and self.editor.info and self.editor.project_load(int(sc["project"]))):
+                text = f"Bitte am Gerät das Projekt {'ABCD'[int(sc['project'])]} laden (SAVE > PROJECT), dann Weiter"
+                how = "manual" if self.wait_user(text, "preset") else False
+            return how
+        for t in sc["tracks"]:
+            if self.aborted:
+                return False
+            h = self.load_or_ask(t["track"], t["engine"], t["index"], t["preset"])
+            if h is False:
+                return False
+            if h != "sysex":
+                how = "manual"
+                continue
+            tr = t["track"]
+            for name, value in t["params"].items():
+                self.editor.track_param(tr, P[name], value)
+            n = len(t["steps"])
+            if n:
+                self.editor.track_param(tr, P["SLEN"], n)
+                self.editor.track_param(tr, P["SDIV"], SDIV_16TH)
+                for i, (notes, time_, flags, vel, hit, accent) in enumerate(t["steps"]):
+                    if not self.editor.track_step(tr, i, notes, time_, flags, vel, hit, accent):
+                        self.emit("message", text=f"TRACK_STEP {tr + 1}/{i + 1}: keine Antwort")
+                        how = "manual"
+                        break
+        return how
+
     def run_own(self):
-        """the user's own pattern, playing on the unit: status, dbg and prof before, a recording of --seconds, the
-        three again (nothing sent over MIDI); the recording's clicks and dropouts on the loop's grid (loop_phase)"""
-        res = {"seconds": self.seconds, "loop_steps": self.loop_steps, "status": "running", "manual": OWN_MANUAL}
+        """the user's own pattern on the unit (or --scene's tracks, set up over SysEx): status, dbg and prof
+        before, a recording of --seconds, the three again; nothing played over MIDI. --transport midi: the runner
+        runs the unit's transport (CLOCK on USB, MIDI clock at the tempo, Start .. Stop, CLOCK put back); hand: the
+        user starts PLAY and presses Weiter. The recording's clicks and dropouts on the loop's grid (loop_phase)"""
+        sc = self.scene
+        res = {"seconds": self.seconds, "loop_steps": self.loop_steps, "status": "running", "manual": OWN_MANUAL,
+               "scene": sc["name"] if sc else None, "transport": self.transport}
         self.set_state(own=res, progress=0.0, message="Eigenes Pattern")
-        if not self.wait_user(OWN_MANUAL + ": die Aufnahme dauert %.0f Sekunden" % self.seconds, "own"):
-            res["status"] = "aborted"
-            return
+        if sc:
+            how = self.setup_scene(res)
+            if how is False:
+                res["status"] = "aborted"
+                return
+            res["loaded_by"] = how
+        clk = None
+        midi_transport = self.transport == "midi" and self.editor is not None and self.editor.info is not None
+        if midi_transport:
+            res["manual"] = "nichts: der Runner startet und stoppt das Gerät über MIDI-Clock"
+            clk = self.editor.get_global(G["CLOCK"])
+            if self.editor.set_global(G["CLOCK"], CLOCK_USB) != CLOCK_USB:
+                self.emit("message", text="CLOCK lässt sich nicht auf USB stellen: bitte PLAY von Hand")
+                midi_transport = False
+        if not midi_transport:
+            if not self.wait_user(OWN_MANUAL + ": die Aufnahme dauert %.0f Sekunden" % self.seconds, "own"):
+                res["status"] = "aborted"
+                return
         before = self.status()
         res["status_before"] = before
         res["dbg_before"] = parse_kv(self.cmd("dbg"))
         res["prof_before"] = self.prof()
-        bpm = before.get("bpm") or 120
+        bpm = (sc["bpm"] if sc else None) or before.get("bpm") or 120
         res["bpm"] = bpm
         res["loop_s"] = round(self.loop_steps * 15.0 / bpm, 4)      # a 1/16 step is a quarter of a beat
-        res["playing"] = before.get("playing")
-        if self.console and not before.get("playing"):
+        ticker = None
+        if midi_transport:                           # the clock first (the unit reads its tempo from it), then Start
+            ticker = MidiClock(self.midi, bpm, self.clock)
+            ticker.start()
+            self.clock.sleep(0.3)
+            self.midi.realtime(0xFA)
+        elif self.console and not before.get("playing"):
             self.emit("message", text="status sagt playing 0: läuft das Pattern am Gerät?")
         during = {}
         rec = self.play([], self.seconds, progress=lambda p: self.set_state(progress=p),
                         at=(self.seconds / 2.0, lambda: during.update(self.status())), notes_off=False)
+        if midi_transport:
+            self.midi.realtime(0xFC)
+            ticker.stop()
+            res["clock_pulses"] = ticker.pulses
+            self.editor.set_global(G["CLOCK"], clk if clk is not None else 0)
+        res["playing"] = during.get("playing", before.get("playing"))
+        if self.console and not res["playing"]:
+            self.emit("message", text="status sagt playing 0 während der Aufnahme: das Gerät hat nicht gespielt")
         res["prof"] = self.prof()
         after = self.status()
         res["status_during"], res["status_after"] = during, after
@@ -1583,7 +1779,7 @@ class Runner:
         return {"version": 1, "started": s.get("started"), "connections": s["connections"], "editor": s.get("editor"),
                 "host_render": s.get("host_render"), "minutes": self.minutes, "hold_s": self.hold_s,
                 "fpu": s.get("fpu"), "rows": s.get("rows", []), "fullload": s.get("fullload"), "own": s.get("own"),
-                "seconds": self.seconds, "loop_steps": self.loop_steps,
+                "seconds": self.seconds, "loop_steps": self.loop_steps, "scene": self.scene["name"] if self.scene else None,
                 "crash": s.get("crash"), "console_log": self.console_log}
 
     def write_results(self):
@@ -1683,6 +1879,15 @@ def markdown(r):
     if own:
         L.append(f"### 6. Eigenes Pattern am Gerät, {own.get('seconds', '-')} s "
                  f"({own.get('loops', '-')} Loops von {own.get('loop_steps', '-')} Steps bei {own.get('bpm', '-')} BPM)")
+        L.append("")
+        if own.get("scene"):
+            L.append(f"Szene `{own['scene']}` per SysEx aufgebaut (Presets, Parameter, Steps; geladen: "
+                     f"{own.get('loaded_by', '-')}), Transport {own.get('transport')}"
+                     + (f" (MIDI-Clock, {own['clock_pulses']} Pulse)" if own.get("clock_pulses") is not None else "")
+                     + f"; `playing` in der Aufnahme: {own.get('playing', '-')}.")
+        else:
+            L.append(f"Das Pattern, das am Gerät lief; Transport {own.get('transport')}; `playing` in der Aufnahme: "
+                     f"{own.get('playing', '-')}.")
         L.append("")
         L.append("| Wert | gemessen | Bedeutung |")
         L.append("| --- | --- | --- |")
@@ -1918,6 +2123,9 @@ def main(argv=None):
                     help="run only this step (repeatable); own: the unit's own pattern, not in the default run")
     ap.add_argument("--seconds", type=float, default=OWN_SECONDS, help="the own pattern's recording (default 30)")
     ap.add_argument("--loop-steps", type=int, default=16, help="the own pattern's loop in 1/16 steps (default 16)")
+    ap.add_argument("--scene", metavar="FILE", help="own: a scene file (tools/devtest_scenes/*.json) set up over SysEx")
+    ap.add_argument("--transport", choices=("midi", "hand"),
+                    help="own: who starts the unit: midi (MIDI clock and Start; the default with a scene) or hand")
     ap.add_argument("--audio", metavar="NAME", help="the audio input device (part of its name, or its index)")
     ap.add_argument("--midi", metavar="NAME", help="the MIDI port (part of its name)")
     ap.add_argument("--console", metavar="DEV", help="the serial console device")
@@ -1931,8 +2139,9 @@ def main(argv=None):
     for k, v in why.items():
         print(f"{k}: {v}", file=sys.stderr)
     host = None if a.no_render else HostRender()
+    scene = load_scene(a.scene) if a.scene else None
     runner = Runner(midi, console, audio, out=a.out, clock=clock, host=host, minutes=a.minutes, hold_s=a.hold,
-                    seconds=a.seconds, loop_steps=a.loop_steps)
+                    seconds=a.seconds, loop_steps=a.loop_steps, scene=scene, transport=a.transport)
     what = a.only or list(STEPS)
     try:
         if a.headless:
