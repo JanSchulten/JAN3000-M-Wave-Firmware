@@ -703,9 +703,8 @@ Installiert über USB-MIDI (Paket `e5ce2a90`), dieselben fünf Durchgänge wie m
 
 - Das Modell greift jetzt in der Volllast: 635 und 432 eigene Übernahmen statt rund 70. Verspätete Halbpuffer
   ein Drittel weniger (891 → 586, 1 438 → 916), abgeworfene Stimmen 11 bis 16 % weniger.
-- Die Volllast bleibt rot. Die Bremse wirft weiter rund 3 500 Stimmen in fünf Minuten ab. Das Modell rechnet mit
-  Mitteln und hält sie unter 77 %; die Halbpuffer über 85 % entstehen aus der Streuung um dieses Mittel (Notenstarts
-  und Arp-Schritte in `ev`, höchstens 30 % eines Halbpuffers; `parts` höchstens 79 %).
+- Die Volllast bleibt rot. Die Bremse wirft weiter rund 3 500 Stimmen in fünf Minuten ab. Woher sie kommen, steht im
+  nächsten Abschnitt: nicht aus Spitzen bei Notenstarts, sondern aus der Lage der ganzen Verteilung.
 - Je Part am Gerät im Mittel über alle Halbpuffer: SWARM 25,1 %, PRTCL 25,5, GRAIN 16,7, VDRUM 8,8. Das Modell rechnet,
   solange der Part klingt, mit SWARM 29,6 % (mit dem EQ-Band), PRTCL 21,9, GRAIN 12,6, VDRUM 11,4. PRTCL liegt am
   Gerät darüber.
@@ -715,3 +714,45 @@ Installiert über USB-MIDI (Paket `e5ce2a90`), dieselben fünf Durchgänge wie m
   der Strom läuft (`uac_alt` 1). Klicks lassen sich daraus nicht beurteilen; die Last des USB-Audios ist gemessen.
 
 Die Berichte: `devtest-results/20261214-160914-cost-model-abef623/`.
+
+### Woher die restlichen Abwürfe kommen (2026-12-14, ohne Installation)
+
+Drei Messungen am Gerät mit `abef623`, ohne neue Firmware; jede lädt wie die Läufe oben zuerst Projekt A.
+
+**1. Der Zeitverlauf** (`build/device-test/fullload_timeline.py`: die Volllast, `prof` alle 0,1 s, `status` alle 0,5 s;
+`analyze_timeline.py`; `devtest-results/20261214-163049-fullload-timeline`): 3 462 Abwürfe, 566 verspätete Halbpuffer,
+so viele wie im Lauf oben. Die Bremse wirft gleichmäßig ab, rund 12 Stimmen in der Sekunde, 35 je 1 000 Halbpuffer,
+in jedem 20-s-Abschnitt gleich viele. Sie folgt weder dem 30-s-Dreieck der Sends noch dem 8-s-Dreieck des Cutoffs, und
+in Abschnitten mit 70 % CPU0 wirft sie so oft ab wie in solchen mit 78 %.
+
+**2. Der Zustand der Bremse** (`fullload_timeline.py --mem`: `audio.c shed_over`, `shed_count` und `felucca_dbg.last_us`
+mit `memr` gelesen, die Adressen aus `build/felucca.elf`; `analyze_guard.py`; `devtest-results/20261214-164020-ablation`,
+je 1,5 Minuten):
+
+| Szene | Abwürfe je 1 000 Halbpuffer | verspätet je 1 000 | über 85 % (Bremse) | ein Halbpuffer allein: Mittel / p90 / p99 |
+| --- | --- | --- | --- | --- |
+| Volllast | 35,3 | 6,2 | 9,9 % | 75,4 / 81,0 / 102,9 % |
+| ohne die Controller-Fahrten | 34,3 | 4,4 | 8,5 % | 75,5 / 81,0 / 95,7 % |
+| ohne den ARP auf Spur 1 | 35,2 | 5,4 | 7,8 % | 75,6 / 81,1 / 98,3 % |
+
+- Ein Halbpuffer rendert im Mittel 75 % und streut nur mäßig: 90 % liegen unter 81 %. Die Bremse rechnet die
+  geschachtelten TIMER5-Aufrufe mit (`shed_check`: die Zeit mit ihnen, `last_us` ohne), rund 3 Punkte. So liegt jeder
+  zehnte Halbpuffer über 85 % und etwa jeder dreißigste bildet ein Paar. Die Abwürfe kommen also aus der Lage der ganzen
+  Verteilung, nicht aus einzelnen Spitzen. Ohne die Controller-Fahrten und ohne den ARP bleiben es gleich viele.
+- Die verspäteten Halbpuffer sind eine eigene kleine Gruppe einzelner Halbpuffer mit 90 bis 107 %. Die
+  Controller-Fahrten tragen etwa 30 % davon, der ARP etwa 13 %.
+- Die Nachbildung am Host sieht diese Streuung nicht. Geschlossen mit der echten Bremse (`flr_cl.c`, die Stufen auf die
+  Mittel des Geräts geeicht) trifft sie jedes Mittel auf wenige µs, wirft aber 51 statt 3 462 Stimmen ab. Über die
+  Bremse urteilen kann nur das Gerät.
+
+**3. Was die Hebel bringen:**
+- *Eine tiefere Grenze:* Bei 74 % und 72 % ändert sich in der Nachbildung fast nichts (4,9 Stimmen, Schätzung 71 %).
+  Erst 70 % senkt die Last, um gut 5 Punkte, mit 3,9 statt 4,9 Stimmen (SWARM 1,5 statt 2,2). AIR PAD auf zwei Kernen
+  hätte dann 5 statt 6 Stimmen, auf einem Kern 2 statt 3, GLASS BELL auf zwei Kernen 7 statt 8.
+- *CPU1 besser nutzen:* CPU1 liegt in der Volllast bei 47 bis 53 %, CPU0 bei 75 %. CPU0 trägt neben SWARM, GRAIN und
+  VDRUM (1 500 µs) die Events (192), die Busse (`fx` 263: CHORUS/FLANGER, DELAY CLOUD, die Rückwege) und den Master
+  (150). CPU1 rechnet PRTCL und die Hall-Kerne (1 355). Liefen CHORUS und DELAY wie die Hall-Kerne einen Block später
+  auf CPU1 (geschätzt rund 155 µs, aus den Stufenläufen oben), mit PRTCL weiter dort, wäre CPU0 bei etwa 1 990 µs, also
+  68 % statt 75 %. Das kostet keine Stimme.
+- *Die Bremse ohne TIMER5:* Gemessen an 85 % ohne die geschachtelten Aufrufe läge die Hälfte weniger Halbpuffer
+  darüber. Das ändert aber nur, wann sie greift; an den verspäteten Halbpuffern ändert es nichts.
