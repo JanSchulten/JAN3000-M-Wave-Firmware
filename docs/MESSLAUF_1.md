@@ -520,7 +520,68 @@ Dazu die Läufe von Gerätelauf 4 (`58cbb42`, die serielle Kette) mit `c2145e0`:
 - »Nur DELAY« und »nur CHORUS« (der REVERB schläft) liegen 11 und 27 µs über `b725c7e`; »keine« ist gleich. Der Grund
   ist nicht geklärt (der schlafende Hall rechnet jetzt zwei Kopien von 128 B mehr; die Läufe streuen in dieser Größe).
 - Zweiter Kern: `cpu2_gave_up` 0, `cpu2_bad` 0, FPU ok, Stack höchstens 960 von 2 816 B, kein Absturz.
-- Die Volllast bleibt rot: Dort bindet das Stimmenmodell nicht (rund 4 200 abgeworfene Stimmen in zwei Minuten); die
-  FX-Kette ist als Hebel damit ausgeschöpft.
+- Die Volllast bleibt rot: Dort bindet das Stimmenmodell nicht (rund 4 200 abgeworfene Stimmen in fünf Minuten, die
+  Volllast-Durchgänge laufen fünf, die Stufenläufe zwei Minuten); die FX-Kette ist als Hebel damit ausgeschöpft.
+- Das Modell selbst greift etwas öfter: `voices_given_up` minus `voices_shed` (die eigenen Übernahmen des Modells) 68
+  und 64 statt rund 5 in Gerätelauf 4, die Hall-Last auf CPU1 zählt mit.
 
 Die Berichte: `devtest-results/20261214-hall-c1-c2145e0/` (Stufen) und `devtest-results/20261214-140153-hall-c1-c2145e0/`.
+
+## Warum das Stimmenmodell in der Volllast nicht greift (2026-12-14)
+
+Die Volllast-Szene (`fullload_scene`, Seed 1, fünf Minuten) am Host nachgespielt: hostsim mit den vier Presets, den
+Sends, dem INSERT, dem ARP und HALL, die Profil-Hooks der Firmware (`aprof.c AP_TICKS`) auf dem Befehlszähler des Kernels.
+Je Block die Befehle der Events und jedes Parts und die klingenden Stimmen; die Mittel je Part auf die Mittel des Geräts
+(`c2145e0`, ohne USB) umgerechnet. Werkzeug und Auswertung liegen lokal in `build/device-test/fullload-replay/`.
+Die Nachbildung trifft das Gerät: CPU0 im Mittel 77 % (Gerät 79 %), 3,7 % der Halbpuffer über 85 % (Gerät: die Bremse in
+4,1 %), Spitze zu Mittel je Part 1,5 bis 2,6 (Gerät 1,6 bis 3,0).
+
+**1. Das Modell verweigert in dieser Szene nie eine Stimme.** Am Host mit dem festen Anteil und der Hall-Last des Geräts
+(22,7 und 21,4 %) keine einzige: die 1 150 Übernahmen sind die gewöhnlichen innerhalb eines Parts und mit und ohne
+Grenze gleich. Seine Schätzung: der vollere Kern 45 %, mit dem festen Anteil 68 %, unter seiner Grenze von 83 %.
+
+**2. Die Tabelle liegt in beide Richtungen daneben.** Je Part im Mittel, Tabelle (Stimmen × `VOICE_PM`) gegen gemessen:
+
+| Part | Stimmen im Mittel | Tabelle | gemessen |
+| --- | --- | --- | --- |
+| SWARM mit ARP | 3,6 | 38,5 % | 26,6 % |
+| PRTCL-Linie | 1,8 | 21,5 % | 27,1 % |
+| GRAIN, ein langer Ton | 1,0 | 1,2 % | 17,5 % |
+| VDRUM-Kit | 1,2 Lanes | 4,0 % | 9,6 % |
+
+GRAIN ist der größte Fehler und einer der Art: sein Grain-Pool gehört dem Part, die Stimmen teilen ihn
+(`eng_grain.c`: GR_NG je Part, durch GR_LOAD_MAX begrenzt), die Kosten hängen an DENS und SIZE, nicht an der Zahl der
+Stimmen; »8 Töne geteilt durch 8« (`ENG_VCOST`) macht daraus 1,2 % je Stimme. SWARM steht zu hoch, weil die Werte
+der FPU-Engines aus dem schlimmsten Halbpuffer stammen, die der Integer-Engines aus Schätzungen: zwei verschiedene
+Grundlagen in einer Tabelle.
+
+**3. Auch mit richtigen Zahlen bliebe es knapp.** Mit GRAIN als Kosten des Parts (17,9 %, solange er klingt) stünde
+das Modell im Mittel bei 55 + 22,7 = 78 %, im oberen Zehntel an seiner Grenze. Die Grenze (83 %) liegt aber nur
+2 Punkte unter der Bremse (85 % in zwei Halbpuffern hintereinander), und die Halbpuffer von CPU0 streuen: Median 78 %,
+90 % unter 82, 99 % unter 91. In den Halbpuffern über 85 % liegen alle Parts etwas höher (je rund 50 µs) und die
+Events deutlich (Stimmstarts: ein Block mit Akkorden auf allen vier Spuren kostet am Host 19-mal einen ohne Ereignis,
+Noten auf PRTCL und VDRUM das 9-fache, Controller-Fahrten das 4,5-fache, die Arp-Schritte (intern, ohne MIDI) bis zum
+48-fachen; das Modell kennt diese Kosten nicht, sie fallen auf CPU0 an).
+Verschoben um x Punkte bei gleicher Streuung (Nachbildung):
+
+| CPU0 im Mittel | über 85 % | zwei hintereinander | über 100 % |
+| --- | --- | --- | --- |
+| 77,4 % (heute) | 3,7 % | 223 | 249 |
+| 73,4 % | 1,5 % | 20 | 156 |
+| 69,4 % | 0,8 % | 10 | 97 |
+| 65,4 % | 0,4 % | 4 | 60 |
+
+Die Halbpuffer über 100 % (am Gerät `audio_late`, 891) folgen langsam: sie kommen aus seltenen großen Spitzen. Diese
+Spalte ist die unsicherste der Nachbildung (die Events des Geräts haben einen großen festen Anteil, ihre Spitzen sind
+mit dem Mittel umgerechnet).
+
+**Was folgt.** Die Bremse nimmt zuerst ausklingende Stimmen (`shed_voice`), die rund 4 200 Abwürfe in fünf Minuten sind
+also vermutlich meist Ausklänge des Arps und der Linie (nicht gemessen: der Zähler trennt nicht). Hörbar sind eher die
+verspäteten Halbpuffer (0,9 %). Wege:
+1. Die Tabelle auf eine Grundlage stellen (das Mittel je Stimme), GRAIN als Kosten des Parts: das Modell schätzt dann
+   richtig, greift aber erst an seiner Grenze.
+2. Die Grenze senken (`VOICE_CORE2`), so dass das Mittel 6 bis 8 Punkte unter der Bremse liegt: kaum noch Abwürfe,
+   aber weniger Stimmen überall.
+3. Die Kosten messen statt schätzen: je Part aus den Ticks, die `mix_split` schon hat (Grundkosten des Parts und je
+   Stimme), so kennt das Modell auch GRAIN, INSERT und EQ; größerer Umbau, am Host nicht mehr deterministisch.
+4. Hinnehmen und nach `audio_late` urteilen.
