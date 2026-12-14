@@ -389,3 +389,39 @@ den Host-Test.
 
 Die Berichte liegen lokal in `devtest-results/20261213-211820-voice-chain-58cbb42/`. Alle fünf Durchgänge meldeten
 `no crash record`.
+
+## Die FX-Kette Stufe für Stufe (2026-12-14)
+
+Derselbe FM-1 mit `58cbb42`, 2ND CORE ON, die Volllast je zwei Minuten ohne USB-Audio, die FX-Kette am Gerät wie in
+Lauf 3 und 4 (DELAY CLOUD, CHORUS FLANGER, EQ, COMP, REVERB HALL). Je Durchgang sendet nur ein Bus: die Sends der
+vier Spuren per SysEx (REV 60, DLY 50, SHIM 40, CHOR 60 oder 0), und die Szene ohne ihre Controller-Fahrten auf den
+Sends (CC für REV auf Spur 1, DLY und CHO auf Spur 2: sie überschreiben die Sends, vier erste Durchgänge mit ihnen
+waren deshalb ohne Aussage und stehen nicht in der Tabelle).
+
+| Sends | `fx` avg / max µs | Anteil am Halbpuffer (avg) | INFO CPU | `audio_late` | `voices_shed` |
+| --- | --- | --- | --- | --- | --- |
+| keine | 114 / 179 | 4 % | 64+51 | 17 | 68 |
+| nur REVERB (HALL) | 422 / 517 | 15 % | 72+46 | 131 | 1 296 |
+| nur DELAY (CLOUD) | 451 / 540 | 16 % | 74+44 | 145 | 1 429 |
+| nur SHIMMER | 729 / 842 | 25 % | 72+34 | 484 | 1 732 |
+| nur CHORUS (FLANGER) | 789 / 912 | 27 % | 66+28 | 439 | 1 761 |
+| alle vier | 787 / 913 | 27 % | 65+27 | 537 | 1 772 |
+| alle vier, mit den Controller-Fahrten (die Szene wie in Lauf 4) | 786 / 899 | 27 % | 69+31 | 539 | 1 753 |
+| .. dasselbe mit ROOM statt HALL | 680 / 798 | 23 % | 75+39 | 548 | 1 705 |
+
+Was daraus folgt:
+
+- Die Kette ruht ohne Eingang: 114 µs (4 %). Ohne FX ist die Volllast fast sauber (17 verspätete Halbpuffer und 68
+  weggenommene Stimmen in zwei Minuten statt 537 und 1 772): die FX-Kette ist der Grund der Überlast.
+- Ein Hall-Kern (`hall_block`) kostet rund 310 µs, 10,6 % eines Halbpuffers. Der REVERB als HALL ist einer, der
+  SHIMMER ein zweiter: »nur SHIMMER« ist »nur REVERB« plus 307 µs, weil der SHIMMER in den REVERB weiterläuft.
+- Der CLOUD-DELAY und der FLANGER selbst kosten je rund 30 µs. »Nur DELAY« kostet trotzdem 451 µs, weil seine Echos
+  den REVERB wecken, und »nur CHORUS« kostet so viel wie alle vier zusammen: der CHORUS weckt über die Kette SHIMMER,
+  DELAY und REVERB, auch wenn keine Spur dorthin sendet. In der seriellen Kette mit MIX 2 auf den Werkswerten kostet
+  also ein einzelner Chorus-Send 27 % eines Halbpuffers statt rund 5 %.
+- Die Schätzung aus den Kostenbudgets (HALL rund 80 % der FX-Stufe, 650 µs) war doppelt so hoch wie gemessen; die
+  zwei Hall-Kerne zusammen sind es: 620 µs, 21 %.
+
+Die Berichte liegen lokal in `devtest-results/20261214-fx-stages-58cbb42/` (`7-…` bis `12-…`, dazu `1-alles` und
+`3-room-statt-hall`).
+
