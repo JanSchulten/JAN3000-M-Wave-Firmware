@@ -342,7 +342,9 @@ in the project extras (`XTRA_V4`) and a page (`GR_KEY`: `key_knob` / `key_poll` 
   `hj_rout`); CPU0 leaves those alone from the hand-over to the join, and a test calling a bus alone gets the kernel in
   place (`hj_due` is 0 outside `mix_block`). `mix_split` counts their ticks (`ap_hall`, `c1_fix`) as CPU1's load before
   any part, voice.c as `voice_c1_q4` (audio.c averages `ap.hall`). Tests: `chain_test` LAG (bit for bit the kernel in
-  place a block later), `dualcore_test`'s HALL scenes (TSan too), `voice_budget_test`'s halls row.
+  place a block later, through a sleep; HALL's shortest path 948 samples, so `rev_switch` rendering in place needs no
+  latch), `dualcore_test`'s HALL scenes (TSan too; one with the CLOUD, `cloud_side` the other writer of `hl.sd`: it
+  must stay after the reverb's dispatch), `voice_budget_test`'s halls row.
 - A new engine or track stage: add a scene to `tests/dualcore_test.c` if it keeps state the existing ones do not cover,
   and run `TSAN=1 tests/run_tests.sh` (or build `dualcore_test.c` with `-fsanitize=thread`, ~8 min).
 - Host tests that poke the matrix or the Plaits buffers use `MOD(&trk[0])`, `MOD_W_CLEAR()`, `PLV(&trk[0])->o`,

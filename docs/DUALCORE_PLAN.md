@@ -325,8 +325,11 @@ braucht deshalb nichts aus dem laufenden Block. So reitet er im Auftrag des Bloc
 rechnet CPU0 dieselben Kerne an derselben Stelle: gleiche Eingabe, gleiche Bits. `mix_split` zählt ihre Zeit als
 Grundlast von CPU1, das Stimmenmodell ebenso (`voice_c1_q4`). Host-Tests: `chain_test` LAG (bitgleich mit dem Kern an
 Ort und Stelle einen Block später, über Akkord, Ausklang, Schlaf und Aufwachen; rot ohne den Zwischenspeicher und
-rot, wenn der Kern im Schlaf ausfällt; der SHIMMER schläft nur, wenn nichts mehr in ihm steckt), `dualcore_test` mit drei HALL-Szenen (bitgleich auf
-einem und zwei Kernen, auch unter ThreadSanitizer; rot, wenn CPU0 die Kerne noch einmal rechnet), `voice_budget_test`
+rot, wenn der Kern im Schlaf ausfällt; der SHIMMER schläft nur, wenn nichts mehr in ihm steckt; der kürzeste Weg
+durch den HALL ist 948 Samples, darum braucht ein TYPE-Wechsel, der den Kern an Ort und Stelle rechnet, keinen
+Zwischenspeicher), `dualcore_test` mit vier HALL-Szenen, eine davon mit CLOUD, die nach dem Kern in dieselbe
+Stereoseite schreibt (bitgleich auf einem und zwei Kernen, auch unter ThreadSanitizer; rot, wenn CPU0 die Kerne noch
+einmal rechnet, und rot, wenn CLOUD vor dem Hall schreibt), `voice_budget_test`
 mit einer Zeile für 20 % Hall-Last auf CPU1 (AIR PAD 5 statt 6; ohne die Zählung nimmt die Notbremse 2 wieder weg).
 Die Hashes der Szenen mit HALL oder SHIMMER in `idle_golden.txt`
 (1), `idle2_golden.txt` (3) und `divcache_golden.txt` (2) sind neu geschrieben: Sie kommen aus einem alten Worktree,

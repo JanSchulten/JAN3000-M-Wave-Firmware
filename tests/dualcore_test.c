@@ -30,7 +30,8 @@
 #define SECS 3u
 
 typedef struct { const char *name; uint8_t eng[NPART], pre[NPART]; uint8_t morph, hall; } scen_t;   /* (hall 1: REVERB
-                                                     * HALL, its kernel and the SHIMMER's on the second core; 2: HALL alone) */
+                                                     * HALL, its kernel and the SHIMMER's on the second core; 2: HALL alone;
+                                                     * 3: 1 with FX1 the CLOUD, its stereo added to HALL's after the kernel) */
 
 static int32_t peak[NPART];                         /* each part's loudest (track_t.peak), for the check */
 
@@ -75,7 +76,7 @@ static uint64_t render(const scen_t *sc, int dual, const char *mask)
 {
     static const uint8_t CH[3] = {0, 7, 12};
     uint64_t h = 0xCBF29CE484222325ull;
-    uint32_t f, k, i;
+    uint32_t f, k, i, both = 0;
     int32_t o[2 * CTL];
     host_tracks_init();
     eq_power_on();
@@ -91,6 +92,10 @@ static uint64_t render(const scen_t *sc, int dual, const char *mask)
         song.g[G_RTYPE] = 2;
         for (k = 0; sc->hall == 2u && k < NPART; k++)
             trk[k].p[P_SHIM] = 0;
+        if (sc->hall == 3u) {                           /* (fx1.c cloud_side: hl.sd's other writer) */
+            fx1s.type = FX1_CLOUD;
+            fx1s.size = 50; fx1s.dens = 80; fx1s.spread = 60; fx1s.pitch = 0; fx1s.rnd = 10; fx1s.fdbk = 30; fx1s.mix = 100;
+        }
     }
     eq_poll();                                      /* (the main loop's: the EQ's sets to the ISR) */
     for (f = 0; f < SECS * FS; f += CTL) {
@@ -118,6 +123,8 @@ static uint64_t render(const scen_t *sc, int dual, const char *mask)
         perf_held = ms >= 1200u && ms < 1700u ? PF_BIT(PF_RTHR) | PF_BIT(PF_ETHR) : 0u;   /* THROW: perf_throw */
         perf_solo = ms >= 1900u && ms < 2200u ? 5u : 0u;   /* parts 1 and 3 muted a while: perf_mute(_sd) */
         mix_block(o, CTL);
+        both += cld.live && hl.side && idl.rev_nz;      /* (the CLOUD's grains, their stereo onto HALL's awake: cloud_side
+                                                     * took cld.side back) */
         for (k = 0; k < NPART; k++)
             if (trk[k].peak > peak[k])
                 peak[k] = trk[k].peak;
@@ -128,6 +135,10 @@ static uint64_t render(const scen_t *sc, int dual, const char *mask)
                 h *= 0x100000001B3ull;
             }
         }
+    }
+    if (sc->hall == 3u && both < 100u) {               /* (a CLOUD that never met HALL proves nothing) */
+        printf("dualcore: %-34s the CLOUD beside HALL in %u blocks only\n", sc->name, both);
+        h = 0;
     }
     return h;
 }
@@ -348,6 +359,7 @@ int main(void)
     sc[n++] = (scen_t){"HALL: PHYS FM6 ANALOG DRUM", {ENGI_PHYS, ENGI_FM6, 0, ENGI_DRUM}, {1, 4, 7, 0}, 0, 1};
     sc[n++] = (scen_t){"HALL alone: GRAIN NOISE WSHAPE LOFI", {8, 11, ENGI_WSHAPE, 3}, {1, 2, 3, 4}, 0, 2};
     sc[n++] = (scen_t){"HALL: AIR PAD chord + LOFI ANALOG VDRUM", {ENGI_HARMON, 3, 0, ENGI_VDRUM}, {1, 0, 1, 0}, 2, 1};
+    sc[n++] = (scen_t){"HALL + CLOUD: WHEEL HRMNC WTABLE FM6", {7, ENGI_HARMON, ENGI_WTABLE, ENGI_FM6}, {1, 4, 3, 6}, 0, 3};
     for (i = 0; i < n; i++) {
         uint64_t ref;
         uint32_t m, bad = 0, quiet = 0, taken = 0, took = 0;

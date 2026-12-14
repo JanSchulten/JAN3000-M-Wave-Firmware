@@ -400,6 +400,40 @@ static void test_lag(void)
         ck(w, ok && any && on2 && woke);
     }
 }
+/* a TYPE change in or out of HALL (rev_switch) renders the model in place on the block's own input, the latch dropped
+ * (out) or left at zeros (in): a block late all the same only if a block's output never holds that block's input, the
+ * kernels' shortest path longer than a block. An impulse at a block's first sample, at every SIZE: nothing out in that
+ * block, something in the next ones */
+static void test_hall_path(void)
+{
+    int32_t in[CTL] = {0}, out[CTL], zero[CTL] = {0};
+    uint32_t s, b, i, first = 0, ok = 1, late = 0;
+    for (s = 0; s <= 127u; s += 127u) {
+        song.g[G_RSIZE] = (int16_t)s;
+        rev_clear();
+        memset(&hl, 0, sizeof hl);
+        idl.rev_nz = idl.rev_cnt = 0;
+        in[0] = 1 << 20;
+        memset(out, 0, sizeof out);
+        rev_hall(in, out, CTL);
+        for (i = 0; i < CTL; i++)
+            ok &= !out[i] && (!hl.side || !hl.sd[i]);
+        for (b = 1; b < 400u && !first; b++) {
+            memset(out, 0, sizeof out);
+            rev_hall(zero, out, CTL);
+            for (i = 0; i < CTL && !first; i++)
+                if (out[i])
+                    first = b * CTL + i;
+        }
+        late = !late || first < late ? first : late;
+        first = 0;
+    }
+    {
+        char w[160];
+        snprintf(w, sizeof w, "LAG: HALL's shortest path %u samples (over a block: a TYPE change needs no latch)", late);
+        ck(w, ok && late >= CTL);
+    }
+}
 static void shim_empty(void)
 {
     memset(&shim_hl, 0, sizeof shim_hl);
@@ -486,6 +520,7 @@ int main(int argc, char **argv)
     test_stored();
     test_page(dir);
     test_lag();
+    test_hall_path();
     test_lag_shimmer();
     printf("chain: %s\n", bad ? "FAILED" : "all ok");
     return bad ? 1 : 0;
