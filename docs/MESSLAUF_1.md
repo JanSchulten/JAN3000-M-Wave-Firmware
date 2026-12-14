@@ -465,7 +465,23 @@ die Schleife rechnet jetzt nicht mehr als die der Kette. Die Durchgänge laufen 
 Lauf zu Lauf um 150 µs, MASTER fiel um 20 µs, ohne dass sich dort etwas geändert hat), und der Code liegt anders im
 Flash: beides kann Stufenzeiten in dieser Größe verschieben. Belegt ist nur: »nur CHORUS« 789 → 528 µs.
 
-Noch nicht gemessen: Zuführungen auf 0 (ein neues Projekt). Dort sollte »nur DELAY« und »nur CHORUS« den REVERB
-schlafen lassen. MIX 2 hat keinen SysEx-Weg, das geht nur von Hand am Gerät.
+### Zuführungen auf 0 (`b725c7e`, MIX 2 CHR SHR DEL von Hand auf 0, REV 127)
 
-Die Berichte: `devtest-results/20261214-fx-buses-910dbc0-feeds-voll/` und `…-b725c7e-feeds-voll/`.
+So beginnt ein neues Projekt. Dieselben Durchgänge:
+
+| Sends | Kette | Zuführungen offen | Zuführungen 0 | INFO CPU | `audio_late` | `voices_shed` |
+| --- | --- | --- | --- | --- | --- | --- |
+| keine | 114 | 124 | 101 | 63+51 | 1 | 25 |
+| nur REVERB (HALL) | 422 | 467 | 435 | 75+50 | 84 | 971 |
+| nur DELAY (CLOUD) | 451 | 481 | 137 | 65+51 | 5 | 97 |
+| nur SHIMMER | 729 | 737 | 476 | 72+46 | 118 | 1 291 |
+| nur CHORUS (FLANGER) | 789 | 528 | 185 | 66+51 | 2 | 170 |
+| alle vier | 787 | 815 | 777 | 74+36 | 528 | 1 756 |
+
+- »Nur DELAY« 451 → 137 µs, »nur CHORUS« 789 → 185 µs: der REVERB schläft, die Volllast-Szene läuft damit fast sauber
+  (5 und 2 verspätete Halbpuffer in zwei Minuten statt 145 und 439).
+- »Nur SHIMMER« 729 → 476 µs: ein Hall-Kern statt zwei.
+- »Alle vier« bleibt bei rund 780 µs und überlastet: die Szene sendet in beide Hall-Kerne. Dafür bleibt der zweite
+  Schritt, die Hall-Kerne auf den zweiten Kern.
+
+Die Berichte: `devtest-results/20261214-fx-buses-910dbc0-feeds-voll/` `…-b725c7e-feeds-voll/` und `…-b725c7e-feeds-0/`.

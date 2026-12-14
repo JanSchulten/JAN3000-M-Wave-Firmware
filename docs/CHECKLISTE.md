@@ -115,7 +115,8 @@ USB-Audio fiel von 104 auf 2 verspätete Halbpuffer, die Volllast von 24 154 auf
       - [ ] Ein Projekt von vor der Trennung laden: MIX 2 zeigt DEL voll, CHR und SHR mit den alten Werten; der Hall
             klingt wie vorher.
       - [ ] Speichern, ausschalten, laden: MIX 2 wie eingestellt.
-      - [ ] Volllast erneut messen (Gerätelauf 5).
+      - [x] Am Gerät gemessen (`b725c7e`, 2026-12-14): mit Zuführungen auf 0 »nur CHORUS« 789 → 185 µs, »nur DELAY«
+            451 → 137 µs; alle vier Effekte zusammen unverändert rund 780 µs und überlastet.
 
 ### Stimmen nach CPU (neu)
 
