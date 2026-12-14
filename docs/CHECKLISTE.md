@@ -109,7 +109,9 @@ USB-Audio fiel von 104 auf 2 verspätete Halbpuffer, die Volllast von 24 154 auf
       ([MESSLAUF_1.md](MESSLAUF_1.md#warum-das-stimmenmodell-in-der-volllast-nicht-greift-2026-12-14)). Seit 2026-12-14
       rechnet es mit den am Gerät gemessenen Mitteln je Engine, den eigenen Kosten jedes Parts, INSERT und EQ, und
       seine Grenze liegt bei 77 % ([MESSLAUF_1.md](MESSLAUF_1.md#kosten-je-engine-am-gerät-und-das-neue-stimmenmodell-2026-12-14)).
-      Am Host greift es in der Volllast; am Gerät noch nicht gemessen (Volllast, AIR PAD, Projekt A).
+      Am Gerät (`abef623`): Das Modell greift (635 eigene Übernahmen statt 70), verspätete Halbpuffer 891 → 586,
+      abgeworfene Stimmen 4 212 → 3 555. Projekt A und AIR PAD bleiben grün. Die Volllast bleibt rot: Die Halbpuffer
+      über 85 % kommen aus der Streuung um das Mittel (Notenstarts, Arp-Schritte), nicht mehr aus der Tabelle.
 - [x] Die FX-Kette Stufe für Stufe gemessen (2026-12-14, `MESSLAUF_1.md`): ein Hall-Kern 310 µs, ein Chorus-Send weckte
       in der seriellen Kette alle vier Busse (27 % statt rund 5 %).
 - [ ] Die Busse nebeneinander, MIX 2 als Zuführung in den REVERB (Host-Tests und Emulator; noch nicht am Gerät):

@@ -669,9 +669,11 @@ statt 3,6, PRTCL 1,0 statt 1,8, VDRUM 0,8 statt 1,2, GRAIN unverändert 1,0): Da
 1 250 Stimmen mehr selbst, zuerst ausklingende. Am Gerät hat bisher die Bremse rund 4 200 Stimmen abgeworfen, erst nach
 zwei vollen Halbpuffern. Ob `voices_shed` und `audio_late` jetzt fallen, zeigt nur ein Lauf am Gerät.
 
-Der EQ der Szene fehlt in der Nachbildung: Er wird am Gerät von Hand gestellt (HOME > EQ, die Spur, die gewählt ist),
-und wie viele Bänder in den bisherigen Läufen an waren, ist nicht festgehalten. Nach den Läufen war auf Spur 1 ein Band
-an. Mit dem EQ in der Nachbildung (Bänder je +3 dB):
+Der EQ der Szene fehlte in der Nachbildung. Am Gerät kommt er aus Projekt A, das die Läufe vor der Volllast aus dem
+Speicher des Geräts laden (`run_device_checks_5.sh` und `_6.sh`, Durchgang »projekt-a«): ein Band L.SHF +6,5 dB auf
+Spur 1. `read_eq.py` las es nach dem Lauf vom 2026-12-14 dort, vorher stand von Hand ein anderes auf Spur 3; das Laden
+überschreibt, was man unter HOME > EQ einstellt, und wohl auch die übrige Kette des Projekts. Mit dem EQ in der
+Nachbildung (Bänder je +3 dB):
 
 | EQ | Schätzung im Mittel | p99 | Stimmen im Mittel | Übernahmen |
 | --- | --- | --- | --- | --- |
@@ -681,5 +683,35 @@ an. Mit dem EQ in der Nachbildung (Bänder je +3 dB):
 | alle Spuren alle vier | 78,1 % | 83,1 % | 3,84 | 3 150 |
 
 Im letzten Fall kosten die vier Parts mit INSERT und EQ schon mit je einer Stimme mehr als die Grenze; das Modell
-übernimmt dann nur noch innerhalb der Parts und die Bremse bleibt der Schutz. Für den nächsten Lauf am Gerät sollte die
-Zahl der EQ-Bänder notiert werden.
+übernimmt dann nur noch innerhalb der Parts und die Bremse bleibt der Schutz. Die Zeile »Spur 1 ein Band« ist die der
+Volllast am Gerät.
+
+### Gerätelauf mit dem neuen Stimmenmodell (`abef623`, 2026-12-14)
+
+Installiert über USB-MIDI (Paket `e5ce2a90`), dieselben fünf Durchgänge wie mit `c2145e0`
+(`build/device-test/run_device_checks_6.sh`, Vergleich `compare6.py`), 2ND CORE an:
+
+| Lauf | INFO CPU | `audio_late` | `voices_shed` | Übernahmen des Modells | `parts` avg µs |
+| --- | --- | --- | --- | --- | --- |
+| Projekt A, ohne USB | 46+26 → 44+25 | 0 → 0 | 0 → 0 | 7 → 7 | 933 → 846 |
+| Volllast, ohne USB | 74+51 → 72+53 | 891 → 586 | 4 212 → 3 555 | 70 → 635 | 1 549 → 1 483 |
+| Volllast, USB-Audio | 75+50 → 71+50 | 1 438 → 916 | 4 410 → 3 932 | 65 → 432 | 1 516 → 1 446 |
+| AIR PAD 8 Töne, ohne USB | 73+54 → 67+52 | 0 → 0 | 0 → 0 | 0 → 0 | 1 821 → 1 750 |
+| AIR PAD 8 Töne, USB-Audio | 73+54 → 68+53 | 0 → 0 | 0 → 0 | 0 → 0 | 1 210 → 1 730 |
+
+(Übernahmen des Modells: `voices_given_up` minus `voices_shed`.)
+
+- Das Modell greift jetzt in der Volllast: 635 und 432 eigene Übernahmen statt rund 70. Verspätete Halbpuffer
+  ein Drittel weniger (891 → 586, 1 438 → 916), abgeworfene Stimmen 11 bis 16 % weniger.
+- Die Volllast bleibt rot. Die Bremse wirft weiter rund 3 500 Stimmen in fünf Minuten ab. Das Modell rechnet mit
+  Mitteln und hält sie unter 77 %; die Halbpuffer über 85 % entstehen aus der Streuung um dieses Mittel (Notenstarts
+  und Arp-Schritte in `ev`, höchstens 30 % eines Halbpuffers; `parts` höchstens 79 %).
+- Je Part am Gerät im Mittel über alle Halbpuffer: SWARM 25,1 %, PRTCL 25,5, GRAIN 16,7, VDRUM 8,8. Das Modell rechnet,
+  solange der Part klingt, mit SWARM 29,6 % (mit dem EQ-Band), PRTCL 21,9, GRAIN 12,6, VDRUM 11,4. PRTCL liegt am
+  Gerät darüber.
+- Projekt A und AIR PAD bleiben grün; AIR PAD weiter 6 Stimmen.
+- Zweiter Kern: `cpu2_gave_up` 0, `cpu2_bad` 0, Stack höchstens 960 von 2 816 B, kein Absturz.
+- Die USB-Aufnahmen sind stumm (Spitze −180 dBFS), wie schon beim Lauf mit `c2145e0`: Am Mac kommt nichts an, obwohl
+  der Strom läuft (`uac_alt` 1). Klicks lassen sich daraus nicht beurteilen; die Last des USB-Audios ist gemessen.
+
+Die Berichte: `devtest-results/20261214-160914-cost-model-abef623/`.
