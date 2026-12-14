@@ -485,3 +485,42 @@ So beginnt ein neues Projekt. Dieselben Durchgänge:
   Schritt, die Hall-Kerne auf den zweiten Kern.
 
 Die Berichte: `devtest-results/20261214-fx-buses-910dbc0-feeds-voll/` `…-b725c7e-feeds-voll/` und `…-b725c7e-feeds-0/`.
+
+### Die Hall-Kerne auf CPU1 (`c2145e0`, 2026-12-14)
+
+REVERB (HALL) und SHIMMER rechnen einen Block später und reiten im Auftrag an CPU1 mit
+([DUALCORE_PLAN.md](DUALCORE_PLAN.md#die-hall-kerne-auf-cpu1-2026-12-14)). Installiert über USB-MIDI, dasselbe Projekt
+(Zuführungen 0, REV 127). Dieselben Durchgänge, `fx` avg µs auf CPU0:
+
+| Sends | Zuführungen 0 (`b725c7e`) | `c2145e0` | `parts` avg µs | INFO CPU | `audio_late` | `voices_shed` |
+| --- | --- | --- | --- | --- | --- | --- |
+| keine | 101 | 102 | 1 556 → 1 601 | 63+51 → 60+49 | 1 → 0 | 25 → 12 |
+| nur REVERB (HALL) | 435 | 128 | 1 402 → 1 661 | 75+50 → 67+44 | 84 → 54 | 971 → 149 |
+| nur DELAY (CLOUD) | 137 | 148 | 1 562 → 1 586 | 65+51 → 62+49 | 5 → 1 | 97 → 37 |
+| nur SHIMMER | 476 | 161 | 1 347 → 1 614 | 72+46 → 68+43 | 118 → 95 | 1 291 → 677 |
+| nur CHORUS (FLANGER) | 185 | 212 | 1 538 → 1 558 | 66+51 → 65+49 | 2 → 14 | 170 → 138 |
+| alle vier | 777 | 258 | 1 013 → 1 597 | 74+36 → 72+51 | 528 → 256 | 1 756 → 1 386 |
+
+Dazu die Läufe von Gerätelauf 4 (`58cbb42`, die serielle Kette) mit `c2145e0`:
+
+| Lauf | `fx` avg µs | INFO CPU | `audio_late` | `voices_shed` |
+| --- | --- | --- | --- | --- |
+| Projekt A, ohne USB | 776 → 236 | 57+18 → 46+26 | 0 → 0 | 1 → 0 (gelb → grün) |
+| Volllast, ohne USB | 815 → 275 | 75+34 → 74+51 | 2 053 → 891 | 4 574 → 4 212 |
+| Volllast, USB-Audio | 821 → 273 | 76+35 → 75+50 | 2 766 → 1 438 | 4 590 → 4 410 |
+| AIR PAD 8 Töne, ohne / mit USB | 85 → 95, 88 → 89 | 71+53 → 73+54 | 0 → 0 | 0 → 0 |
+
+- Die Hall-Kerne sind auf CPU1: `fx` auf CPU0 fällt um 300 bis 520 µs, wo ein Hall läuft. CPU1 trägt in »alle vier«
+  15 Punkte mehr (36 → 51 %).
+- In der Überlast wird CPU0 dadurch nicht leerer: `mix_split` gibt Parts von CPU1 an CPU0 zurück (`parts` in »alle
+  vier« 1 013 → 1 597 µs, die Summe ev + parts + wait + fx + master bleibt bei rund 2 250 µs), und das Stimmenmodell
+  lässt mehr Stimmen zu. Der Gewinn zeigt sich als weniger verspätete Halbpuffer (»alle vier« halbiert, Volllast
+  2 053 → 891) und weniger abgeworfene Stimmen.
+- Projekt A wird grün; AIR PAD bleibt, wie es war (die geänderte Stimmenaufteilung ändert dort nichts).
+- »Nur DELAY« und »nur CHORUS« (der REVERB schläft) liegen 11 und 27 µs über `b725c7e`; »keine« ist gleich. Der Grund
+  ist nicht geklärt (der schlafende Hall rechnet jetzt zwei Kopien von 128 B mehr; die Läufe streuen in dieser Größe).
+- Zweiter Kern: `cpu2_gave_up` 0, `cpu2_bad` 0, FPU ok, Stack höchstens 960 von 2 816 B, kein Absturz.
+- Die Volllast bleibt rot: Dort bindet das Stimmenmodell nicht (rund 4 200 abgeworfene Stimmen in zwei Minuten); die
+  FX-Kette ist als Hebel damit ausgeschöpft.
+
+Die Berichte: `devtest-results/20261214-hall-c1-c2145e0/` (Stufen) und `devtest-results/20261214-140153-hall-c1-c2145e0/`.

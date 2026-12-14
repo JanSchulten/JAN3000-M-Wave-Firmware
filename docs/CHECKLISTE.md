@@ -104,7 +104,8 @@ USB-Audio fiel von 104 auf 2 verspätete Halbpuffer, die Volllast von 24 154 auf
       2026-12-13: AIR PAD 8 Töne klingen als 6 mit `voices_shed` 0 (`72+53`, `p1` 113 %); Projekt A `audio_late` 0.
       Die Volllast blieb unverändert (`voices_shed` rund 4 600, `audio_late` 2 766 / 2 053): dort bindet das
       Stimmenmodell nicht, siehe [MESSLAUF_1.md](MESSLAUF_1.md#gerätelauf-4-mit-der-kettenlast-im-stimmenmodell-2026-12-13).
-- [ ] Volllast ohne verspätete Halbpuffer: offen. Nächster Hebel ist die FX-Kette (42 % eines Halbpuffers auf CPU0).
+- [ ] Volllast ohne verspätete Halbpuffer: offen. Die FX-Kette ist ausgeschöpft (Hall-Kerne auf CPU1: 2 053 → 891
+      verspätete Halbpuffer); was bleibt, sind die Stimmen, die das Stimmenmodell dort zulässt.
 - [x] Die FX-Kette Stufe für Stufe gemessen (2026-12-14, `MESSLAUF_1.md`): ein Hall-Kern 310 µs, ein Chorus-Send weckte
       in der seriellen Kette alle vier Busse (27 % statt rund 5 %).
 - [ ] Die Busse nebeneinander, MIX 2 als Zuführung in den REVERB (Host-Tests und Emulator; noch nicht am Gerät):
@@ -119,10 +120,10 @@ USB-Audio fiel von 104 auf 2 verspätete Halbpuffer, die Volllast von 24 154 auf
             451 → 137 µs; alle vier Effekte zusammen unverändert rund 780 µs und überlastet.
 - [ ] Die Hall-Kerne auf CPU1 (REVERB HALL und SHIMMER einen Block später, 0,73 ms; Host-Tests und Emulator, noch nicht
       am Gerät; [DUALCORE_PLAN.md](DUALCORE_PLAN.md#die-hall-kerne-auf-cpu1-2026-12-14)):
-      - [ ] Die Stufenläufe wie am 2026-12-14 (»nur REVERB«, »nur SHIMMER«, »alles«): `fx` auf CPU0 deutlich unter 435,
-            476 und 777 µs, `wait` und die Last von CPU1 im Blick, `audio_late` in »alles« deutlich unter 528.
-      - [ ] AIR PAD 8 Töne und Projekt A wie in Gerätelauf 4: `voices_shed` 0, `audio_late` 0; mit HALL klingen
-            eventuell 5 statt 6 AIR-PAD-Stimmen (das Stimmenmodell zählt die Hall-Last auf CPU1 mit).
+      - [x] Die Stufenläufe (`c2145e0`, 2026-12-14): `fx` auf CPU0 435 → 128, 476 → 161, 777 → 258 µs; `audio_late` in
+            »alles« 528 → 256; CPU1 36 → 51 % ([MESSLAUF_1.md](MESSLAUF_1.md#die-hall-kerne-auf-cpu1-c2145e0-2026-12-14)).
+      - [x] AIR PAD 8 Töne und Projekt A: `voices_shed` 0, `audio_late` 0; Projekt A `fx` 776 → 236 µs (grün), AIR PAD
+            unverändert 73+54 %. Zweiter Kern ohne Aufgabe, Fehler oder Absturz, Stack höchstens 960 B.
       - [ ] Anhören: HALL und SHIMMER klingen wie vorher (der Versatz von 0,73 ms ist nicht hörbar), kein Knacken beim
             Umschalten von TYPE, beim Ein- und Ausschalten von 2ND CORE und beim Aufwachen aus der Stille.
       - [ ] Die Bildschirme mit den fünf jetzt auf Größe übersetzten Dateien (Karten, TOOLS, HELP, FM6-Operatoren,
