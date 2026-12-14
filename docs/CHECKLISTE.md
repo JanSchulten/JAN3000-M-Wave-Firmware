@@ -112,8 +112,9 @@ USB-Audio fiel von 104 auf 2 verspätete Halbpuffer, die Volllast von 24 154 auf
       Am Gerät (`abef623`): Das Modell greift (635 eigene Übernahmen statt 70), verspätete Halbpuffer 891 → 586,
       abgeworfene Stimmen 4 212 → 3 555. Projekt A und AIR PAD bleiben grün. Die Volllast bleibt rot: CPU0 rendert im
       Mittel 75 %, mit TIMER5 liegt jeder zehnte Halbpuffer über 85 %
-      ([MESSLAUF_1.md](MESSLAUF_1.md#woher-die-restlichen-abwürfe-kommen-2026-12-14-ohne-installation)). Nächster Hebel:
-      CHORUS und DELAY auf CPU1 (CPU1 liegt bei 47 bis 53 %), oder die Grenze auf 70 % (kostet Stimmen). Offen.
+      ([MESSLAUF_1.md](MESSLAUF_1.md#woher-die-restlichen-abwürfe-kommen-2026-12-14-ohne-installation)). CHORUS und
+      DELAY auf CPU1 brächten nur 1,5 bis 3 Punkte (CPU1 rechnet nur neben den Parts, und dort ist es fast so voll wie
+      CPU0), der FLANGER klänge einen Block später anders. Die Grenze auf 70 % bringt 5 Punkte und kostet Stimmen. Offen.
 - [x] Die FX-Kette Stufe für Stufe gemessen (2026-12-14, `MESSLAUF_1.md`): ein Hall-Kern 310 µs, ein Chorus-Send weckte
       in der seriellen Kette alle vier Busse (27 % statt rund 5 %).
 - [ ] Die Busse nebeneinander, MIX 2 als Zuführung in den REVERB (Host-Tests und Emulator; noch nicht am Gerät):

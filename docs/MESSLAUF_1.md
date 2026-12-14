@@ -749,10 +749,19 @@ je 1,5 Minuten):
 - *Eine tiefere Grenze:* Bei 74 % und 72 % ändert sich in der Nachbildung fast nichts (4,9 Stimmen, Schätzung 71 %).
   Erst 70 % senkt die Last, um gut 5 Punkte, mit 3,9 statt 4,9 Stimmen (SWARM 1,5 statt 2,2). AIR PAD auf zwei Kernen
   hätte dann 5 statt 6 Stimmen, auf einem Kern 2 statt 3, GLASS BELL auf zwei Kernen 7 statt 8.
-- *CPU1 besser nutzen:* CPU1 liegt in der Volllast bei 47 bis 53 %, CPU0 bei 75 %. CPU0 trägt neben SWARM, GRAIN und
-  VDRUM (1 500 µs) die Events (192), die Busse (`fx` 263: CHORUS/FLANGER, DELAY CLOUD, die Rückwege) und den Master
-  (150). CPU1 rechnet PRTCL und die Hall-Kerne (1 355). Liefen CHORUS und DELAY wie die Hall-Kerne einen Block später
-  auf CPU1 (geschätzt rund 155 µs, aus den Stufenläufen oben), mit PRTCL weiter dort, wäre CPU0 bei etwa 1 990 µs, also
-  68 % statt 75 %. Das kostet keine Stimme.
+- *CPU1 besser nutzen:* CPU1 liegt in der Volllast bei 47 bis 53 %, CPU0 bei 75 %. Das heißt aber nicht, dass CPU1
+  ein Viertel frei hat: CPU1 rechnet nur, während CPU0 die Parts rechnet (ein Auftrag je Block, zwischen `ev` und
+  `fx`). In dieser Zeit sind beide fast gleich voll, CPU0 mit SWARM, GRAIN und VDRUM (1 487 µs), CPU1 mit PRTCL und den
+  Hall-Kernen (rund 1 360 µs), CPU0 wartet im Mittel 56 µs. Events, Busse und Master (630 µs) rechnet CPU0 allein,
+  während CPU1 ruht. Verlegt man Arbeit aus `fx` auf CPU1, wird der Auftrag von CPU1 länger, und CPU0 wartet länger.
+  Was sich verlegen lässt, sind `cho_bus` (der FLANGER) und `cloud_render`. Nach den Stufenläufen oben kosten sie
+  zusammen 90 bis 120 µs (»nur CHORUS« und »nur DELAY« über »keine«, ohne die Rückwege, die in der Volllast ohnehin
+  laufen). Der Gewinn ist damit 1,5 bis 3 Punkte, nicht 7: Die erste Schätzung (68 %) nahm 155 µs an und rechnete CPU1
+  als frei. Dazu kommt: Der FLANGER liest seine Leitung schon 22 Samples nach dem Schreiben, er geht nur einen Block
+  später auf CPU1. Dann wird sein Kammfilter mit dem trockenen Signal um 0,73 ms länger (0,5 bis 6,3 ms werden 1,2 bis
+  7,0 ms), das ist hörbar. Der DELAY (bei Zeiten ab 32 Samples, also fast immer) und die CLOUD (ihre Körner bleiben 64
+  Samples hinter dem Schreibkopf) lesen nur, was vor dem Block geschrieben wurde. Sie könnten im selben Block auf CPU1,
+  Bit für Bit gleich, und nur das Schreiben des Eingangs bliebe nach den Parts auf CPU0. Das bringt aber nur rund 1
+  Punkt.
 - *Die Bremse ohne TIMER5:* Gemessen an 85 % ohne die geschachtelten Aufrufe läge die Hälfte weniger Halbpuffer
   darüber. Das ändert aber nur, wann sie greift; an den verspäteten Halbpuffern ändert es nichts.
