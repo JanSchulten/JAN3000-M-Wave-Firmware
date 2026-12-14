@@ -48,6 +48,7 @@ static void fresh(void)
     memset(&felucca_dbg, 0, sizeof felucca_dbg);
     audio_cpu_rem = audio_halves = audio_max_us = 0;
     shed_req = 0; shed_count = 0; shed_over = 0;
+    memset(&half_notes, 0, sizeof half_notes);
     host_clock = host_us = host_half_reads = host_dma_advanced = host_acks = host_nest = 0;
     host_pending = FM1_AUDIO_HALF;
     transport_req = panic_req = 0;
@@ -128,6 +129,19 @@ static void dma(void)
     host_half_reads = 0; host_dma_advanced = 1; host_us = 100;
     fm1_alnk0_irq();
     check("DMA advancing during a render is counted once", host_acks == 3u && felucca_dbg.late == 1u && !felucca_dbg.in_audio && !shed_req);
+    fresh();                                            /* M-Vave-OP1: half_note, where a late half's time went */
+    host_us = (HALF_FRAMES * 1000000u / FS) * 3u / 4u;  /* 75 % (two clock reads a half: a start every 150 %) */
+    for (i = 0; i < 4u; i++)
+        fm1_alnk0_irq();
+    host_half_reads = 0; host_dma_advanced = 1; host_nest = 100u;
+    fm1_alnk0_irq();                                    /* late, 100 us of it TIMER5's: 71.5 % rendered */
+    check("every half into the histograms (the render alone, the start's gap)",
+          half_notes.us[6] == 4u && half_notes.us[5] == 1u && half_notes.gap[0] == 1u && half_notes.gap[15] == 4u);
+    check("a late half into the ring: its render, TIMER5's share, its gap",
+          half_notes.late == 1u && felucca_dbg.late == 1u && half_notes.ring[0].us == felucca_dbg.last_us && half_notes.ring[0].nest == 100u &&
+          half_notes.ring[0].gap == 2u * host_us);
+    check("a late half's idle time: from the half before's render end to its start",
+          half_notes.ring[0].idle == host_us && half_notes.ring[0].st[0] == 0u);
     fresh();
     expected = HALF_FRAMES * 1000000u / FS;            /* the half's deadline in us */
     host_us = expected * 90u / 100u; host_nest = expected * 30u / 100u;   /* the render 60 %, TIMER5 nested 30 % */
