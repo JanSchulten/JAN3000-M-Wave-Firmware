@@ -66,7 +66,7 @@ perf_begin 28
 perf_mute 18
 perf_pre 26
 perf_block 838
-perf_master 13
+perf_master 15
 master_dyn 47
 idl_mix_any 9
 out_fill 5
@@ -91,7 +91,9 @@ shimmer_send 16
 shimmer_bus 30
 chain_reverb 15
 chain_feed 30
-shimmer_return 6
+shimmer_return 7
+hall_job 0
+rev_hall_lag 7
 cho_bus 112
 cho_side_mix 8
 track_insert 0

@@ -333,6 +333,16 @@ in the project extras (`XTRA_V4`) and a page (`GR_KEY`: `key_knob` / `key_poll` 
   voice's state and the core's scratch only, nothing of the part's (WSHAPE, HRMNC; PRTCL and SWARM draw the part's
   random numbers a voice, WTABLE fills the part's wave cache: not splittable). tests/dualcore_test.c renders every
   scene with fixed voice masks too (`C1_MASK=v<part>:<mask>`), and the rotation carries voice splits.
+- The hall kernels on the second core (M-Vave-OP1, 2026-12-14): the REVERB's HALL and the SHIMMER each render the
+  input of the block before (`fx.c hall_job`; `hj_rin`, `hj_sin`, latched by `rev_hall_lag` and `shimmer_bus` after the
+  buses took the kernels' output), so a block's kernels need nothing of that block and ride in its job after the parts
+  (`C1_ARG` bits 24..25, `hall_due`). Without a second core, with its FPU wrong or a REVERB asleep they run on CPU0 in
+  the same place: the same input, the same bits (0.73 ms later than before the change, on either core). A kernel
+  touches only its own (`hl`, `shim_hl`, their lines, the scratch `hw` / `hb`, `idl.rev_nz` / `rev_cnt`, `shim_wet`,
+  `hj_rout`); CPU0 leaves those alone from the hand-over to the join, and a test calling a bus alone gets the kernel in
+  place (`hj_due` is 0 outside `mix_block`). `mix_split` counts their ticks (`ap_hall`, `c1_fix`) as CPU1's load before
+  any part, voice.c as `voice_c1_q4` (audio.c averages `ap.hall`). Tests: `chain_test` LAG (bit for bit the kernel in
+  place a block later), `dualcore_test`'s HALL scenes (TSan too), `voice_budget_test`'s halls row.
 - A new engine or track stage: add a scene to `tests/dualcore_test.c` if it keeps state the existing ones do not cover,
   and run `TSAN=1 tests/run_tests.sh` (or build `dualcore_test.c` with `-fsanitize=thread`, ~8 min).
 - Host tests that poke the matrix or the Plaits buffers use `MOD(&trk[0])`, `MOD_W_CLEAR()`, `PLV(&trk[0])->o`,

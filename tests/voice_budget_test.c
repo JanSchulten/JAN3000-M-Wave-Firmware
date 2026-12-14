@@ -48,6 +48,8 @@ static int32_t fm1_adc_read(uint32_t ch) { return ch == FM1_ADC_MASTER ? 1023 : 
 #define FIXED_PM 150u                                   /* events, master and out: the run's ev 8, master 5, out 2 */
 
 static uint32_t fixed_pm = FIXED_PM;                    /* what a half costs whatever the voices (the chain case: more) */
+static uint32_t hall_pm;                                /* the hall kernels on the second core (fx.c hall_job), tenths of a
+                                                         * percent of a half: its load before any part */
 
 static int bad;
 static void check(const char *what, int ok)
@@ -68,9 +70,10 @@ static void fresh(void)
     host_clock = host_us = host_acks = 0;
     transport_req = panic_req = 0;
     memset(&ap, 0, sizeof ap);
-    voice_fix_q4 = 0;
+    voice_fix_q4 = voice_c1_q4 = 0;
     ap_step = 0;
     fixed_pm = FIXED_PM;
+    hall_pm = 0;
 }
 
 /* the model's cost of the voices sounding (as voice.c voice_space sums it), in tenths of a percent of a half */
@@ -89,7 +92,7 @@ static uint32_t model_pm(void)
  * core, a part that cannot goes whole to the lower one */
 static uint32_t model_two_us(void)
 {
-    uint32_t p, i, c0 = 0, c1 = 0;
+    uint32_t p, i, c0 = 0, c1 = hall_pm;
     for (p = 0; p < NPART; p++) {
         uint32_t c = voice_pm(&trk[p]), n = 0, s, v;
         for (i = 0; i < NVOICE; i++)
@@ -108,6 +111,7 @@ static uint32_t model_two_us(void)
 static void half(void)
 {
     host_us = voice_two ? model_two_us() : (model_pm() + fixed_pm) * HALF_US / 1000u;
+    ap.hall_half = hall_pm * HALF_TICKS / 1000u;        /* (as fx.c mix_parts2 adds the kernels the second core had) */
     fm1_alnk0_irq();
 }
 
@@ -125,7 +129,7 @@ static uint32_t held_notes(const track_t *t, uint8_t *notes)   /* the notes held
 }
 
 /* a preset's 8 notes at once, then a second of halves: the voices that sound, the ones kept, the voices shed */
-typedef struct { const char *name; uint8_t e, pi, want, chain; } row_t;
+typedef struct { const char *name; uint8_t e, pi, want, chain; uint16_t hall; } row_t;
 static void chord_row(const row_t *r)
 {
     static const uint8_t NOTES[8] = {48, 52, 55, 59, 62, 65, 69, 72};
@@ -142,6 +146,11 @@ static void chord_row(const row_t *r)
             half();
         fixed_pm = voice_fix_q4 >> 4;
     }
+    if (r->hall) {                                      /* the halls on the second core: audio.c averages their ticks */
+        hall_pm = r->hall;
+        for (i = 0; i < 200u; i++)
+            half();
+    }
     host_preset(t, r->e, r->pi);
     oneshot = ENGINES[t->engine]->oneshot;
     t->p[P_VOICE] = V_POLY;
@@ -151,8 +160,11 @@ static void chord_row(const row_t *r)
         trk_note_on(t, oneshot ? KIT[i] : NOTES[i], 100);
     n = voices_busy();
     pm = model_pm();
-    model_n = voice_two && ENGINES[t->engine]->vsplit ? 2u * ((VOICE_CORE2 - voice_over()) / voice_pm(t))
-                                                      : (VOICE_LIMIT - voice_over()) / voice_pm(t);
+    {
+        uint32_t l = VOICE_CORE2 - voice_over(), h = voice_c1_q4 >> 4;   /* (the second core: less its halls) */
+        model_n = voice_two && ENGINES[t->engine]->vsplit ? l / voice_pm(t) + (l > h ? (l - h) / voice_pm(t) : 0u)
+                                                          : (VOICE_LIMIT - voice_over()) / voice_pm(t);
+    }
     if (model_n > NVOICE)
         model_n = NVOICE;
     for (i = 0; i < FS / HALF_FRAMES; i++)              /* a second */
@@ -166,6 +178,8 @@ static void chord_row(const row_t *r)
     }
     if (r->chain)                                       /* (the case means something: the chain well over the 15 %) */
         kept_ok &= fixed_pm >= 300u && fixed_pm <= 500u;
+    if (r->hall)                                        /* (the average settled on what the kernels cost) */
+        kept_ok &= (voice_c1_q4 >> 4) + 5u >= r->hall && (voice_c1_q4 >> 4) <= r->hall + 5u;
     if (r->chain)
         printf("voice budget:   the chain measured %u.%u %% of a half (the limit less %u.%u)\n", fixed_pm / 10u,
                fixed_pm % 10u, voice_over() / 10u, voice_over() % 10u);
@@ -302,6 +316,12 @@ int main(void)
         {"the chain on, HRMNC AIR PAD (19.5 %: two a core)", ENGI_HARMON, 1, 4, 74},
         {"the chain on, WSHAPE SOFT FOLD (6.7 %: four a core, all 8)", ENGI_WSHAPE, 0, 8, 74},
     };
+    /* M-Vave-OP1 (2026-12-14): the two hall kernels on the second core (fx.c hall_job), 20 % of a half there before any
+     * part (the unit: 310 us each a half): AIR PAD five, three on this core, two beside the halls (59 and 59 %); six
+     * would be 78 % on one of them, shed */
+    static const row_t HALL2[] = {
+        {"the halls on the second core (20 %), HRMNC AIR PAD (19.5 %: 3 + 2)", ENGI_HARMON, 1, 5, 0, 200},
+    };
     uint32_t i;
     setvbuf(stdout, NULL, _IONBF, 0);
     for (i = 0; i < sizeof ROWS / sizeof ROWS[0]; i++)
@@ -316,6 +336,8 @@ int main(void)
     voice_two = 1;
     for (i = 0; i < sizeof CHAIN2 / sizeof CHAIN2[0]; i++)
         chord_row(&CHAIN2[i]);
+    for (i = 0; i < sizeof HALL2 / sizeof HALL2[0]; i++)
+        chord_row(&HALL2[i]);
     voice_two = 0;
     printf(bad ? "voice budget: %d FAILED\n" : "voice budget: all passed\n", bad);
     return bad != 0;

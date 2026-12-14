@@ -11,6 +11,18 @@ static void reset_shimmer(void)
     memset(&shim_hl, 0, sizeof shim_hl);
     memset(shim_comb, 0, sizeof shim_comb); memset(shim_ap, 0, sizeof shim_ap); memset(shim_shb, 0, sizeof shim_shb);
     shim_live = shim_quiet = 0;
+    memset(hj_sin, 0, sizeof hj_sin);                   /* (M-Vave-OP1: the sends latched for the kernel, fx.c hall_job) */
+}
+/* the bus for a block as mix_block runs it (M-Vave-OP1): its kernel due while it is live (hall_due), on the sends of the
+ * block before (a block late, fx.c hall_job), its wet added into out */
+static void shim_block(int32_t *out)
+{
+    uint32_t i;
+    hj_due = shim_live ? 1u : 0u;
+    hj_done = 0;
+    shimmer_bus(CTL);
+    hj_due = 0;
+    for (i = 0; i < CTL; i++) out[i] += shim_wet[i];
 }
 static uint64_t mix_hash(int send, int spread)
 {
@@ -57,7 +69,7 @@ static void test_audio(void)
         for (b = 0; b < 2u * FS / CTL; b++) {
           for (i = 0; i < CTL; i++) in[i] = b < 300u ? (int32_t)(16000.0 * sin((b * CTL + i) * 2.0 * 3.141592653589793 * 440.0 / 44100.0)) : 0;
           memset(out, 0, sizeof out); memset(wet, 0, sizeof wet); memset(mix_l, 0, sizeof mix_l); memset(mix_r, 0, sizeof mix_r);
-          if (m) { memcpy(send_sh, in, sizeof in); shim_live = 1; shimmer_bus(wet, CTL); }
+          if (m) { memcpy(send_sh, in, sizeof in); shim_live = 1; shim_block(wet); }
           else { rev_hall(in, out, CTL); memcpy(wet, out, sizeof out); }
           for (i = 0; i < CTL; i++) { hs[m][b * CTL + i] = wet[i]; heard |= wet[i]; }
         }
@@ -90,7 +102,7 @@ static void test_audio(void)
             for (i = 0; i < CTL; i++) send_sh[i] = b < 2000u ? ((b * CTL + i) & 31u ? 131068 : -131068) : 0;
             if (b < 2000u) shim_live = 1;
             memset(wet, 0, sizeof wet); memset(mix_l, 0, sizeof mix_l); memset(mix_r, 0, sizeof mix_r);
-            shimmer_bus(wet, CTL);
+            shim_block(wet);
             for (i = 0; i < CTL; i++) { int32_t a = abs(wet[i]) + abs(mix_l[i]); if (a > peak) peak = a; }
         }
         snprintf(label, sizeof label, "SIZE / FDBK max, PITCH %d DAMP %d: bounded, then exact silence and idle", shim_p[2], shim_p[1]);

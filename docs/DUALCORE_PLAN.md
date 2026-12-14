@@ -315,3 +315,24 @@ oder Fault im Betrieb (Fallback, Option OFF, „2ND CORE MISREAD: OFF“). Neu d
 = ON, Bit 1 = OFF, Round-Trip), `settings_test` (das Byte bleibt wie gespeichert), `editor_test` (Id 33: ON / OFF, 0 ON).
 Die Golden-Hashes (`tests/golden.txt`) sind unverändert: der Host-Harness entscheidet die Aufteilung selbst.
 
+### Die Hall-Kerne auf CPU1 (2026-12-14)
+
+Die Stufenmessung (`MESSLAUF_1.md`) zeigte: Ein Hall-Kern kostet am Gerät rund 310 µs je Halbpuffer, REVERB (HALL) und
+SHIMMER zusammen 21 %, und beide liefen auf CPU0 nach den Parts, während CPU1 zu zwei Dritteln frei war. Jetzt rechnet
+jeder der beiden Kerne die Eingabe des vorigen Blocks (0,73 ms später; die erste Reflexion kommt nach 21 ms) und
+braucht deshalb nichts aus dem laufenden Block. So reitet er im Auftrag des Blocks an CPU1 mit, nach dessen Parts
+(`fx.c hall_job`, `hall_due`, `C1_ARG` Bits 24 bis 25). Ohne zweiten Kern, bei falscher FPU oder schlafendem REVERB
+rechnet CPU0 dieselben Kerne an derselben Stelle: gleiche Eingabe, gleiche Bits. `mix_split` zählt ihre Zeit als
+Grundlast von CPU1, das Stimmenmodell ebenso (`voice_c1_q4`). Host-Tests: `chain_test` LAG (bitgleich mit dem Kern an
+Ort und Stelle einen Block später, über Akkord, Ausklang, Schlaf und Aufwachen; rot ohne den Zwischenspeicher und
+rot, wenn der Kern im Schlaf ausfällt; der SHIMMER schläft nur, wenn nichts mehr in ihm steckt), `dualcore_test` mit drei HALL-Szenen (bitgleich auf
+einem und zwei Kernen, auch unter ThreadSanitizer; rot, wenn CPU0 die Kerne noch einmal rechnet), `voice_budget_test`
+mit einer Zeile für 20 % Hall-Last auf CPU1 (AIR PAD 5 statt 6; ohne die Zählung nimmt die Notbremse 2 wieder weg).
+Die Hashes der Szenen mit HALL oder SHIMMER in `idle_golden.txt`
+(1), `idle2_golden.txt` (3) und `divcache_golden.txt` (2) sind neu geschrieben: Sie kommen aus einem alten Worktree,
+den es mit dem Versatz nicht gibt; was sie für den Hall prüften, sichert jetzt der LAG-Nachweis zusammen mit den alten
+Hashes, die der Kern an Ort und Stelle erfüllte. Die 139 Golden-Renders sind unverändert (der Host-Harness stellt ROOM
+ein). Platz: Die fünf eigenen Bildschirmdateien (`ui_cards.c`, `ui_tools.c`, `ui_help.c`, `ui_fm6op.c`, `ui_vdrum.c`)
+werden jetzt wie die übrigen UI-Dateien auf Größe übersetzt (`tools/size_fns.py`), die drei Blockpuffer liegen im Pool.
+Am Gerät noch nicht gemessen.
+

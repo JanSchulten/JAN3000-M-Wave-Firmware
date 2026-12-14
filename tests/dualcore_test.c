@@ -8,6 +8,8 @@
  * the EQ (parts 0 and 2: the mono sum, a SPREAD part's side), the SLICER and the SHIMMER send (part 1), SPREAD (part 2),
  * the matrix with LFO S&H, which draws from the shared generator (part 0) or the part's own (part 3), ENV SYNC (part
  * 0); REV / ECHO THROW and the FX layer's mutes (a solo) for a while; and PHYS's model changed under a sounding note.
+ * M-Vave-OP1: the scenes with the REVERB on HALL hand its kernel and the SHIMMER's to the second core too (fx.c
+ * hall_job, beside the parts; a block late on either core).
  * Each scene is rendered on one core, and again with a thread as core 1 (tests/c1_host.h) taking every split of the
  * parts in turn, the firmware's own choice (mix_split) and fixed splits. The outputs must be bit for bit the same;
  * built with -fsanitize=thread (run_tests.sh TSAN=1), nothing two parts share may be touched by both at once. Built
@@ -27,7 +29,8 @@
 
 #define SECS 3u
 
-typedef struct { const char *name; uint8_t eng[NPART], pre[NPART]; uint8_t morph; } scen_t;
+typedef struct { const char *name; uint8_t eng[NPART], pre[NPART]; uint8_t morph, hall; } scen_t;   /* (hall 1: REVERB
+                                                     * HALL, its kernel and the SHIMMER's on the second core; 2: HALL alone) */
 
 static int32_t peak[NPART];                         /* each part's loudest (track_t.peak), for the check */
 
@@ -83,6 +86,11 @@ static uint64_t render(const scen_t *sc, int dual, const char *mask)
     for (k = 0; k < NPART; k++) {
         host_preset(&trk[k], sc->eng[k], sc->pre[k]);
         part_setup(&trk[k], k, sc->eng[k]);
+    }
+    if (sc->hall) {                                 /* (M-Vave-OP1: the hall kernels in the job, fx.c hall_job) */
+        song.g[G_RTYPE] = 2;
+        for (k = 0; sc->hall == 2u && k < NPART; k++)
+            trk[k].p[P_SHIM] = 0;
     }
     eq_poll();                                      /* (the main loop's: the EQ's sets to the ISR) */
     for (f = 0; f < SECS * FS; f += CTL) {
@@ -337,6 +345,9 @@ int main(void)
     sc[n++] = (scen_t){"SAMPLE ANALOG2 PRTCL WSHAPE", {ENGI_SAMPLE, 14, ENGI_PRTCL, ENGI_WSHAPE}, {0, 2, 3, 4}, 0};
     sc[n++] = (scen_t){"AIR PAD chord + LOFI ANALOG VDRUM", {ENGI_HARMON, 3, 0, ENGI_VDRUM}, {1, 0, 1, 0}, 2};   /* (morph 2:
                                                      * eight notes on part 0, the voice split's case: every mask of them) */
+    sc[n++] = (scen_t){"HALL: PHYS FM6 ANALOG DRUM", {ENGI_PHYS, ENGI_FM6, 0, ENGI_DRUM}, {1, 4, 7, 0}, 0, 1};
+    sc[n++] = (scen_t){"HALL alone: GRAIN NOISE WSHAPE LOFI", {8, 11, ENGI_WSHAPE, 3}, {1, 2, 3, 4}, 0, 2};
+    sc[n++] = (scen_t){"HALL: AIR PAD chord + LOFI ANALOG VDRUM", {ENGI_HARMON, 3, 0, ENGI_VDRUM}, {1, 0, 1, 0}, 2, 1};
     for (i = 0; i < n; i++) {
         uint64_t ref;
         uint32_t m, bad = 0, quiet = 0, taken = 0, took = 0;

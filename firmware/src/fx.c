@@ -979,10 +979,75 @@ static __attribute__((noinline)) void rev_hall(const int32_t *in, int32_t *out, 
     idx_adv(hl.i, HL_LENS, HL_NL + HL_NAP, HL_NC);
 }
 
+#include "aprof.c"                                   /* M-Vave-OP1: where the ISR's time goes (console `prof`; here:
+                                                     * hall_job times the kernels) */
+
+/* M-Vave-OP1: the two hall kernels a block late, so that the second core can have them. On the unit a kernel is 310 us
+ * of a half buffer and both ran on this core after the parts, 21 % of a half while the second core idled (docs/
+ * MESSLAUF_1.md). Each now renders the input of the block before (hj_sin: the SHIMMER's sends; hj_rin: the REVERB's
+ * input, chain_reverb's), latched after the buses took its output for this block: 0.73 ms more before the first echo
+ * (21 ms). So a block's kernels need nothing of that block and run beside its parts, in the second core's job
+ * (c1_parts; hall_due says which, mix_parts2 hands them over), or on this core where they ran before (shimmer_bus,
+ * rev_hall_lag: no second core, its FPU wrong, a REVERB asleep): the same input either way, the same bits. What a
+ * kernel touches is its own (hl, shim_hl, their lines, the scratch hw and hb, rev_nz and rev_cnt, shim_wet and hj_rout
+ * as its output); this core leaves those alone from the job's hand-over to its join */
+static int32_t hj_sin[CTL] __attribute__((section(".pool")));   /* (the pool: .bss keeps its 4 KiB spare) */
+static int32_t hj_rin[CTL] __attribute__((section(".pool")));
+static int32_t hj_rout[CTL] __attribute__((section(".pool")));
+static uint8_t hj_due;                                  /* this block: 1 the SHIMMER's kernel runs, 2 the REVERB's (HALL) */
+static uint8_t hj_done;                                 /* .. and the second core ran them */
+static uint8_t hj_c1;                                   /* .. those it may have (hall_due) */
+static uint32_t ap_hall[2] __attribute__((aligned(32)));   /* each kernel's ticks the last time it ran (the REVERB's:
+                                                         * awake), on either core (mix_split: c1_fix) */
+static __attribute__((noinline)) void hall_job(uint32_t f, uint32_t n)   /* either core: the kernels of f (1 the SHIMMER's, 2 the REVERB's) */
+{
+    uint32_t t = AP_TICKS(), u;
+    if (f & 1u) {
+        memset(shim_wet, 0, sizeof shim_wet);           /* (the kernel adds into it: a job run again after the second
+                                                         * core stopped answering must not add twice) */
+        hall_block(&shim_hl, shim_comb, shim_ap, shim_shb, hj_sin, shim_wet, shim_p[0], shim_p[1], 1);
+        u = AP_TICKS();
+        ap_hall[0] = u - t;
+        t = u;
+    }
+    if (f & 2u) {
+        memset(hj_rout, 0, sizeof hj_rout);
+        hl.side = 0;
+        rev_hall(hj_rin, hj_rout, n);
+        if (hl.side)
+            ap_hall[1] = AP_TICKS() - t;
+    }
+}
+/* the block's kernels (hj_due), before its parts: the SHIMMER's while its bus is live, the REVERB's while its model is
+ * HALL and stays it this block (a change: rev_switch, this core). Returns those the second core may have: with its FPU
+ * right, and the REVERB's only awake (asleep it is a few adds: not worth a job) */
+static uint32_t hall_due(void)
+{
+    uint32_t rt = (uint32_t)song.g[G_RTYPE], f;
+    hj_done = 0;
+    hj_due = f = (uint8_t)((shim_live != 0) | (fx.rtype >= 2u && (rt == 2u || rt == 3u)) << 1);
+    if (!(idl.rev_nz | idl.chain_rev_nz))
+        f &= 1u;
+    return hj_c1 = (uint8_t)f;
+}
+/* the REVERB's HALL in fx_buses: its kernel if the second core did not run it, its wet of the block before's input
+ * into the bus, this block's input latched */
+static __attribute__((noinline)) void rev_hall_lag(const int32_t *in, int32_t *out, uint32_t n)
+{
+    uint32_t i;
+    if (!(hj_done & 2u))
+        hall_job(2u, n);
+    if (hl.side)
+        for (i = 0; i < n; i++)
+            out[i] += hj_rout[i];
+    memcpy(hj_rin, in, n * sizeof hj_rin[0]);
+}
+
 /* the reverb's buffers and states to silence (the model changed) */
 static void rev_clear(void)
 {
     uint32_t i;
+    memset(hj_rin, 0, sizeof hj_rin);                   /* (M-Vave-OP1: the HALL's latched input) */
     for (i = 0; i < sizeof rev_comb / 2u; i++)
         rev_comb[i] = 0;
     for (i = 0; i < sizeof rev_u.ap / 2u; i++)          /* (int16: 997 of them, an odd count the int32 view misses one of) */
@@ -1224,11 +1289,13 @@ static void fx_buses(const int32_t *dly_in, const int32_t *rev_in, int32_t *wet,
     rev_in = chain_stage(rev_in, wet, n, slept);
     rt = song.g[G_RTYPE];
     rt = rt == 1 ? 1 : rt == 2 || rt == 3 ? 2 : 0;     /* (3: the retired SHIMMER, a HALL now) */
-    hl.side = 0;
-    if (rt != fx.rtype)
+    if (hj_due & 2u)
+        rev_hall_lag(rev_in, wet, n);                   /* M-Vave-OP1: a block late (hall_job; a TYPE turned meanwhile:
+                                                         * the next block's rev_switch, the kernel ran once) */
+    else if (hl.side = 0, rt != fx.rtype)
         rev_switch(rev_in, wet, n, rt);
     else if (rt >= 2)
-        rev_hall(rev_in, wet, n);
+        rev_hall(rev_in, wet, n);                       /* (a test calling fx_buses alone: no hall_due before) */
     else if (rt)
         rev_spring(rev_in, wet, n);
     else
@@ -1411,17 +1478,25 @@ static __attribute__((noinline)) void shimmer_send(const track_t *t, const int32
     mg->sh = vg;
 }
 
-static __attribute__((noinline)) void shimmer_bus(int32_t *out, uint32_t n)
+/* the SHIMMER's bus after the parts: its kernel of the block before's sends (hall_job) if the second core did not run
+ * it, its stereo into the mix; this block's sends latched (they keep the bus awake: they are sound to come); then its
+ * sleep */
+static __attribute__((noinline)) void shimmer_bus(uint32_t n)
 {
     uint32_t i;
-    if (!shim_live)
+    if (!(hj_due & 1u)) {                               /* asleep until now: a part's send this block woke it (shim_live) */
+        if (shim_live)
+            memcpy(hj_sin, send_sh, n * sizeof hj_sin[0]);
         return;
-    hall_block(&shim_hl, shim_comb, shim_ap, shim_shb, send_sh, out, shim_p[0], shim_p[1], 1);
+    }
+    if (!(hj_done & 1u))
+        hall_job(1u, n);
     for (i = 0; i < n; i++) {
         mix_l[i] += shim_hl.sd[i];
         mix_r[i] -= shim_hl.sd[i];
     }
-    if (shim_hl.m | shim_hl.s | shim_hl.x | shim_hl.hp | (shim_hl.shlp < -1 || shim_hl.shlp > 1))
+    memcpy(hj_sin, send_sh, n * sizeof hj_sin[0]);
+    if (idl_any32(hj_sin, n) | shim_hl.m | shim_hl.s | shim_hl.x | shim_hl.hp | (shim_hl.shlp < -1 || shim_hl.shlp > 1))
         shim_quiet = 0;
     else if (!++shim_quiet) {
         int32_t busy = 0;
@@ -1710,8 +1785,6 @@ static __attribute__((noinline)) void perf_master(int32_t *out, uint32_t n)
     master_block(out, n, ~0);
 }
 
-#include "aprof.c"                                   /* M-Vave-OP1: where the ISR's time goes (console `prof`) */
-
 /* ---- the second core (docs/DUALCORE_PLAN.md; after Felucca 1.6.1 and Jangada, github.com/zednaked/jangada, GPL-3.0)
  * renders some of the parts of each block into its own sums (mx[1]) while this core renders the others; then this core
  * adds them in and goes on (the LFOs' blocks, the FX layer, the chain, the master) as with one core. The sums are
@@ -1749,8 +1822,8 @@ static uint32_t c1_blocks;                              /* blocks the second cor
  * after), the tables; each voice writes its own state and the core's scratch (vmod_t.sc: plaits_voice.c PLV). Only
  * engines whose voices touch nothing of the part's may split (engine_t.vsplit: WSHAPE, HRMNC), never a SPREAD part
  * (its left voices share a buffer), and only with the second core's FPU right (C1_FPU). The job's argument: the parts'
- * mask (bits 0..3), n (8..13), the split part (14..15) and its voices for the second core (16..23); the mailbox's
- * protocol is as it was, one job a block */
+ * mask (bits 0..3), n (8..13), the split part (14..15), its voices for the second core (16..23) and the hall kernels
+ * it has (24..25: hall_job, after its parts); the mailbox's protocol is as it was, one job a block */
 #define C1_ARG(m, n, k, vm) ((m) | (n) << 8 | (k) << 14 | (vm) << 16)
 static void c1_voices(uint32_t k, uint32_t vm, uint32_t n)   /* on the second core: the voices vm of part k into mx[1].b */
 {
@@ -1767,6 +1840,8 @@ static void c1_parts(uint32_t arg)                      /* arg: C1_ARG */
             AP_PART(ap_part_c1[i], mix_part(&trk[i], n, sm, 0));
     if (vm)
         AP_PART(ap_part_c1[arg >> 14 & 3u], c1_voices(arg >> 14 & 3u, vm, n));
+    if (arg >> 24)
+        hall_job(arg >> 24, n);                         /* (its ticks: ap_hall) */
 }
 /* this core, the split part's own voices rendered into b: the second core's added in (its ticks waited for go to the
  * wait, not the part: ap_vwait, mix_parts2); returns the voices it rendered. It stopped answering: its voices here */
@@ -1821,8 +1896,11 @@ static uint32_t part_ticks(uint32_t k, uint32_t *nv)   /* *nv: its voices soundi
  * and FX, master and out after its join. Their time is the same for every split. A split must save more than its
  * hand-over (C1_HAND: mailbox and join, ~4 us), so subtract that cost once from the local-only render's time. Then
  * try moving voices of the dearest splittable part at its cost per voice, against every mask of the other parts.
+ * The second core's hall kernels (c1_fix: each one's ticks the last time it ran, on either core: hall_job; 0 on the
+ * host, which has no timer) are its load before any part; with them handed over a split need not save the hand-over.
  * Returns C1_ARG without n (the parts' mask, the split part, and its first v sounding voices for the second core). */
 #define C1_HAND 100u
+static uint32_t c1_fix;
 static uint32_t mix_split(void)
 {
     uint32_t m, i, best = 0, all, lo, keep = C1_FPU() ? 0u : mix_fpu_parts();
@@ -1841,15 +1919,16 @@ static uint32_t mix_split(void)
         }
     }
     all = a[(1u << NPART) - 1u];
-    if (all <= C1_HAND)
+    if (!c1_fix && all <= C1_HAND)
         return 0;
-    lo = all - C1_HAND;
+    lo = !c1_fix ? all - C1_HAND : all > c1_fix ? all : c1_fix;   /* (kernels handed over: the hand-over is paid) */
     for (m = 1; m < 1u << NPART; m++) {
         uint32_t w0, w;
         if (m & keep)
             continue;
         w0 = all - a[m];
-        w = w0 > a[m] ? w0 : a[m];                      /* the longer of the two renders */
+        w = a[m] + c1_fix;
+        w = w0 > w ? w0 : w;                            /* the longer of the two renders */
         if (w < lo) {
             lo = w;
             best = m;
@@ -1862,7 +1941,7 @@ static uint32_t mix_split(void)
             if ((m & keep) || (m >> k & 1u))
                 continue;
             c0 = all - a[m];                            /* this core with the split part whole .. */
-            c1 = a[m];
+            c1 = a[m] + c1_fix;
             for (v = 1; v < nv[k]; v++) {               /* .. v of its voices moved over, while the busier core falls */
                 uint32_t w0 = c0 - v * cv, w1 = c1 + v * cv, w = w0 > w1 ? w0 : w1;
                 if (w >= lo && w1 >= w0)
@@ -1907,15 +1986,20 @@ static __attribute__((noinline)) void c1_add(uint32_t n)
  * mix_part (the second core's whole parts are done by then too: one job) */
 static __attribute__((noinline)) void mix_parts2(uint32_t n)
 {
-    uint32_t i, d = C1_SPLIT(), m = d & ((1u << NPART) - 1u), k = d >> 14 & 3u, vm = d >> 16 & 255u, vx = 0;
+    uint32_t i, hf = C1_FPU() ? hj_c1 : 0u, d, m, k, vm, vx = 0;
+    c1_fix = 0;
+    for (i = 0; i < 2u; i++)
+        if (hf >> i & 1u)
+            c1_fix += ap_hall[i];
+    d = C1_SPLIT(), m = d & ((1u << NPART) - 1u), k = d >> 14 & 3u, vm = d >> 16 & 255u;
     if (vm && !(m >> k & 1u) && mix_vsplit_ok(k)) {
         mix_part_begin(&trk[k]);                        /* (protocol step 1: the job reads what it wrote) */
         vx = 0x100u;
     } else
         vm = 0;
-    if ((m | vm) && !C1_RUN(c1_parts, C1_ARG(m, n, k, vm)))
-        m = vm = 0;
-    c1_blocks += (m | vm) != 0;
+    if ((m | vm | hf) && !C1_RUN(c1_parts, C1_ARG(m, n, k, vm) | hf << 24))
+        m = vm = hf = 0;
+    c1_blocks += (m | vm | hf) != 0;
     vx |= vm;
     for (i = 0; i < NPART; i++)
         if (!(m >> i & 1u) && !(vx && i == k))
@@ -1932,14 +2016,21 @@ static __attribute__((noinline)) void mix_parts2(uint32_t n)
             ap.c1_half += ap_part_c1[k];
         }
     }
-    if (m) {
+    if (m | hf) {
         AP_MARK(AP_PARTS);
-        if (C1_WAIT()) {                                /* it stopped answering (held from now on): its parts here */
+        if (C1_WAIT()) {                                /* it stopped answering (held from now on): its parts here, and
+                                                         * its kernels (again, if it was in them: one block's sound) */
             AP_MARK(AP_WAIT);
-            c1_parts(C1_ARG(m, n, 0u, 0u));
+            c1_parts(C1_ARG(m, n, 0u, 0u) | hf << 24);
         } else
             AP_MARK(AP_WAIT);
-        c1_add(n);
+        if (m)
+            c1_add(n);
+        if (hf) {
+            hj_done = (uint8_t)hf;
+            ap.c1_half += c1_fix;                       /* (its load: INFO's CPU row, cpu2_pct; voice.c voice_c1_q4) */
+            ap.hall_half += c1_fix;
+        }
     }
     ap_parts_done(m);
 }
@@ -1987,6 +2078,7 @@ static void mix_block(int32_t *out, uint32_t n)
     events_block(n);
     perf = perf_begin(n);                               /* the FX hold layer at work (perform.c) */
     AP_MARK(AP_EV);
+    hall_due();
 #if FELUCCA_CPU2
     if (C1_ON())
         mix_parts2(n);
@@ -2010,8 +2102,9 @@ static void mix_block(int32_t *out, uint32_t n)
         perf_pre(mix_l, mix_r, send_d, send_r, n);
     cho_stage(n);                                       /* the buses: CHORUS, SHIMMER, DELAY, then the REVERB (it takes
                                                          * MIX 2's feeds of the three) */
-    shimmer_bus(shim_wet, n);
+    shimmer_bus(n);
     fx_buses(send_d, send_r, wet, n);
+    hj_due = 0;                                         /* (a test calling a bus alone: the kernels in place) */
     if (cho_on)
         cho_side_mix(n);                                /* CHORUS: stereo */
     if (hl.side)

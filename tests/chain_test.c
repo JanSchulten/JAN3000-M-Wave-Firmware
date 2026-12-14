@@ -15,6 +15,8 @@
  *            chain (XTRA_V12 and before): the DELAY's feed full, the CHORUS's and the SHIMMER's their old levels; a
  *            new project: no feeds.
  *   PAGE     MIX 2 after the sends: KNOB 1 2 3 the feeds, KNOB 4 the REVERB's level; its signature follows them.
+ *   LAG      the hall kernels a block late (fx.c hall_job): HALL's wet and stereo are, bit for bit, the reverb run in
+ *            place on the same inputs one block (32 samples) before; the SHIMMER's too.
  * Built and run by tests/run_tests.sh (a directory argument: the screen). */
 #define UI_TEST_NO_MAIN 1
 #include "ui_test.c"
@@ -323,6 +325,156 @@ static void test_page(const char *dir)
     ck("PAGE: the feeds are every track's", fx_lvl[0] > 64 && fx_lvl[1] < 64);
 }
 
+/* the hall kernels a block late: the bus's wet (and side) at block b + 1 is the kernel in place on block b's input,
+ * from the same start (the first block's kernel ran on the latch's zeros: asleep, its indices on by a block). Through a
+ * whole sleep: the chord, its tail to exact 0, the REVERB asleep (its rest and scan inside the kernel: on the latched
+ * input now), a chord again (the wake); the lines' indices and states at the end too */
+#define LAG_B 40000u
+static void test_lag(void)
+{
+    static int32_t rin[LAG_B][CTL], got[LAG_B][CTL], gsd[LAG_B][CTL], out[CTL], zero[CTL];
+    static uint8_t gside[LAG_B];
+    static hall_t end;
+    static int16_t comb[sizeof rev_comb / 2], ap[sizeof rev_u.ap / 2];
+    uint32_t b, i, nb = 0, slept = 0, woke = 0, off = 0, on2 = 0;
+    int ok = 1, any = 0;
+    fresh();
+    feeds(0, 0, 0);
+    song.g[G_RTYPE] = 2;                                /* HALL, already the model (no switch) */
+    fx.rtype = 2;
+    trk[0].p[P_REV] = 100;
+    for (b = 0; b < LAG_B; b++) {
+        if (b == 200u) {                                /* the chord off: the tail */
+            trk_note_off(&trk[0], 48);
+            trk_note_off(&trk[0], 55);
+            off = b;
+        }
+        if (!on2 && slept >= 64u) {                     /* asleep a while: the wake */
+            trk_note_on(&trk[0], 50, 110);
+            on2 = b;
+        }
+        mix_block(ob, CTL);
+        memcpy(rin[b], chain_rev, sizeof rin[b]);       /* the REVERB's input this block */
+        memcpy(got[b], wet, sizeof got[b]);             /* (no DELAY, CHORUS or SHIMMER: wet is the REVERB's) */
+        memcpy(gsd[b], hl.sd, sizeof gsd[b]);
+        gside[b] = hl.side;
+        if (off && !on2)
+            slept = idl.rev_nz ? 0u : slept + 1u;
+        if (on2 && idl.rev_nz)
+            woke = 1;
+        nb = b + 1u;
+        if (on2 && b >= on2 + 200u)
+            break;
+    }
+    end = hl;
+    memcpy(comb, rev_comb, sizeof comb);
+    memcpy(ap, rev_u.ap, sizeof ap);
+    rev_clear();
+    memset(&hl, 0, sizeof hl);
+    idl.rev_nz = idl.rev_cnt = 0;
+    rev_hall(zero, out, CTL);                           /* (the first block's kernel: the latch's zeros) */
+    for (b = 0; b + 1u < nb; b++) {
+        int bo = 1;
+        memset(out, 0, sizeof out);
+        hl.side = 0;
+        rev_hall(rin[b], out, CTL);
+        bo &= gside[b + 1u] == hl.side;
+        for (i = 0; i < CTL; i++) {
+            bo &= got[b + 1u][i] == out[i] && (!hl.side || gsd[b + 1u][i] == hl.sd[i]);
+            any |= out[i];
+        }
+        if (!bo && ok)
+            printf("chain:   LAG: block %u first differs (side %u, want %u)\n", b + 1u, gside[b + 1u], hl.side);
+        ok &= bo;
+    }
+    {                                                   /* (the bus's kernel still owes the last block's input: latched) */
+        int st = !memcmp(&end, &hl, sizeof end), lines = !memcmp(comb, rev_comb, sizeof comb) && !memcmp(ap, rev_u.ap, sizeof ap);
+        if (!st || !lines)
+            printf("chain:   LAG: at the end, the states %s, the lines %s\n", st ? "the same" : "differ", lines ? "the same" : "differ");
+        ok &= st && lines;
+    }
+    {
+        char w[200];
+        snprintf(w, sizeof w, "LAG: HALL a block late through a sleep (%u blocks: asleep at %u, woken at %u): the reverb in "
+                 "place on the block before's input, bit for bit", nb, on2 - slept, on2);
+        ck(w, ok && any && on2 && woke);
+    }
+}
+static void shim_empty(void)
+{
+    memset(&shim_hl, 0, sizeof shim_hl);
+    memset(shim_comb, 0, sizeof shim_comb);
+    memset(shim_ap, 0, sizeof shim_ap);
+    memset(shim_shb, 0, sizeof shim_shb);
+    memset(hj_sin, 0, sizeof hj_sin);
+    shim_live = shim_quiet = 0;
+}
+/* the SHIMMER's: woken by a part's send in block 0 (its sends latched), its kernel from block 1 on the block before's;
+ * then the chord off, the tail to exact 0, the bus asleep (shim_live 0: no kernel, no wet; its pitch shifter's phase
+ * stands, as before the change) and woken again. The reference sleeps where the bus did; the bus falls asleep only
+ * with its lines, its pitch buffer and the latched sends all 0 (nothing owed) */
+static void test_lag_shimmer(void)
+{
+    static int32_t ssh[LAG_B][CTL], got[LAG_B][CTL], gsd[LAG_B][CTL], out[CTL];
+    static uint8_t live[LAG_B];
+    uint32_t b, i, nb = 0, slept = 0, off = 0, on2 = 0, woke = 0;
+    int ok = 1, any = 0, rest = 1;
+    fresh();
+    feeds(0, 0, 0);
+    shim_empty();
+    trk[0].p[P_SHIM] = 100;
+    for (b = 0; b < LAG_B; b++) {
+        if (b == 200u) {
+            trk_note_off(&trk[0], 48);
+            trk_note_off(&trk[0], 55);
+            off = b;
+        }
+        if (!on2 && slept >= 64u) {
+            trk_note_on(&trk[0], 50, 110);
+            on2 = b;
+        }
+        mix_block(ob, CTL);
+        memcpy(ssh[b], send_sh, sizeof ssh[b]);         /* the SHIMMER's sends this block */
+        memcpy(got[b], shim_wet, sizeof got[b]);
+        memcpy(gsd[b], shim_hl.sd, sizeof gsd[b]);
+        live[b] = shim_live != 0;
+        if (b && live[b - 1u] && !live[b])              /* asleep now: nothing left in it */
+            rest &= !idl_any16(shim_comb, NELEM(shim_comb)) && !idl_any16(shim_ap, NELEM(shim_ap)) &&
+                    !idl_any16(shim_shb, NELEM(shim_shb)) && !idl_any32(hj_sin, CTL);
+        if (off && !on2)
+            slept = shim_live ? 0u : slept + 1u;
+        if (on2 && shim_live)
+            woke = 1;
+        nb = b + 1u;
+        if (on2 && b >= on2 + 200u)
+            break;
+    }
+    shim_empty();
+    for (i = 0; i < CTL; i++)
+        ok &= !got[0][i];                               /* (block 0: woken, nothing rendered yet) */
+    for (b = 0; b + 1u < nb; b++) {
+        int bo = 1;
+        memset(out, 0, sizeof out);
+        if (live[b])                                    /* (the kernel of block b + 1: due while the bus was live) */
+            hall_block(&shim_hl, shim_comb, shim_ap, shim_shb, ssh[b], out, shim_p[0], shim_p[1], 1);
+        for (i = 0; i < CTL; i++) {
+            bo &= got[b + 1u][i] == out[i] && (!live[b] || gsd[b + 1u][i] == shim_hl.sd[i]);
+            any |= out[i];
+        }
+        if (!bo && ok)
+            printf("chain:   LAG: the SHIMMER's block %u first differs (live %u)\n", b + 1u, live[b]);
+        ok &= bo;
+    }
+    {
+        char w[220];
+        if (!rest)
+            printf("chain:   LAG: the SHIMMER fell asleep with something left in it\n");
+        snprintf(w, sizeof w, "LAG: the SHIMMER a block late through a sleep (%u blocks: asleep at %u, woken at %u): its kernel "
+                 "in place on the block before's sends, bit for bit; asleep at rest alone", nb, on2 - slept, on2);
+        ck(w, ok && any && on2 && woke && rest);
+    }
+}
+
 int main(int argc, char **argv)
 {
     const char *dir = argc > 1 ? argv[1] : 0;
@@ -333,6 +485,8 @@ int main(int argc, char **argv)
     test_bounds();
     test_stored();
     test_page(dir);
+    test_lag();
+    test_lag_shimmer();
     printf("chain: %s\n", bad ? "FAILED" : "all ok");
     return bad ? 1 : 0;
 }

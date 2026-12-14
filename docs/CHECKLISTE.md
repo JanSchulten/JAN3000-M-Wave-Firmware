@@ -117,6 +117,16 @@ USB-Audio fiel von 104 auf 2 verspätete Halbpuffer, die Volllast von 24 154 auf
       - [ ] Speichern, ausschalten, laden: MIX 2 wie eingestellt.
       - [x] Am Gerät gemessen (`b725c7e`, 2026-12-14): mit Zuführungen auf 0 »nur CHORUS« 789 → 185 µs, »nur DELAY«
             451 → 137 µs; alle vier Effekte zusammen unverändert rund 780 µs und überlastet.
+- [ ] Die Hall-Kerne auf CPU1 (REVERB HALL und SHIMMER einen Block später, 0,73 ms; Host-Tests und Emulator, noch nicht
+      am Gerät; [DUALCORE_PLAN.md](DUALCORE_PLAN.md#die-hall-kerne-auf-cpu1-2026-12-14)):
+      - [ ] Die Stufenläufe wie am 2026-12-14 (»nur REVERB«, »nur SHIMMER«, »alles«): `fx` auf CPU0 deutlich unter 435,
+            476 und 777 µs, `wait` und die Last von CPU1 im Blick, `audio_late` in »alles« deutlich unter 528.
+      - [ ] AIR PAD 8 Töne und Projekt A wie in Gerätelauf 4: `voices_shed` 0, `audio_late` 0; mit HALL klingen
+            eventuell 5 statt 6 AIR-PAD-Stimmen (das Stimmenmodell zählt die Hall-Last auf CPU1 mit).
+      - [ ] Anhören: HALL und SHIMMER klingen wie vorher (der Versatz von 0,73 ms ist nicht hörbar), kein Knacken beim
+            Umschalten von TYPE, beim Ein- und Ausschalten von 2ND CORE und beim Aufwachen aus der Stille.
+      - [ ] Die Bildschirme mit den fünf jetzt auf Größe übersetzten Dateien (Karten, TOOLS, HELP, FM6-Operatoren,
+            VDRUM) zeichnen nicht spürbar langsamer.
 
 ### Stimmen nach CPU (neu)
 

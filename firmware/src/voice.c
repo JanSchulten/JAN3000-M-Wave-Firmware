@@ -196,13 +196,16 @@ static uint32_t voice_pm(const track_t *t)      /* a voice of part t (the engine
  * sum: VOICE_CORE2, 68 % (83 % with the fixed 15 %, under the guard's 85; the fixed share measured with the chain off
  * is 10 %). Eight AIR PAD notes are then 6 (three a core, 58.5 %; a fourth is 78 %, which the unit shed in runs 2 and
  * 3: `voices_shed` 1 with the sum's 140 %), eight GLASS BELL all 8 (four a core, 68 %); a part whose voices cannot be
- * split (engine_t.vsplit 0) goes to a core whole */
+ * split (engine_t.vsplit 0) goes to a core whole. The hall kernels the second core has (fx.c hall_job: a block late,
+ * beside the parts) are measured as the chain is (voice_c1_q4) and are its load before any part: on the unit's run
+ * 2026-12-14 up to 21 % of a half */
 #define VOICE_LIMIT 650u
 #define VOICE_CORE2 680u
 #define VOICE_FIXED 150u                        /* the fixed share the limits leave room for */
 #define VOICE_OVER_MAX 400u                     /* .. and the most a dearer chain takes off them */
 static volatile uint16_t voice_fix_q4;          /* audio.c: the halves' ev + fx + master + out averaged, tenths of a
                                                  * percent of a half, Q4 (0: nothing measured) */
+static volatile uint16_t voice_c1_q4;           /* audio.c: the second core's hall kernels a half averaged, the same */
 static uint32_t voice_over(void)                /* what the chain costs over the fixed share */
 {
     uint32_t f = voice_fix_q4 >> 4;
@@ -231,7 +234,7 @@ static volatile uint8_t voice_extra;            /* a voice past NVOICE started t
  * may split (two at least) a voice at a time over while the busier core falls */
 static __attribute__((noinline)) uint32_t voice_sum(const track_t *t, uint32_t *busy)
 {
-    uint32_t p, i, n = 0, pm = 0, over = voice_over(), s[NPART], k = NPART, m, lo;
+    uint32_t p, i, n = 0, pm = 0, over = voice_over(), s[NPART], k = NPART, m, lo, h = voice_c1_q4 >> 4u;
     for (p = 0; p < NPART; p++) {
         const uint32_t c = voice_pm(&trk[p]);
         s[p] = &trk[p] == t ? c : 0u;                   /* the part's own, the new voice in it */
@@ -247,15 +250,16 @@ static __attribute__((noinline)) uint32_t voice_sum(const track_t *t, uint32_t *
     *busy = n;
     if (!voice_two)
         return pm > VOICE_LIMIT - over ? pm : 0u;
-    lo = pm;
+    lo = pm > h ? pm : h;
     for (m = 0; m < 1u << NPART; m++) {
-        uint32_t c1 = 0, c0, cv;
+        uint32_t c1 = h, c0, cv;
         for (p = 0; p < NPART; p++)
             if (m >> p & 1u)
                 c1 += s[p];
-        c0 = pm - c1;
+        c0 = pm + h - c1;
         if (k < NPART && !(m >> k & 1u))
-            for (cv = voice_pm(&trk[k]), i = s[k] / cv; i > 1u && c0 >= c1 + 2u * cv; i--) {
+            for (cv = voice_pm(&trk[k]), i = s[k] / cv; i > 1u && c0 > c1 + cv; i--) {   /* (while the busier core
+                                                         * falls: with the halls the second core starts loaded) */
                 c0 -= cv;
                 c1 += cv;
             }

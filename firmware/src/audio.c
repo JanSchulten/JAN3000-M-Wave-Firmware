@@ -181,6 +181,8 @@ void fm1_alnk0_irq(void)                       /* via isr_alnk0 (hal/fm1_isr.S) 
             load = ap.fix >= HALF_TICKS ? 1000u : ap.fix * 1000u / HALF_TICKS;   /* the chain's share, tenths of a
                                                                                   * percent (voice.c voice_over) */
             voice_fix_q4 = (uint16_t)(voice_fix_q4 - (voice_fix_q4 >> 4) + load);   /* (16 halves: 46 ms) */
+            load = ap.hall >= HALF_TICKS ? 1000u : ap.hall * 1000u / HALF_TICKS;   /* the second core's hall kernels */
+            voice_c1_q4 = (uint16_t)(voice_c1_q4 - (voice_c1_q4 >> 4) + load);
         }
         felucca_dbg.halves++;
         felucca_dbg.last_us = us;
