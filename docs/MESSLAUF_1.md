@@ -842,3 +842,35 @@ USB-Audio (`uac_alt` 0), `devtest-results/20261214-181937-late-diag`.
 2. *Die Halbpuffer mit Ereignissen:* Notenstarts über die vier Blöcke eines Halbpuffers verteilen oder im Stimmenmodell
    mitrechnen. Das senkt die Zahl der verspäteten Halbpuffer selbst; nach Hebel 1 wären sie aber ohnehin kaum noch zu
    hören.
+
+### Quittieren vor dem Rechnen am Gerät (`6c71f36`, 2026-12-14)
+
+Installiert über USB-MIDI (Paket `b09b6d9f`, die ELF-Datei daneben). Im Leerlauf 344,8 Halbpuffer je Sekunde, die
+Konsole antwortet, kein verspäteter Halbpuffer. Dann dieselbe Volllast wie mit `a4c12b6`: 10 Minuten, Bildschirm an,
+ohne USB-Audio, `fullload_timeline.py --hn`, `analyze_notes.py`; `devtest-results/20261214-220426-ack-first`.
+
+| | `a4c12b6`, Quittung nach dem Rechnen | `6c71f36`, Quittung davor |
+| --- | --- | --- |
+| Halbpuffer je Sekunde (nach der Uhr des Macs 344,53) | 342,27 | 344,61 |
+| nie gerechnete Halbpuffer | 1 448 | 44 (das Ventil) |
+| verspätet je 1 000 Halbpuffer | 7,2 | 9,1 |
+| abgeworfene Stimmen je 1 000 Halbpuffer | 32,8 | 29,8 |
+| längster Überlauf über die Grenze | 690 µs | 654 µs |
+| Durchläufe der Hauptschleife je Sekunde | 62,7 | 62,5 |
+
+- **Die verlorenen Halbpuffer sind bis auf die des Ventils weg: 1 448 → 44 (−97 %).** Das Gerät rechnet so viele
+  Halbpuffer, wie die Uhr erwartet. Nach der Bilanz des Laufs davor läuft der Codec 0,04 % schneller als die Uhr des
+  Macs; damit fehlen rund 45, so viele, wie das Ventil ausließ (44 verspätete Halbpuffer, die gleich nach einem
+  verspäteten begannen).
+- Die übrigen 1 835 verspäteten Halbpuffer endeten höchstens 654 µs nach der Grenze, weit vor 2,18 ms, wenn der DMA
+  ihren letzten Block erreicht. Sie sollten ganz klingen. Das lässt sich nur durch Hören bestätigen; die
+  USB-Aufnahmen am Mac sind weiter stumm.
+- Gezählt sind mehr verspätete Halbpuffer (7,2 → 9,1 je 1 000), wie erwartet: Der Halbpuffer nach einem verspäteten
+  beginnt bis zu 650 µs später und hat weniger Zeit. 44 davon wurden selbst verspätet und lösten das Ventil aus. Die
+  Abstände zwischen zwei Starts zeigen es: 1 729 gehaltene Halbpuffer begannen 40 bis 520 µs nach der Periode, ihre
+  Nachfolger entsprechend früher (1 698 unter −40 µs).
+- Die Hauptschleife kommt so oft dran wie vorher (62,5 gegen 62,7 Durchläufe je Sekunde), kein Neustart, der zweite
+  Kern ohne Fehler. Die Bremse wirft etwas weniger ab.
+- Hörbar bleiben die 44 Auslassungen des Ventils, eine alle 14 Sekunden unter Volllast. Sie kommen aus zwei schweren
+  Halbpuffern in Folge; Hebel 2 (die Halbpuffer mit Notenstarts) würde sie seltener machen.
+
