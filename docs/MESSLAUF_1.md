@@ -633,7 +633,9 @@ kostet. Alles im Mittel, in Prozent eines Halbpuffers (2 902 µs):
 - Die Integer-Engines sind am Chip nicht billig: PHYS kostet je Stimme das 5,5-fache, GRAIN das 3,6-fache der
   Schätzung. Die FPU-Engines liegen im Mittel 10 bis 30 % unter dem schlimmsten Halbpuffer, aus dem ihre Werte stammten.
 - Jeder klingende Part kostet selbst 4,3 bis 5,5 %, egal mit welcher Engine (PRTCL 10,1, WTABLE 6,9). Ein stummer
-  Part kostet 1,4 %. Der INSERT kostet 3,5 %, bei einem und bei vier Tönen gleich; ein EQ-Band 1,9 %.
+  Part kostet 1,4 %. Der INSERT kostet 3,5 %, bei einem und bei vier Tönen gleich; ein EQ-Band 1,9 %. Gemessen sind
+  nur der INSERT-Typ SOFT und ein Band (L.SHF). Das Modell nimmt die anderen Typen als gleich teuer und mehrere Bänder
+  als ein Vielfaches an.
 - SAMPLE ließ sich nicht messen: Das Preset lud nicht, der Part blieb stumm. Der Wert 2,7 % ist aus den Befehlen am
   Host gegen ANALOG gerechnet.
 - Die Sends sind nicht gemessen; am Host kosten REV, DLY und SHIM zusammen ein Zehntel der eigenen Kosten des Parts.
@@ -666,3 +668,18 @@ jetzt. Mit Grenze schätzt es höchstens 77 %, im Mittel 69 %. Dafür klingen im
 statt 3,6, PRTCL 1,0 statt 1,8, VDRUM 0,8 statt 1,2, GRAIN unverändert 1,0): Das Modell übernimmt in fünf Minuten rund
 1 250 Stimmen mehr selbst, zuerst ausklingende. Am Gerät hat bisher die Bremse rund 4 200 Stimmen abgeworfen, erst nach
 zwei vollen Halbpuffern. Ob `voices_shed` und `audio_late` jetzt fallen, zeigt nur ein Lauf am Gerät.
+
+Der EQ der Szene fehlt in der Nachbildung: Er wird am Gerät von Hand gestellt (HOME > EQ, die Spur, die gewählt ist),
+und wie viele Bänder in den bisherigen Läufen an waren, ist nicht festgehalten. Nach den Läufen war auf Spur 1 ein Band
+an. Mit dem EQ in der Nachbildung (Bänder je +3 dB):
+
+| EQ | Schätzung im Mittel | p99 | Stimmen im Mittel | Übernahmen |
+| --- | --- | --- | --- | --- |
+| keiner (oben) | 69,4 % | 74,1 % | 4,91 | 2 397 |
+| Spur 1 ein Band | 71,0 % | 74,1 % | 4,90 | 2 357 |
+| Spur 1 alle vier | 68,2 % | 70,9 % | 3,89 (SWARM 1,5, VDRUM 0,4) | 3 162 |
+| alle Spuren alle vier | 78,1 % | 83,1 % | 3,84 | 3 150 |
+
+Im letzten Fall kosten die vier Parts mit INSERT und EQ schon mit je einer Stimme mehr als die Grenze; das Modell
+übernimmt dann nur noch innerhalb der Parts und die Bremse bleibt der Schutz. Für den nächsten Lauf am Gerät sollte die
+Zahl der EQ-Bänder notiert werden.

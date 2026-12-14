@@ -53,7 +53,8 @@ AL-255/FM-1-RE (reverse engineering of the stock firmware), measurements from bu
   cost model (the audio plan's 2.8c, `voice.c VOICE_PM`, `PART_PM`, `part_pm`, in tenths of a percent of a half) takes
   means since 2026-12-14 (docs/MESSLAUF_1.md, build/device-test/engine_cost_runner.py: one note and four held on the
   unit, the part's stage averaged): a part's own while it sounds (4.3 to 5.5 % whatever the engine, PRTCL 10.1, WTABLE
-  6.9; the INSERT 3.5 % more at any TYPE, an EQ band 1.9 %; a silent part 1.4 %) and each voice: HRMNC 17.7 with OUT
+  6.9; the INSERT 3.5 % more, TYPE SOFT measured and the others taken as the same; an EQ band 1.9 %, one measured and more
+  taken as that many times it; a silent part 1.4 %) and each voice: HRMNC 17.7 with OUT
   and AUX, 13.7 OUT alone, 8.8 AUX alone, PHYS 12.2, WTABLE 9.2, SWARM 8.9, PRTCL 8.2, WSHAPE 7.3, WHEEL 4.5, GRAIN and
   FM6 4.3, ANALOG and ANALOG2 3.8, a DRUM lane 3.7, NOISE and a VDRUM lane 3, LOFI 1.1, ACID 3.4 (SAMPLE 2.7 from the
   host). The integer engines are not cheap on the chip: their host estimates (`ENG_VCOST`) had GRAIN at 1.2 and PHYS

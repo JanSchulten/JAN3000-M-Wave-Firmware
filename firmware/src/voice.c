@@ -189,9 +189,10 @@ static uint32_t voice_pm(const track_t *t)      /* a voice of part t (the engine
 }
 /* a part's own (one note's cost over its voice's, less track 1's EQ band the run had on: 1.9 %, the same rows on track 2
  * without it): 4.3 to 5.5 % whatever the engine, PRTCL 10.1 (its own buffers), WTABLE 6.9; those not measured 4.7. A
- * silent part costs 1.4 % (the LFO tick, a cleared buffer), which the fixed share holds. The INSERT 3.5 % at any TYPE
- * (ANALOG PWM STR with and without, one note and four alike), an EQ band 1.9 %. The sends are not counted: on the host a
- * tenth of the part's own */
+ * silent part costs 1.4 % (the LFO tick, a cleared buffer), which the fixed share holds. The INSERT 3.5 % (ANALOG PWM
+ * STR with and without, one note and four alike; TYPE SOFT measured, the others taken as the same), an EQ band 1.9 %
+ * (one LOW SHELF measured; more bands taken as that many times it). The sends are not counted: on the host a tenth of
+ * the part's own */
 static const uint8_t PART_PM[NENGINES] = {
     47, 0, 0, 43, 47, 0, 0, 48, 48, 55, 47, 47, 53, 0, 46, 47, 0, 49, 44, 101, 69, 46, 47,
 };
