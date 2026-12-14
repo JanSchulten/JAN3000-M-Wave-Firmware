@@ -741,6 +741,10 @@ je 1,5 Minuten):
   Verteilung, nicht aus einzelnen Spitzen. Ohne die Controller-Fahrten und ohne den ARP bleiben es gleich viele.
 - Die verspäteten Halbpuffer sind eine eigene kleine Gruppe einzelner Halbpuffer mit 90 bis 107 %. Die
   Controller-Fahrten tragen etwa 30 % davon, der ARP etwa 13 %.
+- *Korrektur nach der Diagnose je Halbpuffer (nächster Abschnitt):* Mittel und p90 stimmen (gezählt: 74,4 und 81,2 %),
+  p99 nicht. Die Lesungen mit `memr` treffen langsame Halbpuffer öfter, als sie vorkommen; gezählt liegt p99 bei 91,5 %,
+  nicht bei 96 bis 103 %. Die geschachtelten TIMER5-Aufrufe kosten 5,4 Punkte, nicht 3. Die verspäteten Halbpuffer
+  rendern allein 94 bis 102 % (p10 bis p90), mit TIMER5 100 bis 124 %.
 - Die Nachbildung am Host sieht diese Streuung nicht. Geschlossen mit der echten Bremse (`flr_cl.c`, die Stufen auf die
   Mittel des Geräts geeicht) trifft sie jedes Mittel auf wenige µs, wirft aber 51 statt 3 462 Stimmen ab. Über die
   Bremse urteilen kann nur das Gerät.
@@ -765,3 +769,65 @@ je 1,5 Minuten):
   Punkt.
 - *Die Bremse ohne TIMER5:* Gemessen an 85 % ohne die geschachtelten Aufrufe läge die Hälfte weniger Halbpuffer
   darüber. Das ändert aber nur, wann sie greift; an den verspäteten Halbpuffern ändert es nichts.
+
+### Woher die Aussetzer kommen (`a4c12b6`, 2026-12-14)
+
+Für diese Messung zählt eine Diagnose im Audio-Interrupt jeden Halbpuffer (`audio.c half_notes`, 316 B, Klang
+unverändert; installiert als Paket `df432e24`). Jeder Halbpuffer geht mit seiner Renderzeit ohne TIMER5 und dem Abstand
+zum vorigen Start in je ein Histogramm. Die letzten 8 verspäteten Halbpuffer behalten dazu die geschachtelte
+TIMER5-Zeit, die Leerlaufzeit seit dem Render-Ende des vorigen Halbpuffers und ihre Stufen. Gelesen mit
+`fullload_timeline.py --hn` (die Liste alle 0,25 s, die Histogramme am Anfang und am Ende, die Adressen aus einer Kopie
+der ELF-Datei neben dem Paket), ausgewertet mit `analyze_notes.py`. Volllast 10 Minuten, Bildschirm an, ohne
+USB-Audio (`uac_alt` 0), `devtest-results/20261214-181937-late-diag`.
+
+| | Wert |
+| --- | --- |
+| Halbpuffer / verspätet / abgeworfene Stimmen | 205 439 / 1 486 (7,2 je 1 000) / 6 732 (32,8 je 1 000) |
+| Renderzeit ohne TIMER5, alle Halbpuffer: Mittel / p90 / p99 / p99,9 | 74,4 / 81,2 / 91,5 / 100,9 % |
+| verspätete Halbpuffer, Renderzeit mit TIMER5: p10 / p50 / p90 / höchstens | 100,3 / 103,0 / 109,2 / 123,8 % |
+| Überlauf über die Periode: p50 / p90 / höchstens | 86 / 266 / 690 µs |
+| verspätete Halbpuffer, `ev` / `parts` (Median) gegen das Mittel des Laufs | 423 gegen 197 µs / 2 014 gegen 1 567 µs |
+| Abstände von zwei Perioden (5,8 ms) zwischen zwei Starts | 1 448 |
+
+- **Jeder Aussetzer ist zu langes Rechnen.** 1 436 der 1 486 verspäteten Halbpuffer (97 %) rechnen mit TIMER5 länger
+  als die Periode von 2 902 µs. Die übrigen 50 liegen bei 99,8 bis 99,9 %; ihnen fehlen die wenigen µs vor der
+  Zeitmessung (Eintritt in den Interrupt, `fm1_audio_pending`). Kein Start wurde von etwas anderem aufgehalten: Gegenüber
+  dem vorigen Start kam keiner mehr als 29 µs später (außer nach einem verlorenen Halbpuffer), und vor jedem Start lag
+  die CPU mindestens 199 µs außerhalb des Audio-Interrupts (p10 469, p50 675 µs). USB-MIDI, das Schreiben in den Flash
+  und Code mit gesperrten Interrupts halten den Start nicht auf. USB-Audio lief in diesem Lauf nicht; es verlängert,
+  wenn es läuft, das Rechnen selbst (`uac_service` läuft geschachtelt im Audio-Interrupt, 586 → 916 verspätete mit
+  `abef623`), wirkt also über denselben Weg.
+- **Die verspäteten Halbpuffer sind Halbpuffer mit Ereignissen.** `ev` (Notenstarts, ARP, Controller) kostet in ihnen
+  im Median 423 µs, gut doppelt so viel wie im Mittel aller Halbpuffer (197 µs), und `parts` 2 014 statt 1 567 µs (die
+  frisch gestarteten Stimmen). `wait`, `fx` und `master` liegen wie sonst. Die TIMER5-Zeit (6,9 %) ist so viel höher,
+  wie das längere Rechnen mehr Ticks einschließt. Die Bremse greift erst nach zwei Halbpuffern über 85 %; ein einzelner
+  Halbpuffer mit Ereignissen geht durch.
+- **Fast jeder Aussetzer kostet den nächsten Halbpuffer ganz** (1 448 der 1 486). `fm1_alnk0_irq` quittiert den
+  Interrupt des Halbpuffers erst nach dem Rechnen (`fm1_audio_ack_half()`, `hal/fm1_audio.h`: das Löschbit der
+  Meldung). Ist der DMA bis dahin weitergelaufen, löscht diese Quittung schon die Meldung des nächsten Halbpuffers, und
+  der wird nie gerechnet. Die übrigen 38 überschritten die Grenze erst nach der Quittung (sie liegt vor der Prüfung auf
+  Verspätung) und verloren nichts. Belege: 1 448 Abstände von genau zwei Perioden. Über 600 s zählte das Gerät 205 309
+  Halbpuffer; mit den 1 448 verlorenen sind es 206 757, die Uhr des Macs erwartet 206 666. Der Codec läuft also mit
+  44,1 kHz, und was fehlt, sind die verlorenen Halbpuffer. Hörbar ist das so: Der DMA spielt den nicht gerechneten
+  Halbpuffer mit seinem Inhalt von 5,8 ms vorher (2,9 ms alter Klang). Weil der Sequenzer je gerechnetem Block
+  weiterzählt (`events_block`), rutscht die Zeit des Songs jedes Mal um 2,9 ms nach: 4,2 s in 10 Minuten, und die
+  MIDI-Clock nach außen läuft unter Volllast 0,7 % zu langsam. Unter Volllast geschieht das rund 2,4-mal in der
+  Sekunde.
+- Mit 7,2 verspäteten je 1 000 Halbpuffer liegt der Lauf etwas über den früheren mit `--mem` (6,0 und 6,9). Die Diagnose
+  liest seltener als jene Läufe, und kein Start wartete auf USB-MIDI; der Unterschied liegt in der Streuung der Szene.
+
+**Die Hebel:**
+1. *Quittieren vor dem Rechnen* (die Reihenfolge in `fm1_alnk0_irq`, die HAL-Aufrufe selbst bleiben). Dann bleibt die
+   Meldung des nächsten Halbpuffers stehen, und er wird gleich nach dem verspäteten gerechnet. Der verspätete selbst
+   klingt ganz, solange er weniger als 2,18 ms nach der Grenze fertig wird: Erst dann erreicht der DMA seinen letzten
+   Block von 32 Samples. Der längste gemessene Überlauf war 690 µs. Der nächste Halbpuffer beginnt bis zu 690 µs später
+   und holt das mit seinen üblichen 75 % in einem Halbpuffer auf. Erwartet: Die verspäteten Halbpuffer bleiben gezählt,
+   die verlorenen fallen von 1 448 auf nahe 0, ohne eine Stimme weniger. Offen ist, ob die Hardware eine frühe Quittung
+   verträgt (die Meldung ist ein reines Löschbit je Kanal, `fm1_audio_ack_aux` quittiert die anderen drei schon vor dem
+   Rechnen) und was bei Dauerüberlast geschieht: Dann liefe der Audio-Interrupt ohne Pause, und die Hauptschleife käme
+   nicht mehr dran. Ein Ventil wäre, nach zwei verspäteten Halbpuffern in Folge am Ende noch einmal zu quittieren, also
+   einen Halbpuffer auszulassen wie heute. Zu prüfen am Host (ein Test, der den verlorenen Halbpuffer nachbildet) und am
+   Gerät (die Abstände von zwei Perioden und die Zahl der Halbpuffer je Sekunde aus `half_notes`).
+2. *Die Halbpuffer mit Ereignissen:* Notenstarts über die vier Blöcke eines Halbpuffers verteilen oder im Stimmenmodell
+   mitrechnen. Das senkt die Zahl der verspäteten Halbpuffer selbst; nach Hebel 1 wären sie aber ohnehin kaum noch zu
+   hören.

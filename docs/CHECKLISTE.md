@@ -115,6 +115,15 @@ USB-Audio fiel von 104 auf 2 verspätete Halbpuffer, die Volllast von 24 154 auf
       ([MESSLAUF_1.md](MESSLAUF_1.md#woher-die-restlichen-abwürfe-kommen-2026-12-14-ohne-installation)). CHORUS und
       DELAY auf CPU1 brächten nur 1,5 bis 3 Punkte (CPU1 rechnet nur neben den Parts, und dort ist es fast so voll wie
       CPU0), der FLANGER klänge einen Block später anders. Die Grenze auf 70 % bringt 5 Punkte und kostet Stimmen. Offen.
+      Die Diagnose je Halbpuffer (`a4c12b6`, 2026-12-14): Jeder verspätete Halbpuffer rechnet zu lange, meist einer mit
+      Notenstarts (`ev` doppelt so teuer wie im Mittel), um höchstens 690 µs. Kein Start wartet auf USB-MIDI, Flash oder
+      gesperrte Interrupts (USB-Audio lief nicht mit; es verlängert das Rechnen). Hörbar wird es, weil die Quittung
+      nach dem Rechnen die Meldung des nächsten Halbpuffers löscht: 1 448 der 1 486 kosteten einen ganzen Halbpuffer,
+      der nie gerechnet wurde (2,9 ms alter Klang, der Song rutscht 2,9 ms nach)
+      ([MESSLAUF_1.md](MESSLAUF_1.md#woher-die-aussetzer-kommen-a4c12b6-2026-12-14)).
+- [ ] Quittieren vor dem Rechnen (`fm1_alnk0_irq`): Host-Test mit dem verlorenen Halbpuffer, dann am Gerät die
+      Volllast mit `fullload_timeline.py --hn`: keine Abstände von zwei Perioden, 344,5 Halbpuffer je Sekunde, ein
+      Ventil bei Dauerüberlast. Anhören: Volllast ohne Knacken.
 - [x] Die FX-Kette Stufe für Stufe gemessen (2026-12-14, `MESSLAUF_1.md`): ein Hall-Kern 310 µs, ein Chorus-Send weckte
       in der seriellen Kette alle vier Busse (27 % statt rund 5 %).
 - [ ] Die Busse nebeneinander, MIX 2 als Zuführung in den REVERB (Host-Tests und Emulator; noch nicht am Gerät):
