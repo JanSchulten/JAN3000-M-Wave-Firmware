@@ -118,7 +118,8 @@ static void host_tracks_init(void)                /* as felucca_init: defaults, 
     uint32_t i, k;
     for (i = 0; i < G_COUNT; i++)
         song.g[i] = GP[i].def;
-    fx_lvl[0] = fx_lvl[1] = fx_lvl[2] = fx_lvl[3] = FX_LVL_DEF;   /* (M-Vave-OP1: the serial chain, MIX 2 full) */
+    fx_lvl[0] = fx_lvl[1] = fx_lvl[2] = fx_lvl[3] = FX_LVL_DEF;   /* (M-Vave-OP1: MIX 2's feeds full, as a project of the
+                                                                   * serial chain loads: the REVERB takes the other buses) */
     song.g[G_RTYPE] = 0;                          /* ROOM, the power-on reverb until 1.2: the renders (goldens) as
                                                    * before, ROOM bit for bit; HALL, the default since: reverb_test.c */
     for (k = 0; k < NTRK; k++) {

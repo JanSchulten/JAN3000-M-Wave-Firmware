@@ -101,10 +101,7 @@ static void sh_test_chain(void)
 {
     uint32_t i; int ok = 1;
     ui_power_on();
-    for (i = 0; i < CTL; i++) { send_d[i] = 100; cho_wet[i] = 1000; shim_wet[i] = 200 + (int32_t)i; }
-    chain_delay_in(CTL);
-    for (i = 0; i < CTL; i++) ok &= send_d[i] == 1300 + (int32_t)i;
-    ck("CHORUS and SHIMMER output feed DELAY before the delay renders", ok);
+    for (i = 0; i < CTL; i++) { cho_wet[i] = 1000; shim_wet[i] = 200 + (int32_t)i; }   /* (MIX 2's feeds full: ui_power_on) */
     for (i = 0; i < CTL; i++) { send_r[i] = 10; wet[i] = 2300; }
     { const int32_t *r = chain_reverb(send_r, wet, CTL);
       for (i = 0; i < CTL; i++) ok &= r[i] == 2510 + (int32_t)i; }
@@ -113,7 +110,7 @@ static void sh_test_chain(void)
     { int d = 0, r = 0;
       for (i = 0; i < DLY_LEN; i++) d |= dly_buf[i];
       for (i = 0; i < sizeof rev_comb / sizeof rev_comb[0]; i++) r |= rev_comb[i];
-      ck("SHIM alone reaches both downstream delay and reverb buffers through mix_block", d && r); }
+      ck("SHIM alone, MIX 2's feeds full: the REVERB's buffer through mix_block, not the DELAY's (the buses side by side)", !d && r); }
     { hall_t h; int16_t pitch[SH_LEN]; int n, p; double low = 0, high = 0;
       for (p = 0; p < 2; p++) {
         memset(&h, 0, sizeof h); memset(pitch, 0, sizeof pitch); shim_p[2] = 7; shim_p[3] = p ? 127 : 32;

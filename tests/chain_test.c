@@ -1,17 +1,20 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 M-Vave-OP1 contributors */
-/* The serial FX chain (firmware/src/fx.c mix_block: CHORUS -> SHIMMER -> DELAY -> REVERB) and FX > MIX 2, its levels
- * (params.c fx_lvl, the DELAY's MIX G_DMIX), on the firmware's own sources (ui_test.c):
- *   FLOW     a track's CHR send alone reaches every stage after the CHORUS (the SHIMMER's, the DELAY's and the
- *            REVERB's lines fill); a REV send alone reaches the REVERB only.
- *   LEVELS   SHR 0: the SHIMMER silent, the CHORUS goes on into the DELAY and the REVERB; CHR 0: nothing of a CHR
- *            send anywhere; REV 0: the REVERB silent; a level turned to 0 while the chain rings: no jump.
+/* The four FX buses side by side (firmware/src/fx.c mix_block: CHORUS, SHIMMER, DELAY, REVERB) and FX > MIX 2, what
+ * the REVERB takes of the other three (params.c fx_lvl), on the firmware's own sources (ui_test.c):
+ *   FLOW     with MIX 2's feeds at 0 a track's CHR, SHIM, DLY or REV send alone fills that bus's line and no other (as
+ *            one serial chain a CHR send alone ran all four: 27 % of a half buffer on the unit, docs/MESSLAUF_1.md).
+ *   FEEDS    a feed up: that bus's wet fills the REVERB too, and still no third bus; all three full: the REVERB's
+ *            input is the sum the serial chain gave it, all 0: its sends alone.
+ *   LEVELS   REV 0: the REVERB silent; turned to 0 while it rings: no jump.
  *   STEREO   the CHORUS alone on a centred track: left and right differ (its two reads), their mean is the mono bus;
  *            without the CHORUS left and right are equal.
- *   BOUNDS   four loud tracks, every send and level full: the levels' Q16 multiply keeps the sign and never grows
- *            (chain_scale, chain_reverb); the mix bounded.
- *   STORED   the levels with the project (extras XTRA_V11) and in the autosave's signature; extras of before: full.
- *   PAGE     MIX 2 after the sends: KNOB 1 2 4 the levels, KNOB 3 the DELAY's MIX; its signature follows them.
+ *   BOUNDS   a feed's Q16 multiply keeps the sign and never grows; four loud tracks, every send, feed and level full:
+ *            the REVERB's input clamped, the mix bounded.
+ *   STORED   the feeds with the project (extras XTRA_V13) and in the autosave's signature; a project of the serial
+ *            chain (XTRA_V12 and before): the DELAY's feed full, the CHORUS's and the SHIMMER's their old levels; a
+ *            new project: no feeds.
+ *   PAGE     MIX 2 after the sends: KNOB 1 2 3 the feeds, KNOB 4 the REVERB's level; its signature follows them.
  * Built and run by tests/run_tests.sh (a directory argument: the screen). */
 #define UI_TEST_NO_MAIN 1
 #include "ui_test.c"
@@ -74,35 +77,73 @@ static int any16(const int16_t *x, uint32_t n)
 #define REV_ANY() any16(rev_comb, sizeof rev_comb / sizeof rev_comb[0])
 #define SHIM_ANY() any16(shim_comb, sizeof shim_comb / sizeof shim_comb[0])
 
+static void feeds(int16_t c, int16_t sh, int16_t d)
+{
+    fx_lvl[0] = c; fx_lvl[1] = sh; fx_lvl[2] = d;
+}
+/* which lines hold something: 1 CHORUS, 2 SHIMMER, 4 DELAY, 8 REVERB */
+static uint32_t lines(void)
+{
+    return (uint32_t)any16(cho_buf, CHO_LEN) | (uint32_t)SHIM_ANY() << 1 | (uint32_t)DLY_ANY() << 2 | (uint32_t)REV_ANY() << 3;
+}
+static const uint8_t SEND[4] = {P_CHOR, P_SHIM, P_DLY, P_REV};
+static const char *const BUS[4] = {"CHR", "SHIM", "DLY", "REV"};
 static void test_flow(void)
 {
+    uint32_t k;
+    for (k = 0; k < 4u; k++) {
+        char what[120];
+        uint32_t got;
+        fresh();
+        feeds(0, 0, 0);
+        trk[0].p[SEND[k]] = 100;
+        run(FS / CTL);
+        got = lines();
+        snprintf(what, sizeof what, "FLOW: a %s send alone, no feeds: its bus's line alone fills (lines %u, want %u)", BUS[k],
+                 got, 1u << k);
+        ck(what, got == 1u << k && (k == 1u) == (shim_live != 0));
+    }
+}
+
+static void test_feeds(void)
+{
+    uint32_t k, i;
+    int ok = 1, ok0 = 1;
+    static int32_t in[CTL], out[CTL];
+    for (k = 0; k < 3u; k++) {
+        char what[120];
+        uint32_t got;
+        fresh();
+        feeds(k == 0u ? 127 : 0, k == 1u ? 127 : 0, k == 2u ? 127 : 0);
+        trk[0].p[SEND[k]] = 100;
+        run(FS / CTL);
+        got = lines();
+        snprintf(what, sizeof what, "FEEDS: a %s send alone, its feed full: its line and the REVERB's (lines %u, want %u)",
+                 BUS[k], got, 1u << k | 8u);
+        ck(what, got == (1u << k | 8u));
+    }
     fresh();
-    trk[0].p[P_CHOR] = 100;
-    run(FS / CTL);
-    ck("FLOW: a CHR send alone fills the SHIMMER's, the DELAY's and the REVERB's lines (the chain after the CHORUS)",
-       SHIM_ANY() && DLY_ANY() && REV_ANY());
-    fresh();
-    trk[0].p[P_REV] = 100;
-    run(FS / CTL);
-    ck("FLOW: a REV send alone reaches the REVERB only (no CHORUS, SHIMMER or DELAY)",
-       REV_ANY() && !SHIM_ANY() && !DLY_ANY() && !any16(cho_buf, CHO_LEN));
+    for (i = 0; i < CTL; i++) {
+        in[i] = (int32_t)(i * 977u) - 15000;
+        cho_wet[i] = 9000 - (int32_t)(i * 613u);
+        shim_wet[i] = (int32_t)(i * 401u) - 7000;
+        out[i] = cho_wet[i] + 12000 - (int32_t)(i * 811u);  /* (the CHORUS's wet and the DELAY's echoes) */
+    }
+    feeds(127, 127, 127);
+    chain_reverb(in, out, CTL);
+    for (i = 0; i < CTL; i++)
+        ok &= chain_rev[i] == in[i] + shim_wet[i] + out[i];
+    feeds(0, 0, 0);
+    chain_reverb(in, out, CTL);
+    for (i = 0; i < CTL; i++)
+        ok0 &= chain_rev[i] == in[i];
+    ck("FEEDS: all three full: the REVERB's input is its sends, the SHIMMER's wet and the wet so far (the serial chain's sum)", ok);
+    ck("FEEDS: all three 0: the REVERB's input is its sends alone", ok0);
 }
 
 static void test_levels(void)
 {
     uint32_t b, i;
-    fresh();
-    trk[0].p[P_CHOR] = 100;
-    fx_lvl[1] = 0;
-    run(FS / CTL);
-    ck("LEVELS: SHR 0: the SHIMMER silent, the CHORUS goes on into the DELAY and the REVERB",
-       !SHIM_ANY() && !shim_live && DLY_ANY() && REV_ANY());
-    fresh();
-    trk[0].p[P_CHOR] = 100;
-    fx_lvl[0] = 0;
-    run(FS / CTL);
-    ck("LEVELS: CHR 0: nothing of a CHR send anywhere (CHORUS, SHIMMER, DELAY, REVERB)",
-       !any16(cho_buf, CHO_LEN) && !SHIM_ANY() && !DLY_ANY() && !REV_ANY());
     fresh();
     trk[0].p[P_REV] = 100;
     fx_lvl[3] = 0;
@@ -144,9 +185,7 @@ static void test_stereo(void)
 {
     fresh();
     trk[0].p[P_CHOR] = 127;
-    fx_lvl[1] = 0;                                      /* (the CHORUS alone: SHIMMER 0, the DELAY's MIX 0, REVERB 0) */
-    song.g[G_DMIX] = 0;
-    fx_lvl[3] = 0;
+    feeds(0, 0, 0);                                     /* (the CHORUS alone: nothing of it in the REVERB) */
     song.g[G_CDEPTH] = 100;
     lr_diff = 0;
     run(FS / CTL);
@@ -166,18 +205,23 @@ static void test_stereo(void)
 
 static void test_bounds(void)
 {
-    static const int32_t X[6] = {1 << 20, -(1 << 20), 262143 * 4, -262143 * 4, 70000, -70000};
-    int32_t x[6], k;
+    static const int32_t X[6] = {1 << 17, -(1 << 17), 262143, -262143, 70000, -70000};
+    static int32_t zero[CTL];
+    int32_t k;
     int ok = 1;
     uint32_t g, b, i;
-    for (g = 0; g <= 127u; g++) {                       /* every level */
-        memcpy(x, X, sizeof x);
-        fx_lvl[1] = (int16_t)g;
-        chain_scale(x, 6u, chain_g(1));
+    fresh();
+    for (g = 0; g <= 127u; g++) {                       /* every feed, the CHORUS's wet alone (out: the wet so far, its) */
+        feeds((int16_t)g, 0, 0);
+        memset(cho_wet, 0, sizeof cho_wet);
+        memset(shim_wet, 0, sizeof shim_wet);
+        memcpy(cho_wet, X, sizeof X);
+        chain_reverb(zero, cho_wet, CTL);
         for (k = 0; k < 6; k++)
-            ok &= (X[k] < 0 ? x[k] <= 0 : x[k] >= 0) && abs(x[k]) <= abs(X[k]);
+            ok &= (X[k] < 0 ? chain_rev[k] <= 0 : chain_rev[k] >= 0) && abs(chain_rev[k]) <= abs(X[k]) &&
+                  (g != 127u || chain_rev[k] == X[k]) && (g || !chain_rev[k]);
     }
-    ck("BOUNDS: a level's Q16 multiply keeps the sign and never grows (4 x the sends' clamp, every level)", ok);
+    ck("BOUNDS: a feed's Q16 multiply keeps the sign and never grows (every feed: 0 nothing, full all of it)", ok);
     fresh();
     for (k = 0; k < NTRK; k++) {
         static const uint8_t N[4] = {36, 48, 55, 64};
@@ -194,7 +238,7 @@ static void test_bounds(void)
         for (i = 0; i < CTL; i++)
             ok &= chain_rev[i] >= -262143 && chain_rev[i] <= 262143 && abs(ob[2u * i]) <= 32767 && abs(ob[2u * i + 1u]) <= 32767;
     }
-    ck("BOUNDS: four loud tracks, every send and level full, DLY FDBK 120: the REVERB's input clamped, the mix bounded", ok);
+    ck("BOUNDS: four loud tracks, every send, feed and level full, DLY FDBK 120: the REVERB's input clamped, the mix bounded", ok);
 }
 
 static void test_stored(void)
@@ -203,22 +247,33 @@ static void test_stored(void)
     static xtra_hi_t xh;
     uint32_t sig;
     fresh();
-    fx_lvl[0] = 11; fx_lvl[1] = 22; fx_lvl[3] = 33;
+    feeds(11, 22, 44);
+    fx_lvl[3] = 33;
     sig = autosave_sig();
     fx_lvl[1] = 23;
-    ck("STORED: a level edit changes the autosave's signature", sig != autosave_sig());
+    ck("STORED: a feed's edit changes the autosave's signature", sig != autosave_sig());
     ck("STORED: the project with its extras saves", project_save_as(0, "CHAIN") == 0);
-    fx_lvl[0] = fx_lvl[1] = fx_lvl[3] = 99;
+    fx_lvl[0] = fx_lvl[1] = fx_lvl[2] = fx_lvl[3] = 99;
     project_load(0);
-    ck("STORED: and loads the levels (CHR 11, SHR 23, REV 33)", fx_lvl[0] == 11 && fx_lvl[1] == 23 && fx_lvl[3] == 33);
+    ck("STORED: and loads MIX 2 (CHR 11, SHR 23, DEL 44, REV 33)", fx_lvl[0] == 11 && fx_lvl[1] == 23 && fx_lvl[2] == 44 &&
+       fx_lvl[3] == 33);
     xtra_capture(&x, &xh, 7);
-    ck("STORED: the extras grow by the levels (XTRA_V11 = XTRA_V10 + 4), each byte 0x80 | the level",
-       x.size == XTRA_V12 && XTRA_V11 == XTRA_V10 + 4u && xh.lvl[0] == (0x80u | 11u) && xh.lvl[1] == (0x80u | 23u) &&
+    ck("STORED: the extras grow by the feeds (XTRA_V13 = XTRA_V12 + 4), each 0x80 | the feed; the old levels' bytes full, REV's its",
+       x.size == XTRA_V13 && XTRA_V13 == XTRA_V12 + 4u && xh.feed[0] == (0x80u | 11u) && xh.feed[1] == (0x80u | 23u) &&
+       xh.feed[2] == (0x80u | 44u) && xh.lvl[0] == 0xFFu && xh.lvl[1] == 0xFFu && xh.lvl[2] == 0x80u &&
        xh.lvl[3] == (0x80u | 33u));
-    x.size = XTRA_V10;                                  /* extras of before: the levels full */
+    x.size = XTRA_V12;                                  /* a project of the serial chain: CHR 50, SHR 60, REV 33 */
+    xh.lvl[0] = 0x80u | 50u; xh.lvl[1] = 0x80u | 60u;
     xtra_apply(&x, 7, &xh);
-    ck("STORED: extras of before (XTRA_V10): the levels full, as the chain played", fx_lvl[0] == FX_LVL_DEF &&
-       fx_lvl[1] == FX_LVL_DEF && fx_lvl[3] == FX_LVL_DEF);
+    ck("STORED: extras of the serial chain (XTRA_V12): the DELAY's feed full, the CHORUS's and the SHIMMER's their levels",
+       fx_lvl[0] == 50 && fx_lvl[1] == 60 && fx_lvl[2] == FX_LVL_DEF && fx_lvl[3] == 33);
+    x.size = XTRA_V10;                                  /* extras of before the levels: all full */
+    xtra_apply(&x, 7, &xh);
+    ck("STORED: extras of before (XTRA_V10): every feed and the level full, as the chain played", fx_lvl[0] == FX_LVL_DEF &&
+       fx_lvl[1] == FX_LVL_DEF && fx_lvl[2] == FX_LVL_DEF && fx_lvl[3] == FX_LVL_DEF);
+    project_new(1);
+    ck("STORED: a new project: no feeds, the REVERB's level full", !fx_lvl[0] && !fx_lvl[1] && !fx_lvl[2] &&
+       fx_lvl[3] == FX_LVL_DEF);
 }
 
 static void test_page(const char *dir)
@@ -231,24 +286,25 @@ static void test_page(const char *dir)
     turn(EN_SELECT, 1);
     frame();
     ok = str_eq(cur_page()->title, "MIX 2") && cur_page()->graph == GR_FXLVL;
-    fx_lvl[0] = fx_lvl[1] = fx_lvl[3] = 64;
+    fx_lvl[0] = fx_lvl[1] = fx_lvl[2] = fx_lvl[3] = 64;
     d0 = song.g[G_DMIX];
     frame();
     sig = graph_signature();
     turn(EN_K1, 1); turn(EN_K2, -1); turn(EN_K3, 1); turn(EN_K4, -1);
-    ok &= fx_lvl[0] > 64 && fx_lvl[1] < 64 && song.g[G_DMIX] > d0 && fx_lvl[3] < 64 && sig != graph_signature();
-    ck("PAGE: MIX 2 after the sends: KNOB 1 2 4 the CHR SHR REV levels, KNOB 3 the DELAY's MIX; redrawn", ok);
+    ok &= fx_lvl[0] > 64 && fx_lvl[1] < 64 && fx_lvl[2] > 64 && song.g[G_DMIX] == d0 && fx_lvl[3] < 64 && sig != graph_signature();
+    ck("PAGE: MIX 2 after the sends: KNOB 1 2 3 the CHR SHR DEL feeds, KNOB 4 the REVERB's level; redrawn", ok);
     frame();
     if (dir)
         screen_save(dir, "mix2");
     track_select(2);
-    ck("PAGE: the levels are every track's", fx_lvl[0] > 64 && fx_lvl[1] < 64);
+    ck("PAGE: the feeds are every track's", fx_lvl[0] > 64 && fx_lvl[1] < 64);
 }
 
 int main(int argc, char **argv)
 {
     const char *dir = argc > 1 ? argv[1] : 0;
     test_flow();
+    test_feeds();
     test_levels();
     test_stereo();
     test_bounds();

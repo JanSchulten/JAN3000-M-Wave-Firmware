@@ -425,3 +425,5 @@ Was daraus folgt:
 Die Berichte liegen lokal in `devtest-results/20261214-fx-stages-58cbb42/` (`7-…` bis `12-…`, dazu `1-alles` und
 `3-room-statt-hall`).
 
+Folge (2026-12-14): die vier Busse laufen wieder nebeneinander, MIX 2 stellt die Zuführung in den REVERB ein
+(`FX_KETTE_PLAN.md`, Stand oben). Am Gerät noch nicht gemessen.

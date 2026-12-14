@@ -1196,7 +1196,7 @@ figcaption { font-size: 14px; line-height: 1.5; color: var(--mute); max-width: 7
     <h3>The signal path</h3>
     <figure class="fig">
       <div class="fig-scroll">
-        <svg class="flow-svg" viewBox="0 0 940 364" role="img" aria-label="Signal path: each track through SLICER, DRIVE and EQ to LEVEL and PAN; sends into one serial chain of chorus, shimmer, delay or cloud and reverb; then the mix, the punch-ins, SPEAKER EQ, compressor and limiter, the MASTER knob, output">
+        <svg class="flow-svg" viewBox="0 0 940 364" role="img" aria-label="Signal path: each track through SLICER, DRIVE and EQ to LEVEL and PAN; sends into four effects side by side, chorus, shimmer, delay or cloud and reverb, the reverb taking what MIX 2 feeds it of the other three; then the mix, the punch-ins, SPEAKER EQ, compressor and limiter, the MASTER knob, output">
           <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0 L10 5 L0 10 z"/></marker></defs>
           <rect class="frame" x="8" y="14" width="660" height="214" rx="12"/>
           <text class="lab" x="22" y="244">EVERY TRACK · T1 TO T4</text>
@@ -1215,7 +1215,7 @@ figcaption { font-size: 14px; line-height: 1.5; color: var(--mute); max-width: 7
           <g><rect class="bx" x="185" y="150" width="130" height="46" rx="8"/><text class="t1" x="250" y="171">SHIMMER</text><text class="t2" x="250" y="187">FX › SHIMMER</text></g>
           <g><rect class="bx acc" x="345" y="150" width="130" height="46" rx="8"/><text class="t1" x="410" y="171">DELAY / CLOUD</text><text class="t2" x="410" y="187">FX1 · FX › DELAY</text></g>
           <g><rect class="bx" x="505" y="150" width="130" height="46" rx="8"/><text class="t1" x="570" y="171">REVERB</text><text class="t2" x="570" y="187">FX › REVERB</text></g>
-          <path class="ln" d="M155 173 H183" marker-end="url(#ah)"/><path class="ln" d="M315 173 H343" marker-end="url(#ah)"/><path class="ln" d="M475 173 H503" marker-end="url(#ah)"/>
+          <path class="ln" stroke-dasharray="4 3" d="M130 196 V204 H600 M290 196 V204 M450 196 V204"/><path class="ln" stroke-dasharray="4 3" d="M600 204 V198" marker-end="url(#ah)"/>
           <path class="ln" d="M90 196 V212 H704 V66 H758" marker-end="url(#ah)"/><path class="ln" d="M250 196 V212 M410 196 V212 M570 196 V212"/>
           <g><rect class="bx" x="760" y="30" width="160" height="46" rx="8"/><text class="t1" x="840" y="51">MIX</text><text class="t2" x="840" y="67">tracks and the chain</text></g>
           <g><rect class="bx acc" x="760" y="96" width="160" height="46" rx="8"/><text class="t1" x="840" y="117">PUNCH-INS</text><text class="t2" x="840" y="133">FX layer · FX tracks</text></g>
@@ -1226,7 +1226,7 @@ figcaption { font-size: 14px; line-height: 1.5; color: var(--mute); max-width: 7
           <path class="ln" d="M840 208 V226" marker-end="url(#ah)"/><path class="ln" d="M840 274 V292" marker-end="url(#ah)"/>
         </svg>
       </div>
-      <figcaption>Each track runs through the SLICER, its DRIVE and its EQ. Sends feed one chain in series: chorus, shimmer, delay, reverb; every stage passes on to the next and goes to the mix as well. The punch-ins and HOME › MASTER work on the whole mix; the MASTER knob comes last.</figcaption>
+      <figcaption>Each track runs through the SLICER, its DRIVE and its EQ. Sends feed four effects side by side: chorus, shimmer, delay, reverb; each goes to the mix. The dashed line is FX › MIX 2: how much of the chorus, the shimmer and the delay goes into the reverb as well. The punch-ins and HOME › MASTER work on the whole mix; the MASTER knob comes last.</figcaption>
     </figure>
   </section>
 
@@ -1238,7 +1238,7 @@ figcaption { font-size: 14px; line-height: 1.5; color: var(--mute); max-width: 7
       <thead><tr><th>Card</th><th class="k">KNOB 1</th><th class="k">KNOB 2</th><th class="k">KNOB 3</th><th class="k">KNOB 4</th></tr></thead>
       <tbody>
         <tr><td class="m">1 MIX<span class="d">the track's sends</span></td><td class="m">CHO</td><td class="m">SHIM</td><td class="m">DLY</td><td class="m">REV</td></tr>
-        <tr><td class="m">2 MIX 2<span class="d">the chain's levels</span></td><td class="m">CHR</td><td class="m">SHR</td><td class="m">DEL<span class="d">the DELAY's MIX</span></td><td class="m">REV</td></tr>
+        <tr><td class="m">2 MIX 2<span class="d">into the reverb</span></td><td class="m">CHR<span class="d">chorus into the reverb</span></td><td class="m">SHR<span class="d">shimmer into the reverb</span></td><td class="m">DEL<span class="d">delay into the reverb</span></td><td class="m">REV<span class="d">the reverb's level</span></td></tr>
         <tr><td class="m">3 DRIVE</td><td class="m">TYPE<span class="d">OFF, SOFT, HARD, FOLD, FUZZ, CRUSH</span></td><td class="m">DRIVE · BITS</td><td class="m">TONE · RATE</td><td class="m">LEVEL · LPF</td></tr>
         <tr><td class="m">4 CHORUS</td><td class="m">TYPE<span class="d">CHORUS, FLANGER, VIBRATO</span></td><td class="m">RATE</td><td class="m">DEPTH</td><td class="m">FDBK</td></tr>
         <tr><td class="m">5 SHIMMER</td><td class="m">SIZE</td><td class="m">DAMP</td><td class="m">PITCH</td><td class="m">FDBK</td></tr>
@@ -1249,8 +1249,8 @@ figcaption { font-size: 14px; line-height: 1.5; color: var(--mute); max-width: 7
       </tbody>
     </table></div>
     <dl class="defs">
-      <dt>MIX</dt><dd>How much of the selected track goes into each stage. The chain runs in series, so CHO is heard chorused, then shimmered, echoed and reverbed; SHIM goes through shimmer, delay and reverb, DLY through delay and reverb, REV into the reverb alone.</dd>
-      <dt>MIX 2</dt><dd>Each stage's level, for all tracks. It sets how much goes into the stage, so a stage turned down rings out and passes nothing more on. DEL is the DELAY's MIX. Kept with the project.</dd>
+      <dt>MIX</dt><dd>How much of the selected track goes into each effect. The four run side by side: CHO is heard chorused and nothing else, SHIM shimmered, DLY echoed, REV reverbed.</dd>
+      <dt>MIX 2</dt><dd>What the reverb takes besides its own sends, for all tracks: CHR, SHR and DEL send that much of the chorus's, the shimmer's and the delay's sound into the reverb as well (echoes with a tail, a chorus in a room). At 0, a new project's, the four effects stay apart, and an effect nobody sends to costs no computing time. REV is the level of everything going into the reverb. Kept with the project; a project from before the effects were parted loads with the feeds up, as it sounded in the reverb.</dd>
       <dt>DRIVE</dt><dd>SOFT, HARD, FOLD and FUZZ (DRIVE, TONE, LEVEL), CRUSH (BITS, RATE, LPF). It sits after the SLICER and before the EQ and is part of the sound; there is no dry blend, TYPE OFF is off. Projects with the old INSERT types PHASR, FLANG or CHOR or the old DIST play them as OFF.</dd>
       <dt>CHORUS</dt><dd>The chain's first stage, in stereo. FLANGER sweeps a 0.5 to 6 ms comb, FDBK up to 0.87 for the jet. VIBRATO is all wet: CHO up and the track's LEVEL down for the vibrato alone.</dd>
       <dt>SHIMMER</dt><dd>A hall whose tail is pitched (PITCH in semitones, an octave up at first) and fed back (FDBK): each pass climbs and fades.</dd>
@@ -2534,7 +2534,7 @@ figcaption { font-size: 14px; line-height: 1.5; color: var(--mute); max-width: 7
     <h3>Der Signalweg</h3>
     <figure class="fig">
       <div class="fig-scroll">
-        <svg class="flow-svg" viewBox="0 0 940 364" role="img" aria-label="Signalweg: jede Spur durch SLICER, DRIVE und EQ zu LEVEL und PAN; Sends in eine serielle Kette aus Chorus, Shimmer, Delay oder Cloud und Reverb; dann Summe, Punch-ins, SPEAKER EQ, Kompressor und Limiter, MASTER-Regler, Ausgang">
+        <svg class="flow-svg" viewBox="0 0 940 364" role="img" aria-label="Signalweg: jede Spur durch SLICER, DRIVE und EQ zu LEVEL und PAN; Sends in vier Effekte nebeneinander, Chorus, Shimmer, Delay oder Cloud und Reverb, der Reverb bekommt dazu, was MIX 2 ihm von den anderen dreien zuführt; dann Summe, Punch-ins, SPEAKER EQ, Kompressor und Limiter, MASTER-Regler, Ausgang">
           <defs><marker id="de-ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0 0 L10 5 L0 10 z"/></marker></defs>
           <rect class="frame" x="8" y="14" width="660" height="214" rx="12"/>
           <text class="lab" x="22" y="244">JEDE SPUR · T1 BIS T4</text>
@@ -2553,7 +2553,7 @@ figcaption { font-size: 14px; line-height: 1.5; color: var(--mute); max-width: 7
           <g><rect class="bx" x="185" y="150" width="130" height="46" rx="8"/><text class="t1" x="250" y="171">SHIMMER</text><text class="t2" x="250" y="187">FX › SHIMMER</text></g>
           <g><rect class="bx acc" x="345" y="150" width="130" height="46" rx="8"/><text class="t1" x="410" y="171">DELAY / CLOUD</text><text class="t2" x="410" y="187">FX1 · FX › DELAY</text></g>
           <g><rect class="bx" x="505" y="150" width="130" height="46" rx="8"/><text class="t1" x="570" y="171">REVERB</text><text class="t2" x="570" y="187">FX › REVERB</text></g>
-          <path class="ln" d="M155 173 H183" marker-end="url(#de-ah)"/><path class="ln" d="M315 173 H343" marker-end="url(#de-ah)"/><path class="ln" d="M475 173 H503" marker-end="url(#de-ah)"/>
+          <path class="ln" stroke-dasharray="4 3" d="M130 196 V204 H600 M290 196 V204 M450 196 V204"/><path class="ln" stroke-dasharray="4 3" d="M600 204 V198" marker-end="url(#de-ah)"/>
           <path class="ln" d="M90 196 V212 H704 V66 H758" marker-end="url(#de-ah)"/><path class="ln" d="M250 196 V212 M410 196 V212 M570 196 V212"/>
           <g><rect class="bx" x="760" y="30" width="160" height="46" rx="8"/><text class="t1" x="840" y="51">MIX</text><text class="t2" x="840" y="67">Spuren und Kette</text></g>
           <g><rect class="bx acc" x="760" y="96" width="160" height="46" rx="8"/><text class="t1" x="840" y="117">PUNCH-INS</text><text class="t2" x="840" y="133">FX-Ebene · FX-Spuren</text></g>
@@ -2564,7 +2564,7 @@ figcaption { font-size: 14px; line-height: 1.5; color: var(--mute); max-width: 7
           <path class="ln" d="M840 208 V226" marker-end="url(#de-ah)"/><path class="ln" d="M840 274 V292" marker-end="url(#de-ah)"/>
         </svg>
       </div>
-      <figcaption>Jede Spur läuft durch den SLICER, ihren DRIVE und ihren EQ. Über Sends geht sie in eine Kette in Reihe: Chorus, Shimmer, Delay, Reverb; jede Stufe gibt an die nächste weiter und geht zugleich in die Summe. Punch-ins und HOME › MASTER wirken auf die ganze Mischung, der MASTER-Regler kommt zuletzt.</figcaption>
+      <figcaption>Jede Spur läuft durch den SLICER, ihren DRIVE und ihren EQ. Über Sends geht sie in vier Effekte nebeneinander: Chorus, Shimmer, Delay, Reverb; jeder geht in die Summe. Die gestrichelte Linie ist FX › MIX 2: wie viel von Chorus, Shimmer und Delay zusätzlich in den Reverb läuft. Punch-ins und HOME › MASTER wirken auf die ganze Mischung, der MASTER-Regler kommt zuletzt.</figcaption>
     </figure>
   </section>
 
@@ -2576,7 +2576,7 @@ figcaption { font-size: 14px; line-height: 1.5; color: var(--mute); max-width: 7
       <thead><tr><th>Karte</th><th class="k">KNOB 1</th><th class="k">KNOB 2</th><th class="k">KNOB 3</th><th class="k">KNOB 4</th></tr></thead>
       <tbody>
         <tr><td class="m">1 MIX<span class="d">die Sends der Spur</span></td><td class="m">CHO</td><td class="m">SHIM</td><td class="m">DLY</td><td class="m">REV</td></tr>
-        <tr><td class="m">2 MIX 2<span class="d">die Pegel der Kette</span></td><td class="m">CHR</td><td class="m">SHR</td><td class="m">DEL<span class="d">der MIX des DELAY</span></td><td class="m">REV</td></tr>
+        <tr><td class="m">2 MIX 2<span class="d">in den Reverb</span></td><td class="m">CHR<span class="d">Chorus in den Reverb</span></td><td class="m">SHR<span class="d">Shimmer in den Reverb</span></td><td class="m">DEL<span class="d">Delay in den Reverb</span></td><td class="m">REV<span class="d">Pegel des Reverb</span></td></tr>
         <tr><td class="m">3 DRIVE</td><td class="m">TYPE<span class="d">OFF, SOFT, HARD, FOLD, FUZZ, CRUSH</span></td><td class="m">DRIVE · BITS</td><td class="m">TONE · RATE</td><td class="m">LEVEL · LPF</td></tr>
         <tr><td class="m">4 CHORUS</td><td class="m">TYPE<span class="d">CHORUS, FLANGER, VIBRATO</span></td><td class="m">RATE</td><td class="m">DEPTH</td><td class="m">FDBK</td></tr>
         <tr><td class="m">5 SHIMMER</td><td class="m">SIZE</td><td class="m">DAMP</td><td class="m">PITCH</td><td class="m">FDBK</td></tr>
@@ -2587,8 +2587,8 @@ figcaption { font-size: 14px; line-height: 1.5; color: var(--mute); max-width: 7
       </tbody>
     </table></div>
     <dl class="defs">
-      <dt>MIX</dt><dd>Wie viel der gewählten Spur in jede Stufe geht. Die Kette läuft in Reihe: CHO hört man mit Chorus, dann Shimmer, Echo und Hall; SHIM geht durch Shimmer, Delay und Reverb, DLY durch Delay und Reverb, REV nur in den Reverb.</dd>
-      <dt>MIX 2</dt><dd>Der Pegel jeder Stufe, für alle Spuren. Er stellt ein, wie viel in die Stufe geht: Eine heruntergedrehte Stufe klingt aus und gibt nichts mehr weiter. DEL ist der MIX des DELAY. Wird mit dem Projekt gespeichert.</dd>
+      <dt>MIX</dt><dd>Wie viel der gewählten Spur in jeden Effekt geht. Die vier laufen nebeneinander: CHO hört man mit Chorus und sonst nichts, SHIM mit Shimmer, DLY mit Echo, REV mit Hall.</dd>
+      <dt>MIX 2</dt><dd>Was der Reverb außer seinen eigenen Sends bekommt, für alle Spuren: CHR, SHR und DEL schicken so viel vom Klang des Chorus, des Shimmer und des Delay zusätzlich in den Reverb (Echos mit Hallfahne, ein Chorus im Raum). Bei 0, so beginnt ein neues Projekt, bleiben die vier Effekte getrennt, und ein Effekt, in den niemand sendet, kostet keine Rechenzeit. REV ist der Pegel von allem, was in den Reverb geht. Wird mit dem Projekt gespeichert; ein Projekt aus der Zeit vor der Trennung lädt mit offenen Zuführungen, so wie es im Reverb klang.</dd>
       <dt>DRIVE</dt><dd>SOFT, HARD, FOLD und FUZZ (DRIVE, TONE, LEVEL), CRUSH (BITS, RATE, LPF). Er sitzt nach dem SLICER und vor dem EQ und gehört zum Sound; es gibt keine Trocken-Mischung, TYPE OFF ist aus. Projekte mit den alten INSERT-Typen PHASR, FLANG oder CHOR oder dem alten DIST spielen sie als OFF.</dd>
       <dt>CHORUS</dt><dd>Die erste Stufe der Kette, in Stereo. FLANGER fegt einen Kamm von 0,5 bis 6 ms, FDBK bis 0,87 für den Jet. VIBRATO ist ganz nass: CHO hoch und LEVEL der Spur herunter für das reine Vibrato.</dd>
       <dt>SHIMMER</dt><dd>Ein Hall, dessen Fahne verstimmt (PITCH in Halbtönen, ab Werk eine Oktave hoch) und zurückgeführt wird (FDBK): Jede Runde steigt und verklingt.</dd>

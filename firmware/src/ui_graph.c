@@ -1753,8 +1753,8 @@ static uint32_t graph_signature(void)
         for (i = 0; i < 4u; i++) h = (h ^ (uint16_t)shim_p[i]) * 16777619u;
     if (page_ops(pg)->sig)                           /* M-Vave-OP1: the page's panel's state (ui_pages.c) */
         h = page_ops(pg)->sig(h);
-    if (pg->graph == GR_FXLVL)                       /* M-Vave-OP1, MIX 2: the chain's levels, the DELAY's MIX */
-        for (h ^= (uint32_t)song.g[G_DMIX] * 2654435761u, i = 0; i < 4u; i++) h = (h ^ (uint16_t)fx_lvl[i]) * 16777619u;
+    if (pg->graph == GR_FXLVL)                       /* M-Vave-OP1, MIX 2: the REVERB's feeds, its level */
+        for (i = 0; i < 4u; i++) h = (h ^ (uint16_t)fx_lvl[i]) * 16777619u;
     for (i = 0; i < P_COUNT; i++)
         h = (h ^ (uint32_t)t->p[i]) * 16777619u;
     h ^= (uint32_t)TSEL->preset * 7u + (uint32_t)song.g[G_SLOT] * 13u + TSEL->user * 257u + up_gen * 7919u + ui.uslot * 104729u +

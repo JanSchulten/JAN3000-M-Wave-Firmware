@@ -150,13 +150,13 @@ static void scene_chorus(void)
     irun(200);
     chord_off(t1, 62);
     irun(1500);
-    chos.type = CHO_VIBRATO;                            /* TYPE while asleep, then the level: nothing goes in */
-    fx_lvl[0] = 0;
+    chos.type = CHO_VIBRATO;                            /* TYPE while asleep, the send off: nothing goes in */
+    t1->p[P_CHOR] = 0;
     chord_on(t1, 50);
     irun(300);
     chord_off(t1, 50);
     irun(1500);
-    fx_lvl[0] = FX_LVL_DEF;
+    t1->p[P_CHOR] = 50;
     chord_on(t1, 55);
     irun(200);
     chord_off(t1, 55);

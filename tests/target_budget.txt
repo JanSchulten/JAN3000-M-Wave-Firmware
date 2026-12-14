@@ -89,13 +89,10 @@ aud_fade_half 17
 shimmer_pitch 73
 shimmer_send 16
 shimmer_bus 30
-chain_shimmer_in 7
-chain_delay_in 13
-chain_reverb 18
+chain_reverb 44
 shimmer_return 6
 cho_bus 112
 cho_side_mix 8
-chain_scale 12
 track_insert 0
 ins_drive 162
 mix_part 576

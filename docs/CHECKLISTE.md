@@ -105,6 +105,17 @@ USB-Audio fiel von 104 auf 2 verspätete Halbpuffer, die Volllast von 24 154 auf
       Die Volllast blieb unverändert (`voices_shed` rund 4 600, `audio_late` 2 766 / 2 053): dort bindet das
       Stimmenmodell nicht, siehe [MESSLAUF_1.md](MESSLAUF_1.md#gerätelauf-4-mit-der-kettenlast-im-stimmenmodell-2026-12-13).
 - [ ] Volllast ohne verspätete Halbpuffer: offen. Nächster Hebel ist die FX-Kette (42 % eines Halbpuffers auf CPU0).
+- [x] Die FX-Kette Stufe für Stufe gemessen (2026-12-14, `MESSLAUF_1.md`): ein Hall-Kern 310 µs, ein Chorus-Send weckte
+      in der seriellen Kette alle vier Busse (27 % statt rund 5 %).
+- [ ] Die Busse nebeneinander, MIX 2 als Zuführung in den REVERB (Host-Tests und Emulator; noch nicht am Gerät):
+      - [ ] Neues Projekt, nur CHO-Send auf einer Spur: man hört Chorus ohne Shimmer, Echo und Hall; INFO CPU deutlich
+            unter dem Wert mit der Kette.
+      - [ ] FX › MIX 2: CHR, SHR, DEL aufdrehen bringt Chorus, Shimmer und Echos hörbar in den Hall; REV 0 macht den
+            Hall stumm; kein Knacken beim Drehen.
+      - [ ] Ein Projekt von vor der Trennung laden: MIX 2 zeigt DEL voll, CHR und SHR mit den alten Werten; der Hall
+            klingt wie vorher.
+      - [ ] Speichern, ausschalten, laden: MIX 2 wie eingestellt.
+      - [ ] Volllast erneut messen (Gerätelauf 5).
 
 ### Stimmen nach CPU (neu)
 

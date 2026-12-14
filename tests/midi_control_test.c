@@ -1177,7 +1177,7 @@ static int tout_test(void)
         trk_out[3] = 1;
     }
     xtra_capture(&x, &h, 77u);
-    ok &= x.size == XTRA_V12 && XTRA_V12 == XTRA_V11 + 4u && h.tout[0] == 0x81u && h.tout[1] == 0x82u && h.tout[2] == 0x80u;
+    ok &= x.size == XTRA_V13 && XTRA_V12 == XTRA_V11 + 4u && h.tout[0] == 0x81u && h.tout[1] == 0x82u && h.tout[2] == 0x80u;
     memset((void *)trk_out, 0, sizeof trk_out);
     xtra_apply(&x, 77u, &h);
     ok &= trk_out[0] == 1u && trk_out[1] == 2u && trk_out[2] == 0u && trk_out[3] == 1u;

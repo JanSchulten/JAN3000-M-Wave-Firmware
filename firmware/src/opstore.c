@@ -62,9 +62,12 @@ typedef struct {
     uint8_t eq[NTRK][EQ_NB][4];                  /* (XTRA_V9) HOME > EQ (params.c eq_set): each band's FREQ, GAIN + 24,
                                                   * TYPE, RESO */
     uint8_t dyn[DYN_N];                          /* (XTRA_V10) HOME > MASTER (params.c dyn_set): COMP RELEASE LIMIT GAIN */
-    uint8_t lvl[4];                              /* (XTRA_V11) FX > MIX 2: 0x80 | the chain's levels (params.c fx_lvl; [2]
-                                                  * the DELAY's is G_DMIX, written 0x80 | 0, not read) */
+    uint8_t lvl[4];                              /* (XTRA_V11) FX > MIX 2 while the buses were one serial chain: 0x80 | a
+                                                  * stage's level ([0] CHORUS, [1] SHIMMER, [3] REVERB; [2] 0x80 | 0, not
+                                                  * read). [3] is the REVERB's level still; [0] [1] are written full */
     uint8_t tout[NTRK];                          /* (XTRA_V12) MENU > MIDI > T1..T4 OUT: 0x80 | core.h trk_out (TOUT_*) */
+    uint8_t feed[4];                             /* (XTRA_V13) FX > MIX 2, the buses side by side: 0x80 | the REVERB's feed of
+                                                  * the CHORUS, the SHIMMER, the DELAY (params.c fx_lvl[0..2]); [3] 0 */
 } xtra_hi_t;
 #define XTRA_V1 (12u + FXT_N * (uint32_t)sizeof(fxt_lane64_t))   /* the first extras: the FX TRACKS only */
 #define XTRA_V2 (XTRA_V1 + 8u)                   /* .. and FX1's (E1) */
@@ -79,11 +82,12 @@ typedef struct {
 #define XTRA_V10 (XTRA_V9 + DYN_N)               /* .. the MASTER's dynamics */
 #define XTRA_V11 (XTRA_V10 + 4u)                 /* .. the chain's levels (FX > MIX 2) */
 #define XTRA_V12 (XTRA_V11 + NTRK)               /* .. T1..T4 OUT (M-Vave-OP1, MIDI OUT) */
-_Static_assert(XTRA_V6 == 224u && sizeof(proj_xtra_t) == XTRA_V6 && sizeof(xtra_hi_t) == XTRA_V12 - XTRA_V6 &&
-               XTRA_V12 <= PROJ_STORE_SIZE && KEY_BARS == 16u && DYN_N == 4u &&
+#define XTRA_V13 (XTRA_V12 + 4u)                 /* .. the REVERB's feeds (FX > MIX 2) */
+_Static_assert(XTRA_V6 == 224u && sizeof(proj_xtra_t) == XTRA_V6 && sizeof(xtra_hi_t) == XTRA_V13 - XTRA_V6 &&
+               XTRA_V13 <= PROJ_STORE_SIZE && KEY_BARS == 16u && DYN_N == 4u &&
                NSTEP % 8u == 0u && NSTEP >= NSTEP_FMT, "project extras layout (stored, append-only)");
 static proj_xtra_t xtra_slot[4] __attribute__((section(".pool")));   /* each project slot's (magic 0: none) */
-static uint8_t xtra_buf[XTRA_V12] __attribute__((aligned(4), section(".pool")));   /* an object as written (main loop) */
+static uint8_t xtra_buf[XTRA_V13] __attribute__((aligned(4), section(".pool")));   /* an object as written (main loop) */
 #if !FELUCCA_FLASH
 static xtra_hi_t xtra_hi_ram[4] __attribute__((section(".pool")));   /* (host builds without the flash: each slot's
                                                   * steps 65..128, as the flash would hold them) */
@@ -115,7 +119,7 @@ static void xtra_capture(proj_xtra_t *x, xtra_hi_t *h, uint32_t proj)
     memset(x, 0, sizeof *x);
     memset(h, 0, sizeof *h);
     x->magic = XTRA_MAGIC;
-    x->size = XTRA_V12;
+    x->size = XTRA_V13;
     x->ver = 1;
     x->proj = proj;
     for (l = 0; l < FXT_N; l++) {                   /* (steps 1..64 and a LEN of at most 64 where firmware of 64 steps */
@@ -125,8 +129,11 @@ static void xtra_capture(proj_xtra_t *x, xtra_hi_t *h, uint32_t proj)
         h->fx_len[l] = fxt_lane[l].len;
     }
     h->np = P_COUNT;
-    for (k = 0; k < 4u; k++)                        /* MIX 2's levels (XTRA_V11; [2] the DELAY's MIX: G_DMIX, not read) */
-        h->lvl[k] = (uint8_t)(0x80u | (k == 2u ? 0u : (uint32_t)clamp(fx_lvl[k], 0, 127)));
+    for (k = 0; k < 4u; k++) {                      /* MIX 2: the REVERB's level and, for firmware of the serial chain, its
+                                                     * stages full (XTRA_V11); the feeds (XTRA_V13) */
+        h->lvl[k] = (uint8_t)(0x80u | (k == 3u ? (uint32_t)clamp(fx_lvl[3], 0, 127) : k == 2u ? 0u : FX_LVL_DEF));
+        h->feed[k] = (uint8_t)(k == 3u ? 0u : 0x80u | (uint32_t)clamp(fx_lvl[k], 0, 127));
+    }
     for (k = 0; k < NTRK; k++)                      /* T1..T4 OUT (XTRA_V12) */
         h->tout[k] = (uint8_t)(0x80u | trk_out[k] % TOUT_N);
     x->fx1[0] = fx1s.type;
@@ -352,13 +359,18 @@ static void xtra_leg(step_t *s, uint32_t k, const proj_xtra_t *x, uint32_t proj,
         s[i].probability = (uint8_t)((s[i].probability & ~STEP_LEG) | (on ? STEP_LEG : 0u));
     }
 }
-/* MIX 2's levels (params.c fx_lvl) from v (XTRA_V11's, each 0x80 | the level); v 0 (extras of before, or none) or a
- * byte without its mark: full, as the chain played before there were levels */
-static void xtra_lvl(const uint8_t *v)
+/* MIX 2 (params.c fx_lvl) from v (XTRA_V11's, each 0x80 | a level) and f (XTRA_V13's feeds, each 0x80 | the feed);
+ * either 0: extras of before, or none. The REVERB's level is v's. A feed is f's; without f the project is of the
+ * serial chain, which gave the REVERB all of the DELAY and of the CHORUS and the SHIMMER what their levels let through:
+ * v's, full without v or its mark */
+static void xtra_lvl(const uint8_t *v, const uint8_t *f)
 {
     uint32_t k;
-    for (k = 0; k < 4u; k++)
-        fx_lvl[k] = v && (v[k] & 0x80u) ? (int16_t)(v[k] & 0x7Fu) : FX_LVL_DEF;
+    for (k = 0; k < 4u; k++) {
+        fx_lvl[k] = v && (v[k] & 0x80u) && k != 2u ? (int16_t)(v[k] & 0x7Fu) : FX_LVL_DEF;
+        if (f && k < 3u && (f[k] & 0x80u))
+            fx_lvl[k] = (int16_t)(f[k] & 0x7Fu);
+    }
 }
 /* T1..T4 OUT (core.h trk_out) from v (XTRA_V12's, each 0x80 | the value); v 0 (extras of before, or none), a byte
  * without its mark or a value this firmware does not know: BOTH, as every track played and sent before */
@@ -402,7 +414,8 @@ static void xtra_apply(const proj_xtra_t *x, uint32_t proj, const xtra_hi_t *hi)
         for (f = 0; f < DYN_N; f++)
             if (hi->dyn[f] >= DYN_DESC[f].min && hi->dyn[f] <= DYN_DESC[f].max)
                 dyn_set[f] = hi->dyn[f];
-    xtra_lvl(hi && x->size >= XTRA_V11 ? hi->lvl : 0);   /* (XTRA_V11: MIX 2's levels; before: full) */
+    xtra_lvl(hi && x->size >= XTRA_V11 ? hi->lvl : 0,    /* (XTRA_V11: MIX 2's levels; before: full. XTRA_V13: the */
+             hi && x->size >= XTRA_V13 ? hi->feed : 0);  /* REVERB's feeds; before: the serial chain's) */
     xtra_tout(hi && x->size >= XTRA_V12 ? hi->tout : 0);   /* (XTRA_V12: T1..T4 OUT; before: BOTH) */
 }
 /* persist_boot: every slot's extras from flash */
@@ -422,7 +435,7 @@ static int xtra_saved(uint32_t s, uint32_t id)
     xtra_capture((proj_xtra_t *)xtra_buf, h, id);
     memcpy(x, xtra_buf, sizeof *x);
 #if FELUCCA_FLASH
-    if (flash_ok && st_save(OBJ_XPROJ0 + (s & 3u), xtra_buf, XTRA_V12))
+    if (flash_ok && st_save(OBJ_XPROJ0 + (s & 3u), xtra_buf, XTRA_V13))
         return 1;
 #else
     xtra_hi_ram[s & 3u] = *h;
@@ -458,7 +471,7 @@ static int xtra_autosaved(uint32_t id)
 {
 #if FELUCCA_FLASH
     xtra_capture((proj_xtra_t *)xtra_buf, (xtra_hi_t *)(xtra_buf + XTRA_V6), id);
-    return st_save(OBJ_XAUTO, xtra_buf, XTRA_V12);
+    return st_save(OBJ_XAUTO, xtra_buf, XTRA_V13);
 #else
     (void)id;
     return 0;

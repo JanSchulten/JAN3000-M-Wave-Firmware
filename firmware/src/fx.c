@@ -1,9 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments */
-/* Effects: per track the DRIVE (the INSERT of 1.5), then sends into four shared buses, one serial chain (M-Vave-OP1):
- * CHORUS -> SHIMMER -> DELAY -> REVERB. Each stage takes the tracks' sends to it and what every stage before it gives
- * (chain_feed, chain_reverb); every stage's wet goes to the mix as well. MIX 2's levels (params.c fx_lvl; the DELAY's
- * is its MIX, G_DMIX) scale a stage's input, so a stage turned down rings out as a send would and passes nothing on.
+/* Effects: per track the DRIVE (the INSERT of 1.5), then sends into four shared buses (M-Vave-OP1): CHORUS, SHIMMER,
+ * DELAY and REVERB, side by side. Each takes the tracks' sends to it alone, and its wet goes to the mix; the REVERB
+ * takes as much of the other three's wet as MIX 2 says as well (params.c fx_lvl: CHR SHR DEL its feeds, REV the level of
+ * its whole input; chain_reverb). Until the device runs of 2026-12-14 the four were one serial chain, and a CHORUS send
+ * alone woke the SHIMMER, the DELAY and the REVERB: 27 % of a half buffer where its own is 5 % (docs/MESSLAUF_1.md).
  * Mono buses (the CHORUS, HALL, SHIMMER and the CLOUD add a side), stereo dry mix. */
 #define DLY_LEN 65536u           /* 1.49 s: 1/4 fits from 41 BPM, 1/4D from 61, 1/2 from 81 */
 /* M-Vave-OP1: the delay bus is FX1, of a TYPE (fx1.c): DELAY, or CLOUD (granular, in the delay's line). Its settings:
@@ -27,9 +28,9 @@ typedef struct {
 } chos_t;
 static volatile chos_t chos;
 static int32_t cho_wet[CTL], cho_sd[CTL], shim_wet[CTL], chain_rev[CTL];
-static uint8_t cho_on;                   /* the CHORUS gave something this block (cho_bus): it feeds the stages after it */
+static uint8_t cho_on;                   /* the CHORUS gave something this block (cho_bus) */
 static uint8_t shim_live, shim_quiet;    /* the SHIMMER bus is live (shimmer_bus; its quiet blocks since: its sleep) */
-/* MIX 2's level of stage k (0 CHORUS, 1 SHIMMER, 3 REVERB; params.c fx_lvl), Q15 */
+/* MIX 2's value k (params.c fx_lvl: 0 CHORUS, 1 SHIMMER, 2 DELAY into the REVERB, 3 the REVERB's level), Q15 */
 static inline int32_t chain_g(uint32_t k) { return fx_lvl[k & 3u] >= 127 ? 32768 : fx_lvl[k & 3u] <= 0 ? 0 : fx_lvl[k & 3u] * 258; }
 #define CHO_LEN 2048u
 static int16_t dly_buf[DLY_LEN] __attribute__((section(".pool")));
@@ -207,14 +208,14 @@ static __attribute__((noinline)) void cho_bus(const int32_t *in, uint32_t n)
 {
     cho_k_t k;
     uint32_t i;
-    int32_t g = chain_g(0), any = 0, q = 0;
+    int32_t any = 0, q = 0;
     int32_t cd;
     cho_setup(&k);
     cd = fx.cd;
     for (i = 0; i < n; i++) {
         int32_t a, b;
         k.cd = (cd += k.dcd) >> GL_SH;                  /* (the depth glides: GL_CD) */
-        a = cho_tick(&k, g == 32768 ? in[i] : mulq16(in[i], (uint32_t)g << 1));
+        a = cho_tick(&k, in[i]);
         b = cho_tap(&k, fx.cho_ph + 0x40000000u);
         cho_wet[i] = (a + b) >> 1;
         cho_sd[i] = (a - b) >> 1;
@@ -1131,16 +1132,20 @@ static __attribute__((noinline)) void dly_glide(const int32_t *dly_in, int32_t *
     dly_rest(q | lp0, n);
 }
 
-/* the REVERB's input in the chain: its sends, the SHIMMER's wet and out (the CHORUS's wet and the DELAY's echoes: fx_buses'
- * wet so far), at the REVERB's level (MIX 2). Clamped before the reverb's Q15 multiply: several loud tracks plus the
- * stages before must not wrap */
+/* the REVERB's input: its sends, and MIX 2's feeds of the other buses' wet (the CHORUS's, the SHIMMER's, the DELAY's
+ * echoes: out, fx_buses' wet so far, is the CHORUS's plus those), at the REVERB's level (MIX 2). All three feeds full:
+ * the sum the serial chain gave it. Clamped before the reverb's Q15 multiply: several loud tracks plus the feeds must
+ * not wrap */
 static __attribute__((noinline)) const int32_t *chain_reverb(const int32_t *in, const int32_t *out, uint32_t n)
 {
     uint32_t i;
     int32_t g = chain_g(3), any = 0;
-    for (i = 0; i < n; i++)
-        any |= chain_rev[i] = mulq16(clamp(in[i] + shim_wet[i] + out[i], -262143, 262143), (uint32_t)g << 1);   /* (Q16:
-                                                         * the sum of four loud tracks would wrap a Q15 multiply) */
+    uint32_t fc = (uint32_t)chain_g(0) << 1, fs = (uint32_t)chain_g(1) << 1, fd = (uint32_t)chain_g(2) << 1;
+    for (i = 0; i < n; i++) {
+        int32_t x = in[i] + mulq16(cho_wet[i], fc) + mulq16(shim_wet[i], fs) + mulq16(out[i] - cho_wet[i], fd);
+        any |= chain_rev[i] = mulq16(clamp(x, -262143, 262143), (uint32_t)g << 1);   /* (Q16: the sum of four loud tracks
+                                                         * would wrap a Q15 multiply) */
+    }
     idl.chain_rev_nz = any != 0;                        /* (M-Vave-OP1: fx_buses skips the call while it holds zeros) */
     return chain_rev;
 }
@@ -1388,21 +1393,11 @@ static __attribute__((noinline)) void shimmer_send(const track_t *t, const int32
     mg->sh = vg;
 }
 
-/* a stage's input at its level g (Q15, below 1: MIX 2; as Q16: several loud tracks' sends would wrap a Q15 multiply) */
-static __attribute__((noinline)) void chain_scale(int32_t *x, uint32_t n, int32_t g)
-{
-    uint32_t i;
-    for (i = 0; i < n; i++)
-        x[i] = mulq16(x[i], (uint32_t)g << 1);
-}
 static __attribute__((noinline)) void shimmer_bus(int32_t *out, uint32_t n)
 {
     uint32_t i;
-    int32_t g = chain_g(1);
     if (!shim_live)
         return;
-    if (g != 32768)
-        chain_scale(send_sh, n, g);                 /* (MIX 2's SHIMMER level on its input) */
     hall_block(&shim_hl, shim_comb, shim_ap, shim_shb, send_sh, out, shim_p[0], shim_p[1], 1);
     for (i = 0; i < n; i++) {
         mix_l[i] += shim_hl.sd[i];
@@ -1421,20 +1416,6 @@ static __attribute__((noinline)) void shimmer_bus(int32_t *out, uint32_t n)
     }
 }
 
-/* the chain after the CHORUS: its wet into the SHIMMER (a stage with something to take wakes up) and both into the DELAY */
-static __attribute__((noinline)) void chain_shimmer_in(uint32_t n)
-{
-    uint32_t i;
-    shim_live = 1;
-    for (i = 0; i < n; i++)
-        send_sh[i] += cho_wet[i];
-}
-static __attribute__((noinline)) void chain_delay_in(uint32_t n)
-{
-    uint32_t i;
-    for (i = 0; i < n; i++)
-        send_d[i] = clamp(send_d[i] + cho_wet[i] + shim_wet[i], -262143, 262143);
-}
 /* the CHORUS's stereo: its side to the left and from the right of the dry mix (cho_wet, the mid, is in wet) */
 static __attribute__((noinline)) void cho_side_mix(uint32_t n)
 {
@@ -2009,12 +1990,9 @@ static void mix_block(int32_t *out, uint32_t n)
 #endif
     if (perf)
         perf_pre(mix_l, mix_r, send_d, send_r, n);
-    cho_stage(n);                                       /* the chain: CHORUS -> SHIMMER -> DELAY -> REVERB */
-    if (cho_on && chain_g(1))
-        chain_shimmer_in(n);
+    cho_stage(n);                                       /* the buses: CHORUS, SHIMMER, DELAY, then the REVERB (it takes
+                                                         * MIX 2's feeds of the three) */
     shimmer_bus(shim_wet, n);
-    if (cho_on | shim_live)
-        chain_delay_in(n);
     fx_buses(send_d, send_r, wet, n);
     if (cho_on)
         cho_side_mix(n);                                /* CHORUS: stereo */
