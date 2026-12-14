@@ -444,8 +444,28 @@ Zuführungen (CHR SHR DEL 127). `fx` avg µs, davor die Kette (`58cbb42`):
 
 »Nur CHORUS« spart 232 µs (der SHIMMER läuft nicht mehr mit; der REVERB bleibt über die offene Zuführung wach). Alles
 mit dem REVERB wurde aber 50 bis 80 µs teurer: `chain_reverb` rechnete je Sample vier Multiplikationen statt einer,
-auch bei einer Zuführung von 0 oder 127. Der Stand danach (`chain_feed`: 0 und voll ohne Multiplikation, schlafende
-Busse übergangen) ist gebaut und in den Host-Tests grün, am Gerät noch nicht gemessen. Mit Zuführungen auf 0 ist auch
-noch nicht gemessen: MIX 2 hat keinen SysEx-Weg, das geht nur von Hand am Gerät.
+auch bei einer Zuführung von 0 oder 127.
 
-Die Berichte: `devtest-results/20261214-fx-buses-910dbc0-feeds-voll/`.
+### Die Zuführung ohne Multiplikation bei 0 und voll (`b725c7e`)
+
+`chain_feed`: 0 und voll ohne Multiplikation, schlafende Busse übergangen. Dieselben Durchgänge, dasselbe Projekt
+(Zuführungen offen):
+
+| Sends | Kette | `910dbc0` | `b725c7e` | INFO CPU | `audio_late` | `voices_shed` |
+| --- | --- | --- | --- | --- | --- | --- |
+| keine | 114 | 121 | 124 | 66+51 | 2 | 59 |
+| nur REVERB (HALL) | 422 | 500 | 467 | 76+50 | 137 | 1 220 |
+| nur DELAY (CLOUD) | 451 | 519 | 481 | 74+44 | 132 | 1 255 |
+| nur SHIMMER | 729 | 761 | 737 | 76+38 | 594 | 1 783 |
+| nur CHORUS (FLANGER) | 789 | 557 | 528 | 73+43 | 136 | 1 333 |
+| alle vier | 787 | 835 | 815 | 76+38 | 706 | 1 831 |
+
+Die Korrektur holt 20 bis 40 µs zurück. Mit dem REVERB bleiben 8 bis 45 µs über der Kette, deren Grund offen ist:
+die Schleife rechnet jetzt nicht mehr als die der Kette. Die Durchgänge laufen in der Überlast (`parts` schwankt von
+Lauf zu Lauf um 150 µs, MASTER fiel um 20 µs, ohne dass sich dort etwas geändert hat), und der Code liegt anders im
+Flash: beides kann Stufenzeiten in dieser Größe verschieben. Belegt ist nur: »nur CHORUS« 789 → 528 µs.
+
+Noch nicht gemessen: Zuführungen auf 0 (ein neues Projekt). Dort sollte »nur DELAY« und »nur CHORUS« den REVERB
+schlafen lassen. MIX 2 hat keinen SysEx-Weg, das geht nur von Hand am Gerät.
+
+Die Berichte: `devtest-results/20261214-fx-buses-910dbc0-feeds-voll/` und `…-b725c7e-feeds-voll/`.
