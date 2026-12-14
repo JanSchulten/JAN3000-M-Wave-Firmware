@@ -1132,18 +1132,36 @@ static __attribute__((noinline)) void dly_glide(const int32_t *dly_in, int32_t *
     dly_rest(q | lp0, n);
 }
 
+/* f (Q16, -65536 .. 65536) of w onto x: nothing at 0 and a plain add at full, the two a feed mostly stands at (a
+ * multiply a sample for each of the three feeds cost the unit 80 us of a half buffer, docs/MESSLAUF_1.md) */
+static __attribute__((noinline)) void chain_feed(int32_t *x, const int32_t *w, uint32_t n, int32_t f)
+{
+    uint32_t i;
+    if (f == 65536)
+        for (i = 0; i < n; i++) x[i] += w[i];
+    else if (f > 0)
+        for (i = 0; i < n; i++) x[i] += mulq16(w[i], (uint32_t)f);
+    else if (f)
+        for (i = 0; i < n; i++) x[i] -= mulq16(w[i], (uint32_t)-f);
+}
 /* the REVERB's input: its sends, and MIX 2's feeds of the other buses' wet (the CHORUS's, the SHIMMER's, the DELAY's
- * echoes: out, fx_buses' wet so far, is the CHORUS's plus those), at the REVERB's level (MIX 2). All three feeds full:
- * the sum the serial chain gave it. Clamped before the reverb's Q15 multiply: several loud tracks plus the feeds must
- * not wrap */
+ * echoes: out, fx_buses' wet so far, is the CHORUS's plus those, so out goes in at the DELAY's feed and the CHORUS's
+ * wet at the difference of the two), at the REVERB's level (MIX 2). All three feeds full: the sum the serial chain
+ * gave it. A bus asleep gives zeros and is passed by. Clamped before the reverb's Q15 multiply: several loud tracks
+ * plus the feeds must not wrap */
 static __attribute__((noinline)) const int32_t *chain_reverb(const int32_t *in, const int32_t *out, uint32_t n)
 {
     uint32_t i;
-    int32_t g = chain_g(3), any = 0;
-    uint32_t fc = (uint32_t)chain_g(0) << 1, fs = (uint32_t)chain_g(1) << 1, fd = (uint32_t)chain_g(2) << 1;
+    int32_t g = chain_g(3), fd = chain_g(2) << 1, any = 0;
+    memcpy(chain_rev, in, n * sizeof chain_rev[0]);
+    chain_feed(chain_rev, out, n, fd);
+    if (cho_on)
+        chain_feed(chain_rev, cho_wet, n, (chain_g(0) << 1) - fd);
+    if (shim_live)
+        chain_feed(chain_rev, shim_wet, n, chain_g(1) << 1);
     for (i = 0; i < n; i++) {
-        int32_t x = in[i] + mulq16(cho_wet[i], fc) + mulq16(shim_wet[i], fs) + mulq16(out[i] - cho_wet[i], fd);
-        any |= chain_rev[i] = mulq16(clamp(x, -262143, 262143), (uint32_t)g << 1);   /* (Q16: the sum of four loud tracks
+        int32_t x = clamp(chain_rev[i], -262143, 262143);
+        any |= chain_rev[i] = g == 32768 ? x : mulq16(x, (uint32_t)g << 1);   /* (Q16: the sum of four loud tracks
                                                          * would wrap a Q15 multiply) */
     }
     idl.chain_rev_nz = any != 0;                        /* (M-Vave-OP1: fx_buses skips the call while it holds zeros) */

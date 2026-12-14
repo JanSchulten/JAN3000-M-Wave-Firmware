@@ -129,6 +129,7 @@ static void test_feeds(void)
         shim_wet[i] = (int32_t)(i * 401u) - 7000;
         out[i] = cho_wet[i] + 12000 - (int32_t)(i * 811u);  /* (the CHORUS's wet and the DELAY's echoes) */
     }
+    cho_on = shim_live = 1;                             /* (both awake: asleep, their wet is passed by) */
     feeds(127, 127, 127);
     chain_reverb(in, out, CTL);
     for (i = 0; i < CTL; i++)
@@ -137,6 +138,27 @@ static void test_feeds(void)
     chain_reverb(in, out, CTL);
     for (i = 0; i < CTL; i++)
         ok0 &= chain_rev[i] == in[i];
+    {
+        static const int16_t F[5][3] = {{127, 0, 0}, {0, 127, 0}, {0, 0, 127}, {40, 90, 127}, {127, 64, 20}};
+        int okm = 1;
+        uint32_t c;
+        for (c = 0; c < 5u; c++) {
+            feeds(F[c][0], F[c][1], F[c][2]);
+            chain_reverb(in, out, CTL);
+            for (i = 0; i < CTL; i++) {                 /* (a multiply's rounding: 1 a feed at most) */
+                double want = in[i] + cho_wet[i] * (chain_g(0) / 32768.0) + shim_wet[i] * (chain_g(1) / 32768.0) +
+                              (out[i] - cho_wet[i]) * (chain_g(2) / 32768.0);
+                okm &= fabs(chain_rev[i] - want) <= 3.0;
+            }
+        }
+        ck("FEEDS: one alone and mixed (40 90 127, 127 64 20): each bus's wet at its own feed, the DELAY's echoes without the CHORUS's", okm);
+        feeds(127, 127, 127);
+        cho_on = shim_live = 0;                         /* asleep: passed by (their wet is zeros then; here it is not) */
+        chain_reverb(in, out, CTL);
+        for (okm = 1, i = 0; i < CTL; i++)
+            okm &= chain_rev[i] == in[i] + out[i];
+        ck("FEEDS: the CHORUS and the SHIMMER asleep: passed by, the sends and the wet so far alone", okm);
+    }
     ck("FEEDS: all three full: the REVERB's input is its sends, the SHIMMER's wet and the wet so far (the serial chain's sum)", ok);
     ck("FEEDS: all three 0: the REVERB's input is its sends alone", ok0);
 }
@@ -216,6 +238,7 @@ static void test_bounds(void)
         memset(cho_wet, 0, sizeof cho_wet);
         memset(shim_wet, 0, sizeof shim_wet);
         memcpy(cho_wet, X, sizeof X);
+        cho_on = 1;
         chain_reverb(zero, cho_wet, CTL);
         for (k = 0; k < 6; k++)
             ok &= (X[k] < 0 ? chain_rev[k] <= 0 : chain_rev[k] >= 0) && abs(chain_rev[k]) <= abs(X[k]) &&

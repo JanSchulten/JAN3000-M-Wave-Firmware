@@ -47,7 +47,7 @@ FUNCS = ["analog_render", "analog_loop", "analog2_render", "a2_osc", "digital_re
          "dly_block", "mix_clear",                          # .. M-Vave-OP1 (the audio plan 2.5): the DELAY's own loop with its
                                                             # sleep, the sums' clear (out of mix_block, each a line of its own)
          "aud_fade_half",                                   # .. M-Vave-OP1 (audio.c): the DAC faded around a flash erase
-         "shimmer_pitch", "shimmer_send", "shimmer_bus", "chain_reverb", "shimmer_return",
+         "shimmer_pitch", "shimmer_send", "shimmer_bus", "chain_feed", "chain_reverb", "shimmer_return",
          "cho_bus", "cho_side_mix",          # .. M-Vave-OP1: the CHORUS, the chain's first stage (stereo); a level
          "track_insert", "ins_drive",                       # the per-track DRIVE (fx.c; the INSERT of 1.5), while a TYPE plays
          "mix_part", "mix_spread",                          # M-Vave-OP1: a part's render and its mix (fx.c; out of line since the

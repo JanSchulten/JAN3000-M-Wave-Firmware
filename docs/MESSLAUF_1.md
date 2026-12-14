@@ -426,4 +426,26 @@ Die Berichte liegen lokal in `devtest-results/20261214-fx-stages-58cbb42/` (`7-�
 `3-room-statt-hall`).
 
 Folge (2026-12-14): die vier Busse laufen wieder nebeneinander, MIX 2 stellt die Zuführung in den REVERB ein
-(`FX_KETTE_PLAN.md`, Stand oben). Am Gerät noch nicht gemessen.
+(`FX_KETTE_PLAN.md`, Stand oben).
+
+### Die Busse nebeneinander, erster Stand (`910dbc0`)
+
+Dieselben Durchgänge mit `910dbc0` am Gerät; das Projekt stammt aus der Zeit der Kette und lädt mit offenen
+Zuführungen (CHR SHR DEL 127). `fx` avg µs, davor die Kette (`58cbb42`):
+
+| Sends | Kette | `910dbc0` | INFO CPU | `audio_late` | `voices_shed` |
+| --- | --- | --- | --- | --- | --- |
+| keine | 114 | 121 | 63+50 | 0 | 13 |
+| nur REVERB (HALL) | 422 | 500 | 76+49 | 126 | 1 315 |
+| nur DELAY (CLOUD) | 451 | 519 | 73+42 | 167 | 1 340 |
+| nur SHIMMER | 729 | 761 | 73+36 | 643 | 1 825 |
+| nur CHORUS (FLANGER) | 789 | 557 | 75+43 | 135 | 1 352 |
+| alle vier | 787 | 835 | 75+36 | 652 | 1 833 |
+
+»Nur CHORUS« spart 232 µs (der SHIMMER läuft nicht mehr mit; der REVERB bleibt über die offene Zuführung wach). Alles
+mit dem REVERB wurde aber 50 bis 80 µs teurer: `chain_reverb` rechnete je Sample vier Multiplikationen statt einer,
+auch bei einer Zuführung von 0 oder 127. Der Stand danach (`chain_feed`: 0 und voll ohne Multiplikation, schlafende
+Busse übergangen) ist gebaut und in den Host-Tests grün, am Gerät noch nicht gemessen. Mit Zuführungen auf 0 ist auch
+noch nicht gemessen: MIX 2 hat keinen SysEx-Weg, das geht nur von Hand am Gerät.
+
+Die Berichte: `devtest-results/20261214-fx-buses-910dbc0-feeds-voll/`.

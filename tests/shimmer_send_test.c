@@ -103,6 +103,7 @@ static void sh_test_chain(void)
     ui_power_on();
     for (i = 0; i < CTL; i++) { cho_wet[i] = 1000; shim_wet[i] = 200 + (int32_t)i; }   /* (MIX 2's feeds full: ui_power_on) */
     for (i = 0; i < CTL; i++) { send_r[i] = 10; wet[i] = 2300; }
+    cho_on = shim_live = 1;
     { const int32_t *r = chain_reverb(send_r, wet, CTL);
       for (i = 0; i < CTL; i++) ok &= r[i] == 2510 + (int32_t)i; }
     ck("REVERB receives its own send, the SHIMMER's and what came before (CHORUS, DELAY: fx_buses' wet)", ok);
