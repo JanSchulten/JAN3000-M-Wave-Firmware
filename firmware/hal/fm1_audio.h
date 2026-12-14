@@ -7,8 +7,10 @@
  *   fm1_audio_init(buf, half_words, isr, prio)  codec and ALNK0 bring-up;
  *                         isr = asm wrapper (fm1_isr.S) for FM1_IRQ_ALNK0
  *   in the ISR:   p = fm1_audio_pending();  fm1_audio_ack_aux(p);
- *                 if (p & FM1_AUDIO_HALF) { fill fm1_audio_free_half();
- *                                           fm1_audio_ack_half(); }
+ *                 if (p & FM1_AUDIO_HALF) { h = fm1_audio_free_half(); fm1_audio_ack_half();
+ *                                           fill h; }
+ *                 (the acknowledgement clears the pending flag whichever boundary set it: after a fill that ran past
+ *                 the next boundary it would clear that one's too, and its half would not be filled)
  *   fm1_audio_stop()      DMA off (crash screen, UBOOT): no looping buzz
  */
 #pragma once

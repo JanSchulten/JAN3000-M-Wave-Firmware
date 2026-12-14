@@ -173,6 +173,16 @@ static __attribute__((noinline)) void half_note(uint32_t us, uint32_t t0, uint32
     }
 }
 
+/* M-Vave-OP1: the half's interrupt is acknowledged before the render, not after it. The acknowledgement clears the
+ * pending flag, whichever boundary set it: after the render it also cleared the next half's when the render ran past
+ * the boundary, and that half was never rendered (2.9 ms of the buffer's old sound, the song 2.9 ms behind; 1 448 times
+ * in 10 minutes of the full load, docs/MESSLAUF_1.md). Now the next one runs right after the late one, and the late one
+ * still sounds whole when it ends less than 2.18 ms past the boundary (the DMA reaches its last block then; 690 us at
+ * most measured). The valve: the second late half in a row acknowledges again at its end and drops the next one as
+ * before, so a sustained overload cannot keep the ISR running back to back: the main loop (the watchdog's feed) gets
+ * its turn. Late here is also a render of a period or more: the DMA's one bit reads unchanged after two crossings */
+static uint8_t audio_late_run;
+
 void fm1_alnk0_irq(void)                       /* via isr_alnk0 (hal/fm1_isr.S) */
 {
     uint8_t p;
@@ -185,6 +195,7 @@ void fm1_alnk0_irq(void)                       /* via isr_alnk0 (hal/fm1_isr.S) 
     if (p & FM1_AUDIO_HALF) {
         uint32_t half = fm1_audio_free_half(), b, us;
         int32_t *o = &abuf[half * HALF_WORDS];
+        fm1_audio_ack_half();                           /* first (audio_late_run above) */
         if (shed_req) {
             shed_req = 0;
             shed_voice();
@@ -201,7 +212,6 @@ void fm1_alnk0_irq(void)                       /* via isr_alnk0 (hal/fm1_isr.S) 
         if (aud_mute | aud_muted)
             aud_fade_half(o);                           /* M-Vave-OP1: a flash erase coming or just done */
         aud_live = 1;
-        fm1_audio_ack_half();
         audio_halves++;
         t1 = fm1_ticks();                               /* the render's end (half_note's idle time) */
         us = shed_check(t1 - t0);
@@ -214,6 +224,12 @@ void fm1_alnk0_irq(void)                       /* via isr_alnk0 (hal/fm1_isr.S) 
         }
         b = fm1_audio_free_half() != half;              /* the DMA moved on while we rendered */
         felucca_dbg.late += b;
+        {
+            uint32_t lt = b | (t1 - t0 >= HALF_TICKS);
+            if (lt && audio_late_run)
+                fm1_audio_ack_half();                   /* the valve: the next one dropped */
+            audio_late_run = (uint8_t)(lt && !audio_late_run);
+        }
         half_note(us, t0, t1, b);                       /* (the stages before ap_half_end clears them) */
         {
             uint32_t c1 = ap_half_end();                /* the stages' ticks into the profile (aprof.c) */

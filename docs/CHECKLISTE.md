@@ -121,9 +121,14 @@ USB-Audio fiel von 104 auf 2 verspätete Halbpuffer, die Volllast von 24 154 auf
       nach dem Rechnen die Meldung des nächsten Halbpuffers löscht: 1 448 der 1 486 kosteten einen ganzen Halbpuffer,
       der nie gerechnet wurde (2,9 ms alter Klang, der Song rutscht 2,9 ms nach)
       ([MESSLAUF_1.md](MESSLAUF_1.md#woher-die-aussetzer-kommen-a4c12b6-2026-12-14)).
-- [ ] Quittieren vor dem Rechnen (`fm1_alnk0_irq`): Host-Test mit dem verlorenen Halbpuffer, dann am Gerät die
-      Volllast mit `fullload_timeline.py --hn`: keine Abstände von zwei Perioden, 344,5 Halbpuffer je Sekunde, ein
-      Ventil bei Dauerüberlast. Anhören: Volllast ohne Knacken.
+- [ ] Quittieren vor dem Rechnen (`fm1_alnk0_irq`, mit Ventil: der zweite verspätete Halbpuffer in Folge lässt den
+      nächsten aus):
+      - [x] Host-Test mit dem verlorenen Halbpuffer (`audio_test`, rot mit der alten Reihenfolge), Build, ISR-Budget.
+      - [ ] Am Gerät die Volllast mit `fullload_timeline.py --hn` und `analyze_notes.py`: 344,5 Halbpuffer je Sekunde,
+            was nach der Uhr fehlt, nur aus dem Ventil (ein kleiner Teil der 1 448 von vorher); Bedienung und Anzeige
+            bleiben unter Volllast flüssig. `audio_late` bleibt etwa gleich und zählt keine Knackser mehr (die Ampel
+            in DEVTEST bleibt dort rot).
+      - [ ] Anhören: Volllast ohne Knacken.
 - [x] Die FX-Kette Stufe für Stufe gemessen (2026-12-14, `MESSLAUF_1.md`): ein Hall-Kern 310 µs, ein Chorus-Send weckte
       in der seriellen Kette alle vier Busse (27 % statt rund 5 %).
 - [ ] Die Busse nebeneinander, MIX 2 als Zuführung in den REVERB (Host-Tests und Emulator; noch nicht am Gerät):

@@ -10,12 +10,15 @@
 #define FM1_TICKS_PER_US 1u
 static uint32_t host_clock, host_us, host_half_reads, host_dma_advanced, host_acks, host_nest;
 static uint8_t host_pending;
+static uint32_t host_cross, host_next;                 /* M-Vave-OP1: the DMA crosses into the next half during this render
+                                                        * (at its first block): that half's interrupt pending again until
+                                                        * an acknowledgement clears it */
 static volatile uint32_t t5_nested_ticks;              /* audio.c's: TIMER5 nested in the render (main.c) */
 static uint32_t fm1_ticks(void) { t5_nested_ticks = host_nest; host_clock += host_us; return host_clock; }
 static uint8_t fm1_audio_pending(void) { return host_pending; }
 static void fm1_audio_ack_aux(uint8_t p) { (void)p; }
 static uint32_t fm1_audio_free_half(void) { return host_dma_advanced && host_half_reads++ > 0u; }
-static void fm1_audio_ack_half(void) { host_acks++; }
+static void fm1_audio_ack_half(void) { host_acks++; host_next = 0; }
 static void fm1_audio_init(int32_t *b, uint32_t n, void (*isr)(void), uint32_t p)
 { (void)b; (void)n; (void)isr; (void)p; }
 void isr_alnk0(void) {}
@@ -23,7 +26,11 @@ void isr_alnk0(void) {}
 #define FELUCCA_UAC 1                                  /* below, which taps USB audio into host_tap */
 static int32_t host_tap[2 * 64];
 static uint32_t host_tap_n;
-static void uac_tap(const int32_t *out, uint32_t n) { memcpy(host_tap, out, 8u * n); host_tap_n = n; }
+static void uac_tap(const int32_t *out, uint32_t n)
+{
+    memcpy(host_tap, out, 8u * n); host_tap_n = n;
+    if (host_cross) { host_next = 1; host_cross = 0; }
+}
 static void uac_render_start(void) {}
 #include "../firmware/src/audio.c"
 enum { FM1_ADC_BATT = 3, FM1_ADC_MASTER = 4 };
@@ -50,6 +57,7 @@ static void fresh(void)
     shed_req = 0; shed_count = 0; shed_over = 0;
     memset(&half_notes, 0, sizeof half_notes);
     host_clock = host_us = host_half_reads = host_dma_advanced = host_acks = host_nest = 0;
+    host_cross = host_next = 0; audio_late_run = 0;
     host_pending = FM1_AUDIO_HALF;
     transport_req = panic_req = 0;
 }
@@ -123,12 +131,12 @@ static void dma(void)
     host_us = 5000;
     fm1_alnk0_irq();
     check("one slow half records elapsed load but does not shed yet", host_acks == 1u && !shed_req && felucca_dbg.last_us == 5000u && !felucca_dbg.late);
-    fm1_alnk0_irq();
-    check("a second slow half in a row requests shedding", host_acks == 2u && shed_req);
+    fm1_alnk0_irq();                                    /* (5 000 us is past the period: the valve acknowledges again) */
+    check("a second slow half in a row requests shedding", host_acks == 3u && shed_req);
     shed_req = 0;
     host_half_reads = 0; host_dma_advanced = 1; host_us = 100;
     fm1_alnk0_irq();
-    check("DMA advancing during a render is counted once", host_acks == 3u && felucca_dbg.late == 1u && !felucca_dbg.in_audio && !shed_req);
+    check("DMA advancing during a render is counted once", host_acks == 4u && felucca_dbg.late == 1u && !felucca_dbg.in_audio && !shed_req);
     fresh();                                            /* M-Vave-OP1: half_note, where a late half's time went */
     host_us = (HALF_FRAMES * 1000000u / FS) * 3u / 4u;  /* 75 % (two clock reads a half: a start every 150 %) */
     for (i = 0; i < 4u; i++)
@@ -142,6 +150,31 @@ static void dma(void)
           half_notes.ring[0].gap == 2u * host_us);
     check("a late half's idle time: from the half before's render end to its start",
           half_notes.ring[0].idle == host_us && half_notes.ring[0].st[0] == 0u);
+    fresh();                                            /* M-Vave-OP1: acknowledged before the render (2026-12-14) */
+    host_us = 100;
+    fm1_alnk0_irq();
+    host_half_reads = 0; host_dma_advanced = 1; host_cross = 1;
+    fm1_alnk0_irq();                                    /* the DMA crosses during the render: late */
+    check("a late half no longer loses the next: acknowledged before the render",
+          felucca_dbg.late == 1u && host_next && host_acks == 2u);
+    host_half_reads = 0; host_cross = 1;
+    fm1_alnk0_irq();                                    /* that next one, late too */
+    check("two late halves in a row: the second drops the next (the main loop's turn)",
+          felucca_dbg.late == 2u && !host_next && host_acks == 4u);
+    host_half_reads = 0; host_cross = 1;
+    fm1_alnk0_irq();                                    /* after the drop a fresh start: one late is kept again */
+    check("after the drop a late half keeps the next one again", felucca_dbg.late == 3u && host_next && host_acks == 5u);
+    host_dma_advanced = 0;
+    fm1_alnk0_irq();
+    host_half_reads = 0; host_dma_advanced = 1; host_cross = 1;
+    fm1_alnk0_irq();
+    check("a timely half between two late ones: the second one keeps the next",
+          felucca_dbg.late == 4u && host_next && host_acks == 7u);
+    fresh();                                            /* the DMA crossed twice: its bit reads unchanged */
+    host_us = HALF_FRAMES * 1000000u / FS;              /* a period of render (one clock read between start and end) */
+    fm1_alnk0_irq(); fm1_alnk0_irq();
+    check("renders of a period or more count for the valve though the DMA bit looks unchanged",
+          host_acks == 3u && !felucca_dbg.late);
     fresh();
     expected = HALF_FRAMES * 1000000u / FS;            /* the half's deadline in us */
     host_us = expected * 90u / 100u; host_nest = expected * 30u / 100u;   /* the render 60 %, TIMER5 nested 30 % */

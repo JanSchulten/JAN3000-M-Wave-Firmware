@@ -114,8 +114,11 @@ rohen Konsolenantworten), die Aufnahmen als WAV (`01_wshape_soft_fold.wav` ..., 
   dem höchsten Wert sagt, welche Engine eine Stimmengrenze braucht (über 85 %).
 - **`prof`** je Zeile: welche Stufe die Zeit braucht (`parts`, `fx`, `master`, `wait`, `p1..p4`), `max_pct` ist das
   schlechteste Halbpuffer. Das ist das, was MESSLAUF_1.md unter „Noch offen“ für Schritt 2 verlangt.
-- **`audio_late`** (Differenz vorher / nachher): Halbpuffer, die der DMA überholt hat, jedes ein Knacken. Ziel 0,
-  besonders nach den 5 Minuten Volllast (MESSLAUF_1.md, Schritt 3). **`voices_shed`**: Stimmen, die die Firmware
+- **`audio_late`** (Differenz vorher / nachher): Halbpuffer, die der DMA überholt hat. Ziel 0,
+  besonders nach den 5 Minuten Volllast (MESSLAUF_1.md, Schritt 3). Bis 2026-12-14 kostete jeder davon den nächsten
+  Halbpuffer ganz (ein Knacken). Seitdem quittiert der Audio-Interrupt vor dem Rechnen: Ein einzelner verspäteter
+  Halbpuffer, der weniger als 2,18 ms nach der Grenze fertig wird, klingt ganz; erst der zweite in Folge lässt den
+  nächsten aus. Die ausgelassenen zählt `half_notes` (`fullload_timeline.py --hn`: die Abstände von zwei Perioden). **`voices_shed`**: Stimmen, die die Firmware
   über 85 % weggenommen hat. Beides rot bzw. gelb in der Ampel; **rot** auch bei einem Aussetzer in der Aufnahme
   oder einem `crash`-Eintrag.
 - **Aussetzer / Knacken in der Aufnahme**: unabhängig von den Zählern der Firmware, aus dem Signal. Ein Aussetzer

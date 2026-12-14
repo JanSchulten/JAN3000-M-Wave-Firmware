@@ -220,7 +220,8 @@ budget): the events, this core's parts, the wait for the second core, the FX bus
 `audio_block`, and each part's render on whichever core it ran. Over the USB serial console (MENU > SYSTEM > USB
 SERIAL): `prof` prints a line a stage, the average half and the worst half in us and the worst as a share of a 2.9 ms
 half, then starts a fresh count. So: `prof`, play the scene, `prof` again. `status` has `cpu_pct` (this core, the wait
-included), `cpu2_pct` (the second core's parts), `audio_late` (halves the DMA overtook: a glitch each),
+included), `cpu2_pct` (the second core's parts), `audio_late` (halves the DMA overtook; since 2026-12-14 the ISR acknowledges before it renders, so one late half
+that ends within 2.18 ms of the boundary sounds whole and only the second in a row drops the next half: audio.c),
 `audio_max_us`, `voices_shed`, and the second core's `cpu2`, `cpu2_gave_up`, `cpu2_bad`, `cpu2_fpu`, `cpu2_blocks`
 and `cpu2_stack` (its stack's high-water mark in bytes, of 2 816). `fpu` runs the FPU probe (fpu_probe.c; INFO's OCT+)
 and prints its numbers as `name value` lines: the chains in ns x 10, the waveshaper voice in per mille of the audio's

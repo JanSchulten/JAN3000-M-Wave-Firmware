@@ -828,6 +828,17 @@ USB-Audio (`uac_alt` 0), `devtest-results/20261214-181937-late-diag`.
    nicht mehr dran. Ein Ventil wäre, nach zwei verspäteten Halbpuffern in Folge am Ende noch einmal zu quittieren, also
    einen Halbpuffer auszulassen wie heute. Zu prüfen am Host (ein Test, der den verlorenen Halbpuffer nachbildet) und am
    Gerät (die Abstände von zwei Perioden und die Zahl der Halbpuffer je Sekunde aus `half_notes`).
+   *Umgesetzt (2026-12-14, Host):* `fm1_alnk0_irq` quittiert gleich nach dem Lesen des freien Halbpuffers; der zweite
+   verspätete Halbpuffer in Folge quittiert am Ende noch einmal (`audio_late_run`). Verspätet heißt für das Ventil auch
+   ein Rechnen von einer Periode oder länger, denn das eine Bit des DMA sieht nach zwei Grenzen unverändert aus.
+   `audio_test` bildet die Meldung des nächsten Halbpuffers nach (sie entsteht im ersten Block, eine Quittung löscht
+   sie): Mit der alten Reihenfolge ging sie verloren, jetzt bleibt sie stehen; zwei verspätete in Folge lassen den
+   nächsten aus, danach wird wieder einer gehalten. `fm1_alnk0_irq` 9 141 → 9 207 (Budget 9 112, +10 % erlaubt). Am
+   Gerät noch nicht gemessen. Woran man den Erfolg erkennt: Das Gerät rechnet wieder 344,5 Halbpuffer je Sekunde, und
+   was nach der Uhr fehlt, kommt nur noch aus dem Ventil (`analyze_notes.py` rechnet es aus). `audio_late` zählt keine
+   Knackser mehr und bleibt etwa gleich oder steigt etwas: Ein gehaltener Halbpuffer beginnt bis zu 690 µs später und
+   hat weniger Zeit. Die Fächer der Abstände von 40 bis 520 µs zeigen jetzt den Überlauf der gehaltenen Halbpuffer; ab
+   520 µs Überlauf fallen sie ins selbe Fach wie ein ausgelassener.
 2. *Die Halbpuffer mit Ereignissen:* Notenstarts über die vier Blöcke eines Halbpuffers verteilen oder im Stimmenmodell
    mitrechnen. Das senkt die Zahl der verspäteten Halbpuffer selbst; nach Hebel 1 wären sie aber ohnehin kaum noch zu
    hören.
