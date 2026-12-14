@@ -16,7 +16,8 @@
 #                   GRAIN / VDRUM on a 1/16 chord pattern plus a held chord, extra voices, DRIVE, EQ, SLICER, SPREAD,
 #                   SHIMMER, CLOUD, HALL, CHORUS, MASTER COMP, FX TRACKS, punch-ins: the health checks (no clipping,
 #                   no DC, voices within the budget, silence after the stop), the cost per sample printed, and the
-#                   same bit for bit with a thread as the second core (DUALCORE_BREAK must differ).
+#                   same bit for bit with a thread as the second core (DUALCORE_BREAK must differ). The cost model's
+#                   limits lifted (VOICE_LIMIT): it would hold the scene to its basses; the voices come as the load admits.
 # DAC BOUNDS (tests/dac_bounds_test.c, M-Vave-OP1): what the DAC gets never leaves its 24-bit word, as a chain of bounds
 #                   the test drives at the hardest (4 parts of held chords through DRIVE, every send, HALL, the
 #                   compressor at +12 dB, BASS+, the click's downbeat on every block, PO, USB LEVEL FIXED): the master
@@ -59,7 +60,8 @@
 #                   destination (0..3) at every length 0..64 and whole sectors, the source random with the destination
 #                   its complement, guard bytes untouched, the forward overlap as memmove; memcmp's order.
 # ENGINE MEMORY (tests/union_test.c, 1.5): engine switches on a part (every pair and A -> B -> A of the engines that
-#                   share the part's state region, with others), hashed against 1.4's (tests/union_golden.txt).
+#                   share the part's state region, with others), hashed against 1.4's (tests/union_golden.txt). The cost
+#                   model's limits lifted (a PHYS chord beside another part is past them since 2026-12-14).
 # DIVIDES (tests/divcache_test.c, M-Vave-OP1 audio plan phase 2.2): the audio ISR's per-block divides cached (the
 #                   tempo's quarter, TUNE's terms, the sends' clamps, LFO 2 SYNC's step and ENV SYNC's three a part) or
 #                   replaced by identities (a note value's
@@ -354,14 +356,16 @@
 # BUDGET (tests/budget_test.c, M-Vave-OP1): the shared voice budget (src/voice.c voice_space): NVOICE at a full load
 #                   (the host's), one voice past NVOICE a half while the last half's load is under VOICE_ADMIT, up to
 #                   every part's NVOICE, none at the line; four chords in one half: one past NVOICE, the rest taken.
+#                   The cost model's limits lifted (VOICE BUDGET tests those).
 # VOICE BUDGET (tests/voice_budget_test.c, M-Vave-OP1, audio plan 2.8c): admission by the cost model (src/voice.c
-#                   VOICE_PM, VOICE_LIMIT) through the real audio ISR with a clock that reads what the model says the
-#                   voices cost on the unit: 8 HRMNC AIR PAD notes at once sound as 3 (the bass and the newest kept),
-#                   DRAWBARS 6, PRTCL / WTABLE 5, SWARM 6, WSHAPE / VDRUM / ANALOG / LOFI all 8, none shed by
-#                   audio.c's rule in the first second; four expensive parts at random stay within the model. Both
-#                   cores: the busier one within VOICE_CORE2 (AIR PAD 6, GLASS BELL 8). The FX chain on (the
-#                   profile's clock steps: 41 % of a half measured, voice_over): PRTCL 3, WSHAPE 5, AIR PAD 4 on both
-#                   cores, none shed.
+#                   VOICE_PM a voice, PART_PM a part's own once while it sounds, VOICE_LIMIT; the means of the unit's
+#                   run of 2026-12-14) through the real audio ISR with a clock that reads what the model says the
+#                   parts cost on the unit: 8 HRMNC AIR PAD notes at once sound as 3 (the bass and the newest kept),
+#                   DRAWBARS 6, GLASS BELL 4, PRTCL 6 (its own counted once: 3 if a voice's, 7 if not at all),
+#                   WTABLE 5, SWARM 6, WSHAPE 7, VDRUM / ANALOG / LOFI all 8, none shed by audio.c's rule in the
+#                   first second; four expensive parts at random stay within the model. Both cores: the busier one
+#                   within VOICE_CORE2 (AIR PAD 6, GLASS BELL 8). The FX chain on (the profile's clock steps: 41 % of
+#                   a half measured, voice_over): PRTCL 3, WSHAPE 4, AIR PAD 3 on both cores, none shed.
 # SWARM (tests/swarm_test.c, M-Vave-OP1): the Plaits swarm engine (src/eng_swarm.c around src/plaits_swarm.c): presets
 #                   and corners bounded without DC, in tune, a note's burst, Plaits' level through the limiter, a part
 #                   from rest alike, switches; demos in build/swarm_demo/.

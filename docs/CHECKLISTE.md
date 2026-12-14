@@ -105,9 +105,11 @@ USB-Audio fiel von 104 auf 2 verspätete Halbpuffer, die Volllast von 24 154 auf
       Die Volllast blieb unverändert (`voices_shed` rund 4 600, `audio_late` 2 766 / 2 053): dort bindet das
       Stimmenmodell nicht, siehe [MESSLAUF_1.md](MESSLAUF_1.md#gerätelauf-4-mit-der-kettenlast-im-stimmenmodell-2026-12-13).
 - [ ] Volllast ohne verspätete Halbpuffer: offen. Die FX-Kette ist ausgeschöpft (Hall-Kerne auf CPU1: 2 053 → 891
-      verspätete Halbpuffer); das Stimmenmodell greift dort nicht, weil seine Tabelle GRAIN, VDRUM und PRTCL zu niedrig
-      und SWARM zu hoch schätzt und seine Grenze nur 2 Punkte unter der Bremse liegt
-      ([MESSLAUF_1.md](MESSLAUF_1.md#warum-das-stimmenmodell-in-der-volllast-nicht-greift-2026-12-14)). Entscheidung offen.
+      verspätete Halbpuffer); das Stimmenmodell griff dort nicht
+      ([MESSLAUF_1.md](MESSLAUF_1.md#warum-das-stimmenmodell-in-der-volllast-nicht-greift-2026-12-14)). Seit 2026-12-14
+      rechnet es mit den am Gerät gemessenen Mitteln je Engine, den eigenen Kosten jedes Parts, INSERT und EQ, und
+      seine Grenze liegt bei 77 % ([MESSLAUF_1.md](MESSLAUF_1.md#kosten-je-engine-am-gerät-und-das-neue-stimmenmodell-2026-12-14)).
+      Am Host greift es in der Volllast; am Gerät noch nicht gemessen (Volllast, AIR PAD, Projekt A).
 - [x] Die FX-Kette Stufe für Stufe gemessen (2026-12-14, `MESSLAUF_1.md`): ein Hall-Kern 310 µs, ein Chorus-Send weckte
       in der seriellen Kette alle vier Busse (27 % statt rund 5 %).
 - [ ] Die Busse nebeneinander, MIX 2 als Zuführung in den REVERB (Host-Tests und Emulator; noch nicht am Gerät):

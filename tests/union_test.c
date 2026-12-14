@@ -24,6 +24,11 @@
  * mixg_t, tests/zipper_test.c): the send ramps to the preset's over a few blocks instead of stepping at the switch;
  * with the gains snapped to the values every block every one of the 546 still matched the file.
  * env: GOLDEN_UPDATE=1 rewrites GOLDEN_FILE (only with a reason: a switch is to sound as it did). */
+/* The cost model's limits lifted (voice.c VOICE_LIMIT): the switches are this test's, not the admission's. Since its
+ * table took the unit's means (2026-12-14) a PHYS chord of 5 alongside another part is past 62 % of a half and the
+ * model would steal; with the limits lifted every one of the 546 still matches the file. */
+#define VOICE_LIMIT 60000u
+#define VOICE_CORE2 60000u
 #define main hostsim_main
 #include "hostsim.c"
 #undef main

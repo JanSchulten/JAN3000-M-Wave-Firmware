@@ -8,6 +8,11 @@
  *    20 notes on four parts sound after a dozen halves, none taken.
  * 3. the load at VOICE_ADMIT or over: no voice past those sounding; new notes take voices as before.
  * 4. a chord on four parts in one half: one voice past NVOICE in it, the others taken (no burst past the CPU). */
+/* The cost model's limits lifted (voice.c VOICE_LIMIT, tests/voice_budget_test.c): this test is voice_space's, the
+ * load the last half measured; 20 ANALOG voices on four parts are 95 % of a half in the model since its table took the
+ * unit's means and each part's own (2026-12-14). */
+#define VOICE_LIMIT 60000u
+#define VOICE_CORE2 60000u
 #define main hostsim_main
 #include "hostsim.c"
 #undef main
@@ -25,8 +30,7 @@ static void setup(void)
     memset(trk, 0, sizeof trk);
     host_tracks_init();
     for (p = 0; p < NPART; p++) {
-        host_preset(&trk[p], 0, 1);                 /* ANALOG SOFT PAD (long release; 2.2 % a voice: 20 of them are
-                                                     * within the cost model, 2.8c, which WSHAPE's 6.7 % are not) */
+        host_preset(&trk[p], 0, 1);                 /* ANALOG SOFT PAD (long release) */
         trk[p].p[P_VOICE] = V_POLY;
         trk[p].p[P_SUS] = 127;
     }

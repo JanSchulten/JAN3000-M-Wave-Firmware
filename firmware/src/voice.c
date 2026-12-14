@@ -144,63 +144,91 @@ static uint32_t voices_busy(void)                       /* sounding voices of al
     return n;
 }
 
-/* M-Vave-OP1 (the audio plan's 2.8c): what a voice costs, in tenths of a percent of a half buffer (2.9 ms), ENGINES[]
- * order, a retired number 0. From the device run of 2026-12-12 (docs/MESSLAUF_1.md: 8 notes held 10 s a preset, the
- * FX chain off, 2ND CORE ON; the worst half's `parts` over the voices): a HRMNC voice with OUT and AUX 0.56 ms = 19.5 %
- * (AIR PAD at AUX 30: 156 % over 8), OUT alone 17 (BRIGHT LEAD, one voice, 29 % with the mix's rest), AUX alone 10.6
- * (DRAWBARS at AUX 127: 85 % over 8; plaits_voice.c plv_params derives which outputs the model computes from AUX),
- * PRTCL and WTABLE 12 (96 % over 8), SWARM 10.6 (85 %), WSHAPE 6.7 (54 %), a VDRUM lane 3.3 (26 %); ACID's one voice
- * and the integer engines scaled from ENG_VCOST (fx.c) against WSHAPE's 450 = 6.7 %. The same figures are in
- * hardware.md (the FPU) */
+/* M-Vave-OP1 (the audio plan's 2.8c): what a part costs, in tenths of a percent of a half buffer (2.9 ms): its own
+ * while a voice of it sounds (PART_PM: the prelude, the mix into the sums, the render's end; and INS_PM while its INSERT
+ * has a TYPE, EQ_BAND_PM a band its EQ plays) and each voice sounding (VOICE_PM), ENGINES[] order, a retired number 0.
+ * Both are the mean of a steady hold on the unit (the device run of 2026-12-14, docs/MESSLAUF_1.md: build/device-test/
+ * engine_cost_runner.py, the engine's dearest POLY preset on the host, one note and four held 7 s on track 1, its stage
+ * p1 averaged over 5 s, both cores' ticks when its voices split, 2ND CORE ON; the voices sounding from the host): a
+ * voice is the slope from one note to four, the part's own what one note has over it. Not the worst half, as until
+ * then (2026-12-12, 8 notes: HRMNC 19.5 %, PRTCL 12, SWARM 10.6, the integer engines from ENG_VCOST's host estimates,
+ * GRAIN 1.2 where it costs 4.3 and PHYS 2.2 where it costs 12.2): the limits below leave the spread around the mean.
+ * HRMNC by AIR PAD's AUX: OUT and AUX 17.7 %, OUT alone (AUX 0) 13.7, AUX alone (127) 8.8 (plaits_voice.c plv_params
+ * derives the outputs from AUX). DRUM and VDRUM: the hits of fm1_devtest.py vdrum_scene (8 lanes 1/16 apart) over the
+ * lanes sounding (4.4, 3.4). ACID (MONO): its one voice less the part's own of the others. SAMPLE (nothing on the unit to
+ * play) from the host's instructions against ANALOG's, and its own as the others'. The same figures are in hardware.md */
 static const uint8_t VOICE_PM[NENGINES] = {
-    22,                 /* 0 ANALOG */
+    38,                 /* 0 ANALOG (PWM STR) */
     0, 0,               /* 1 DIGITAL, 2 PHASE (retired) */
-    10,                 /* 3 LOFI */
-    12,                 /* 4 SAMPLE */
+    11,                 /* 3 LOFI (ARP 8BIT) */
+    27,                 /* 4 SAMPLE (the host's SAX x ANALOG) */
     0, 0,               /* 5 VOICE, 6 TRIO (retired) */
-    21,                 /* 7 WHEEL */
-    12,                 /* 8 GRAIN */
-    22,                 /* 9 PHYS */
-    17,                 /* 10 DRUM */
-    21,                 /* 11 NOISE */
-    22,                 /* 12 FM6 */
+    45,                 /* 7 WHEEL (FULL ORGAN) */
+    43,                 /* 8 GRAIN (CLOUD PAD) */
+    122,                /* 9 PHYS (BOWED METAL) */
+    37,                 /* 10 DRUM (a lane, 808 KIT) */
+    30,                 /* 11 NOISE (RAIN) */
+    43,                 /* 12 FM6 (BRASS) */
     0,                  /* 13 SLICE (retired) */
-    25,                 /* 14 ANALOG2 */
-    33,                 /* 15 VDRUM (a lane) */
+    38,                 /* 14 ANALOG2 (SWEEP PAD) */
+    30,                 /* 15 VDRUM (a lane) */
     0,                  /* 16 DBOX (retired) */
-    67,                 /* 17 WSHAPE */
-    195,                /* 18 HRMNC with OUT and AUX (voice_pm: OUT alone 170, AUX alone 106) */
-    120,                /* 19 PRTCL */
-    120,                /* 20 WTABLE */
-    106,                /* 21 SWARM */
-    60,                 /* 22 ACID */
+    73,                 /* 17 WSHAPE (SWEEP) */
+    177,                /* 18 HRMNC with OUT and AUX (AIR PAD; voice_pm: OUT alone 137, AUX alone 88) */
+    82,                 /* 19 PRTCL (DUST CLOUD) */
+    92,                 /* 20 WTABLE (WAVE SCAN) */
+    89,                 /* 21 SWARM (DRONE; SAW CLOUD 81) */
+    34,                 /* 22 ACID */
 };
 static uint32_t voice_pm(const track_t *t)      /* a voice of part t (the engine it renders; HRMNC by AUX) */
 {
     uint32_t e = eng_idx(t->engine);
     if (e == ENGI_HARMON)
-        return !t->p[P_E3] ? 170u : t->p[P_E3] >= 127 ? 106u : 195u;
+        return !t->p[P_E3] ? 137u : t->p[P_E3] >= 127 ? 88u : 177u;
     return VOICE_PM[e];
 }
-/* the voices may cost 80 % of a half less a fixed share for the events, the master and out (the run: ev 8 %, master 5,
- * out 9 with the USB tap running, 2 to 3 without): 65 %. The FX chain's cost varies with the types and the sends, so
- * it is measured: audio.c keeps the last halves' events, FX, master and out (aprof.c ap.fix) as an average in
- * voice_fix_q4, and what it has over the fixed 15 % comes off the limit (voice_over; the device run of 2026-12-13,
- * docs/MESSLAUF_1.md run 3: 41 % in the full load with DELAY CLOUD, the FLANGER, the EQ and the COMP, where the model
- * without it admitted voices the shedding then took, 4 116 in five minutes), down to 25 % at the least. The host has
- * no timer (nothing over: the limit is 65 %, deterministic); a chain that wakes under a chord struck on silence is
- * measured a half late, and audio.c's shedding (85 % twice in a row) stays the guard behind it.
+/* a part's own (one note's cost over its voice's, less track 1's EQ band the run had on: 1.9 %, the same rows on track 2
+ * without it): 4.3 to 5.5 % whatever the engine, PRTCL 10.1 (its own buffers), WTABLE 6.9; those not measured 4.7. A
+ * silent part costs 1.4 % (the LFO tick, a cleared buffer), which the fixed share holds. The INSERT 3.5 % at any TYPE
+ * (ANALOG PWM STR with and without, one note and four alike), an EQ band 1.9 %. The sends are not counted: on the host a
+ * tenth of the part's own */
+static const uint8_t PART_PM[NENGINES] = {
+    47, 0, 0, 43, 47, 0, 0, 48, 48, 55, 47, 47, 53, 0, 46, 47, 0, 49, 44, 101, 69, 46, 47,
+};
+#define INS_PM 35u
+#define EQ_BAND_PM 19u
+static uint32_t eq_bands(uint32_t k);           /* (eq.c) */
+static uint32_t part_pm(const track_t *t)       /* part t's own while a voice of it sounds, whatever their number */
+{
+    return PART_PM[eng_idx(t->engine)] + (t->p[P_ITYPE] ? INS_PM : 0u) + eq_bands(trk_index(t) % NTRK) * EQ_BAND_PM;
+}
+/* the parts may cost 77 % of a half less a fixed share for the events, the master, out and the silent parts (the run
+ * of 2026-12-12: ev 8 %, master 5, out 9 with the USB tap running, 2 to 3 without): 62 %, VOICE_LIMIT. The FX chain's
+ * cost varies with the types and the sends, so it is measured: audio.c keeps the last halves' events, FX, master and
+ * out (aprof.c ap.fix) as an average in voice_fix_q4, and what it has over the fixed 15 % comes off the limit
+ * (voice_over; the device run of 2026-12-13, docs/MESSLAUF_1.md run 3: 41 % in the full load with DELAY CLOUD, the
+ * FLANGER, the EQ and the COMP, where the model without it admitted voices the shedding then took, 4 116 in five
+ * minutes), down to 22 % at the least. The host has no timer (nothing over: the limit is 62 %, deterministic); a chain
+ * that wakes under a chord struck on silence is measured a half late, and audio.c's shedding (85 % twice in a row)
+ * stays the guard behind it. 77 % and not more (2026-12-14): the costs are means, and a half's spread around them (the
+ * notes' starts in ev, the voices' own) put CPU0's halves 13 points over their median at the 99th percentile in the full
+ * load (docs/MESSLAUF_1.md: the host replay); at 83 % the guard did the model's work there, 4 200 voices shed in five
+ * minutes.
  * With the second core rendering (voice_two: cpu2.c sets it once the core is up with its FPU right, clears it when the
  * core retires; the tests set it) a half is the fixed share and the longer of the two cores' renders (fx.c mix_split
  * balances those alone), so the limit is on the busier core at the best split the model finds (voice_sum), not on the
- * sum: VOICE_CORE2, 68 % (83 % with the fixed 15 %, under the guard's 85; the fixed share measured with the chain off
- * is 10 %). Eight AIR PAD notes are then 6 (three a core, 58.5 %; a fourth is 78 %, which the unit shed in runs 2 and
- * 3: `voices_shed` 1 with the sum's 140 %), eight GLASS BELL all 8 (four a core, 68 %); a part whose voices cannot be
- * split (engine_t.vsplit 0) goes to a core whole. The hall kernels the second core has (fx.c hall_job: a block late,
- * beside the parts) are measured as the chain is (voice_c1_q4) and are its load before any part: on the unit's run
- * 2026-12-14 up to 21 % of a half */
-#define VOICE_LIMIT 650u
-#define VOICE_CORE2 680u
+ * sum: VOICE_CORE2, the same 62 %. A split part's own stays on this core (its prelude, and the part after its voices).
+ * Eight AIR PAD notes are then 6 (three a core, 57.5 % here with the part's own; a seventh is 70.8 % on one of them,
+ * shed on the unit in runs 2 and 3), eight GLASS BELL all 8 (four a core, 59.2 %); a part whose voices cannot be split
+ * (engine_t.vsplit 0) goes to a core whole. The hall kernels the second core has (fx.c hall_job: a block late, beside
+ * the parts) are measured as the chain is (voice_c1_q4) and are its load before any part: on the unit's run 2026-12-14
+ * up to 21 % of a half */
+#ifndef VOICE_LIMIT                             /* (tests/worstcase_test.c lifts both: the most voices the mix can meet) */
+#define VOICE_LIMIT 620u
+#endif
+#ifndef VOICE_CORE2
+#define VOICE_CORE2 620u
+#endif
 #define VOICE_FIXED 150u                        /* the fixed share the limits leave room for */
 #define VOICE_OVER_MAX 400u                     /* .. and the most a dearer chain takes off them */
 static volatile uint16_t voice_fix_q4;          /* audio.c: the halves' ev + fx + master + out averaged, tenths of a
@@ -234,17 +262,17 @@ static volatile uint8_t voice_extra;            /* a voice past NVOICE started t
  * may split (two at least) a voice at a time over while the busier core falls */
 static __attribute__((noinline)) uint32_t voice_sum(const track_t *t, uint32_t *busy)
 {
-    uint32_t p, i, n = 0, pm = 0, over = voice_over(), s[NPART], k = NPART, m, lo, h = voice_c1_q4 >> 4u;
+    uint32_t p, i, n = 0, pm = 0, over = voice_over(), s[NPART], nv[NPART], k = NPART, m, lo, h = voice_c1_q4 >> 4u;
     for (p = 0; p < NPART; p++) {
-        const uint32_t c = voice_pm(&trk[p]);
-        s[p] = &trk[p] == t ? c : 0u;                   /* the part's own, the new voice in it */
+        nv[p] = &trk[p] == t;                           /* the part's voices, the new one in it */
         for (i = 0; i < NVOICE; i++)
             if (trk[p].v[i].active && trk[p].v[i].stage != 4u) {
                 n++;
-                s[p] += c;
+                nv[p]++;
             }
+        s[p] = nv[p] ? part_pm(&trk[p]) + nv[p] * voice_pm(&trk[p]) : 0u;
         pm += s[p];
-        if (ENGINES[trk[p].engine]->vsplit && s[p] > c && (k == NPART || s[p] > s[k]))
+        if (ENGINES[trk[p].engine]->vsplit && nv[p] > 1u && (k == NPART || s[p] > s[k]))
             k = p;
     }
     *busy = n;
@@ -258,7 +286,7 @@ static __attribute__((noinline)) uint32_t voice_sum(const track_t *t, uint32_t *
                 c1 += s[p];
         c0 = pm + h - c1;
         if (k < NPART && !(m >> k & 1u))
-            for (cv = voice_pm(&trk[k]), i = s[k] / cv; i > 1u && c0 > c1 + cv; i--) {   /* (while the busier core
+            for (cv = voice_pm(&trk[k]), i = nv[k]; i > 1u && c0 > c1 + cv; i--) {   /* (while the busier core
                                                          * falls: with the halls the second core starts loaded) */
                 c0 -= cv;
                 c1 += cv;

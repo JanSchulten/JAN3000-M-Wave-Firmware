@@ -22,6 +22,11 @@
 #define C1_SC(sc) 0u                                /* .. and the cores' Plaits scratch (plaits_voice.c PLV), the
                                                      * part's until the audio plan's 2.8b: SWARM and PRTCL share it then */
 #endif
+/* The cost model's limits lifted (voice.c): it holds this scene to its basses (four parts with the DRIVE and four EQ
+ * bands are some 69 % of a half before a voice), so here the voices past NVOICE come as the live load admits them: the
+ * most the mix can meet. */
+#define VOICE_LIMIT 60000u
+#define VOICE_CORE2 60000u
 #define main hostsim_main
 #include "hostsim.c"
 #undef main

@@ -106,6 +106,12 @@ static void eq_poll(void)
         eqx.req[k] = 1;
     }
 }
+/* the bands track k's EQ plays (eqa.run: not flat, or gliding back to flat): voice.c part_pm counts their cost */
+static uint32_t eq_bands(uint32_t k)
+{
+    uint32_t r = eqa.run[k];
+    return (r & 1u) + (r >> 1 & 1u) + (r >> 2 & 1u) + (r >> 3 & 1u);
+}
 /* as at power-on (the host tests' ui_power_on; the target starts so): every track flat, nothing handed over */
 static void eq_power_on(void)
 {

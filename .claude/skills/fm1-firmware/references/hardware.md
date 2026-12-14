@@ -49,19 +49,26 @@ AL-255/FM-1-RE (reverse engineering of the stock firmware), measurements from bu
   (audio.c, 85 % twice) then killed held notes until it fit, and the second core did not help a single part (it split
   by part only; since the audio plan's 2.8b, DUALCORE_PLAN step 7, a block's job also carries the voices of a mask of
   one WSHAPE or HRMNC part: `fx.c c1_voices`, `mix_split`, the sum bit for bit one core's, so 8 AIR PAD notes sound as
-  7 at 78 % on the second core and 58.5 + 15 % here). These figures are the voice admission's cost
-  model (the audio plan's 2.8c, `voice.c VOICE_PM`, `voice_pm`, in tenths of a percent of a half: HRMNC 195 with OUT and
-  AUX, 170 OUT alone, 106 AUX alone, PRTCL and WTABLE 120, SWARM 106, WSHAPE 67, VDRUM 33, ACID and the integer engines
-  from `ENG_VCOST` against WSHAPE's 450): a note past 65 % of a half (`VOICE_LIMIT`: 80 % less 15 % for the events, the
-  master and out) steals a voice instead of being admitted and shed, so 8 AIR PAD notes sound as 3 from the start
-  (DRAWBARS 6, PRTCL and WTABLE 5, SWARM 6, WSHAPE and the integer engines all 8); the shedding stays the guard behind
-  it. The FX chain is measured, not modelled: audio.c averages the halves' events, FX, master and out
-  (`voice_fix_q4`), and what that has over the fixed 15 % comes off the limit (`voice_over`, at most 40 points; 41 %
-  in the full load of 2026-12-13, so 39 % for the voices there). With the second core up (`voice_two`, set by cpu2.c
-  once its FPU is right) a half is the fixed share and the longer of the two renders, so the limit is on the busier
-  core at the best split (`VOICE_CORE2`, 68 %, less the chain's): AIR PAD 6 (three a core; the unit shed the seventh),
-  GLASS BELL 8. tests/voice_budget_test.c drives the real ISR with a clock that reads what the model says, and shows
-  the run's 8-then-6-shed without the model and the shedding with the chain on and not counted.
+  7 at 78 % on the second core and 58.5 + 15 % here). Those were worst halves over 8 voices; the voice admission's
+  cost model (the audio plan's 2.8c, `voice.c VOICE_PM`, `PART_PM`, `part_pm`, in tenths of a percent of a half) takes
+  means since 2026-12-14 (docs/MESSLAUF_1.md, build/device-test/engine_cost_runner.py: one note and four held on the
+  unit, the part's stage averaged): a part's own while it sounds (4.3 to 5.5 % whatever the engine, PRTCL 10.1, WTABLE
+  6.9; the INSERT 3.5 % more at any TYPE, an EQ band 1.9 %; a silent part 1.4 %) and each voice: HRMNC 17.7 with OUT
+  and AUX, 13.7 OUT alone, 8.8 AUX alone, PHYS 12.2, WTABLE 9.2, SWARM 8.9, PRTCL 8.2, WSHAPE 7.3, WHEEL 4.5, GRAIN and
+  FM6 4.3, ANALOG and ANALOG2 3.8, a DRUM lane 3.7, NOISE and a VDRUM lane 3, LOFI 1.1, ACID 3.4 (SAMPLE 2.7 from the
+  host). The integer engines are not cheap on the chip: their host estimates (`ENG_VCOST`) had GRAIN at 1.2 and PHYS
+  at 2.2. A note past 62 % of a half (`VOICE_LIMIT`: 77 % less 15 % for the events, the master, out and the silent
+  parts) steals a voice instead of being admitted and shed, so 8 AIR PAD notes sound as 3 from the start (DRAWBARS 6,
+  GLASS BELL 4, PRTCL 6, WTABLE 5, SWARM 6, WSHAPE 7, the cheaper engines all 8); the shedding stays the guard behind
+  it. 77 % and not 83: the means' spread (a note's start, the arp's steps) put the full load's halves 13 points over
+  their median at the 99th percentile. The FX chain is measured, not modelled: audio.c averages the halves' events, FX,
+  master and out (`voice_fix_q4`), and what that has over the fixed 15 % comes off the limit (`voice_over`, at most
+  40 points; 41 % in the full load of 2026-12-13). With the second core up (`voice_two`, set by cpu2.c once its FPU is
+  right) a half is the fixed share and the longer of the two renders, so the limit is on the busier core at the best
+  split (`VOICE_CORE2`, the same 62 %, less the chain's; the second core starts with its hall kernels, `voice_c1_q4`; a
+  split part's own stays on this core): AIR PAD 6 (three a core; the unit shed the seventh), GLASS BELL 8.
+  tests/voice_budget_test.c drives the real ISR with a clock that reads what the model says, and shows the run's
+  8-then-6-shed without the model and the shedding with the chain on and not counted.
 - **SDK:** only three files of `fw-AC79_AIoT_SDK` (Apache-2.0) go into each package: `cpu/wl82/tools/uboot.boot`,
   `cfg_tool.bin`, `cfg/eq_cfg_hw.bin`. The firmware itself does not link the SDK.
 

@@ -1,17 +1,19 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 M-Vave-OP1 contributors */
-/* Voice admission by cost (the audio plan's 2.8c; src/voice.c voice_space, VOICE_PM, VOICE_LIMIT), through hostsim.c
- * and the real audio ISR (src/audio.c) with a simulated clock, as tests/audio_test.c drives it: each half's time is
- * what the cost model says the voices sounding cost (the device run of 2026-12-12, docs/MESSLAUF_1.md: a HRMNC voice
- * with OUT and AUX 19.5 % of a half, PRTCL and WTABLE 12, SWARM 10.6, WSHAPE 6.7, a VDRUM lane 3.3) plus the 15 % of
- * events, master and out, so audio.c's shedding (85 % twice in a row) fires as it did on the unit.
+/* Voice admission by cost (the audio plan's 2.8c; src/voice.c voice_space, VOICE_PM, PART_PM, VOICE_LIMIT), through
+ * hostsim.c and the real audio ISR (src/audio.c) with a simulated clock, as tests/audio_test.c drives it: each half's
+ * time is what the cost model says the parts sounding cost (the device run of 2026-12-14, docs/MESSLAUF_1.md, the mean
+ * of a steady hold: a part's own while it sounds, 4.4 % for HRMNC, 10.1 for PRTCL, and a voice: HRMNC with OUT and AUX
+ * 17.7 %, WTABLE 9.2, SWARM 8.9, PRTCL 8.2, WSHAPE 7.3, a VDRUM lane 3) plus the 15 % of events, master and out, so
+ * audio.c's shedding (85 % twice in a row) fires as it did on the unit.
  *   build/host/voice_budget_test
  * 1. 8 HRMNC AIR PAD notes struck at once (the unit: 156 % of a half, 6 of the 8 notes shed over the next halves):
- *    at most N sound, N from the model (650 / 195 = 3), the lowest held note and the newest ones are the ones kept
- *    (the stealing policy, voice_alloc: the bass is protected, the oldest held goes), and in the first second no voice
- *    is shed by audio.c's rule (shed_count 0). Before the model: all 8 sound and 5 are shed.
- * 2. the same for the other rows of the run: DRAWBARS (AUX alone) 6, PRTCL and WTABLE 5, SWARM 6, WSHAPE all 8, a VDRUM
- *    kit's 8 lanes all 8; ANALOG and LOFI all 8 (2.2 and 1 % a voice).
+ *    at most N sound, N from the model ((620 - 44) / 177 = 3), the lowest held note and the newest ones are the ones
+ *    kept (the stealing policy, voice_alloc: the bass is protected, the oldest held goes), and in the first second no
+ *    voice is shed by audio.c's rule (shed_count 0). Before the model: all 8 sound and 5 are shed.
+ * 2. the same for other engines: DRAWBARS (AUX alone) 6, GLASS BELL (OUT alone) 4, PRTCL 6 (its own once: 101 + 6 x 82;
+ *    counted a voice it would be 3, not at all 7), WTABLE 5, SWARM 6, WSHAPE 7, a VDRUM kit's 8 lanes all 8; ANALOG and
+ *    LOFI all 8.
  * 3. four expensive parts played at random for 2 s: after every block the model's sum of the voices sounding is within
  *    the limit, or every voice sounding is its part's bass (each part protects one: then a note is admitted over it,
  *    and the shedding stays the guard); none shed while a victim existed */
@@ -77,13 +79,19 @@ static void fresh(void)
 }
 
 /* the model's cost of the voices sounding (as voice.c voice_space sums it), in tenths of a percent of a half */
-static uint32_t model_pm(void)
+static uint32_t part_voices(const track_t *t)
 {
-    uint32_t p, i, pm = 0;
+    uint32_t i, n = 0;
+    for (i = 0; i < NVOICE; i++)
+        n += t->v[i].active && t->v[i].stage != 4u;
+    return n;
+}
+static uint32_t model_pm(void)                          /* (a part's own once, while a voice of it sounds: part_pm) */
+{
+    uint32_t p, n, pm = 0;
     for (p = 0; p < NPART; p++)
-        for (i = 0; i < NVOICE; i++)
-            if (trk[p].v[i].active && trk[p].v[i].stage != 4u)
-                pm += voice_pm(&trk[p]);
+        if ((n = part_voices(&trk[p])) != 0u)
+            pm += part_pm(&trk[p]) + n * voice_pm(&trk[p]);
     return pm;
 }
 
@@ -92,16 +100,17 @@ static uint32_t model_pm(void)
  * core, a part that cannot goes whole to the lower one */
 static uint32_t model_two_us(void)
 {
-    uint32_t p, i, c0 = 0, c1 = hall_pm;
+    uint32_t p, c0 = 0, c1 = hall_pm;
     for (p = 0; p < NPART; p++) {
-        uint32_t c = voice_pm(&trk[p]), n = 0, s, v;
-        for (i = 0; i < NVOICE; i++)
-            n += trk[p].v[i].active && trk[p].v[i].stage != 4u;
-        s = n * c;
+        uint32_t c = voice_pm(&trk[p]), n = part_voices(&trk[p]), s, v;
+        if (!n)
+            continue;
+        s = part_pm(&trk[p]) + n * c;
         if (!ENGINES[trk[p].engine]->vsplit) {
             if (c0 <= c1) c0 += s; else c1 += s;
             continue;
         }
+        c0 += part_pm(&trk[p]);                         /* (its prelude and the part after its voices: this core) */
         for (v = 0; v < n; v++)                         /* a voice at a time to the lower core */
             if (c0 <= c1) c0 += c; else c1 += c;
     }
@@ -161,9 +170,11 @@ static void chord_row(const row_t *r)
     n = voices_busy();
     pm = model_pm();
     {
-        uint32_t l = VOICE_CORE2 - voice_over(), h = voice_c1_q4 >> 4;   /* (the second core: less its halls) */
-        model_n = voice_two && ENGINES[t->engine]->vsplit ? l / voice_pm(t) + (l > h ? (l - h) / voice_pm(t) : 0u)
-                                                          : (VOICE_LIMIT - voice_over()) / voice_pm(t);
+        uint32_t l = (voice_two ? VOICE_CORE2 : VOICE_LIMIT) - voice_over(), h = voice_c1_q4 >> 4, b = part_pm(t);
+        model_n = voice_two && ENGINES[t->engine]->vsplit     /* (this core: the part's own and its voices; the second
+                                                         * core: its voices beside the halls) */
+                      ? (l > b ? (l - b) / voice_pm(t) : 0u) + (l > h ? (l - h) / voice_pm(t) : 0u)
+                      : (l > b ? (l - b) / voice_pm(t) : 0u);
     }
     if (model_n > NVOICE)
         model_n = NVOICE;
@@ -283,44 +294,44 @@ static void four_parts(void)
 int main(void)
 {
     static const row_t ROWS[] = {
-        {"HRMNC AIR PAD (AUX 30: OUT and AUX, 19.5 % a voice)", ENGI_HARMON, 1, 3},
-        {"HRMNC DRAWBARS (AUX 127: AUX alone, 10.6 %)", ENGI_HARMON, 0, 6},
-        {"HRMNC GLASS BELL (AUX 0: OUT alone, 17 %)", ENGI_HARMON, 4, 3},
-        {"PRTCL DUST CLOUD (12 %)", ENGI_PRTCL, 0, 5},
-        {"WTABLE WAVE SCAN (12 %)", ENGI_WTABLE, 0, 5},
-        {"SWARM SAW CLOUD (10.6 %)", ENGI_SWARM, 0, 6},
-        {"WSHAPE SOFT FOLD (6.7 %)", ENGI_WSHAPE, 0, 8},
-        {"VDRUM kit, 8 notes on its 6 parts (3.3 %)", ENGI_VDRUM, 0, 6},
-        {"ANALOG SOFT PAD (2.2 %)", 0, 1, 8},
-        {"LOFI (1 %)", 3, 0, 8},
+        {"HRMNC AIR PAD (AUX 30: OUT and AUX, 4.4 + 17.7 % a voice)", ENGI_HARMON, 1, 3},
+        {"HRMNC DRAWBARS (AUX 127: AUX alone, 8.8 %)", ENGI_HARMON, 0, 6},
+        {"HRMNC GLASS BELL (AUX 0: OUT alone, 13.7 %)", ENGI_HARMON, 4, 4},
+        {"PRTCL DUST CLOUD (its own 10.1 % once, 8.2 a voice)", ENGI_PRTCL, 0, 6},
+        {"WTABLE WAVE SCAN (6.9 + 9.2 %)", ENGI_WTABLE, 0, 5},
+        {"SWARM SAW CLOUD (4.6 + 8.9 %)", ENGI_SWARM, 0, 6},
+        {"WSHAPE SOFT FOLD (4.9 + 7.3 %)", ENGI_WSHAPE, 0, 7},
+        {"VDRUM kit, 8 notes on its 6 parts (3 %)", ENGI_VDRUM, 0, 6},
+        {"ANALOG SOFT PAD (3.8 %)", 0, 1, 8},
+        {"LOFI (1.1 %)", 3, 0, 8},
     };
     /* the second core rendering (voice_two, the audio plan's 2.8b: a part's voices on both cores): the busier core
-     * within 68 % (VOICE_CORE2). AIR PAD: 6 (three a core, 58.5 + 15 %; a fourth is 78 + 15 = 93 %, shed on the unit),
-     * GLASS BELL 8 (4 + 4, 68 + 15 %), WSHAPE 8; PRTCL and WTABLE stay at 5, SWARM at 6 (their voices cannot split:
-     * the part is one core's) */
+     * within 62 % (VOICE_CORE2). AIR PAD: 6 (three a core, 4.4 + 53.1 % here, 53.1 there; a fourth on one is 70.8 %,
+     * shed on the unit), GLASS BELL 8 (4 + 4, 59.2 %), WSHAPE 8; PRTCL stays at 6, SWARM at 6 (their voices cannot
+     * split: the part is one core's) */
     static const row_t TWO[] = {
-        {"HRMNC AIR PAD (19.5 % a voice: 6 of 8, three a core)", ENGI_HARMON, 1, 6},
-        {"HRMNC GLASS BELL (17 %: all 8)", ENGI_HARMON, 4, 8},
-        {"WSHAPE SOFT FOLD (6.7 %)", ENGI_WSHAPE, 0, 8},
-        {"PRTCL DUST CLOUD (12 %, its voices on one core: 5)", ENGI_PRTCL, 0, 5},
-        {"SWARM SAW CLOUD (10.6 %, on one core: 6)", ENGI_SWARM, 0, 6},
+        {"HRMNC AIR PAD (17.7 % a voice: 6 of 8, three a core)", ENGI_HARMON, 1, 6},
+        {"HRMNC GLASS BELL (13.7 %: all 8)", ENGI_HARMON, 4, 8},
+        {"WSHAPE SOFT FOLD (7.3 %)", ENGI_WSHAPE, 0, 8},
+        {"PRTCL DUST CLOUD (10.1 + 8.2 %, its voices on one core: 6)", ENGI_PRTCL, 0, 6},
+        {"SWARM SAW CLOUD (4.6 + 8.9 %, on one core: 6)", ENGI_SWARM, 0, 6},
     };
     /* the FX chain on (voice_over; the device run of 2026-12-13: ev + fx + master + out 41 % of a half in the full
      * load): the profile's clock steps, so audio.c measures the fixed share, and the limit gives way by what it has
      * over 15 %. Without that the 5 PRTCL voices and the chain are over 85 % and the guard sheds */
-    static const row_t CHAIN[] = {
-        {"the chain on, PRTCL DUST CLOUD (12 %: 3 in 39.3 %)", ENGI_PRTCL, 0, 3, 74},
-        {"the chain on, WSHAPE SOFT FOLD (6.7 %: 5)", ENGI_WSHAPE, 0, 5, 74},
+    static const row_t CHAIN[] = {                      /* (62 - 25.7 %: 36.3 for the parts) */
+        {"the chain on, PRTCL DUST CLOUD (10.1 + 8.2 %: 3 in 36.3 %)", ENGI_PRTCL, 0, 3, 74},
+        {"the chain on, WSHAPE SOFT FOLD (4.9 + 7.3 %: 4)", ENGI_WSHAPE, 0, 4, 74},
     };
-    static const row_t CHAIN2[] = {                     /* .. and both cores: the busier one within 68 - 25.7 % */
-        {"the chain on, HRMNC AIR PAD (19.5 %: two a core)", ENGI_HARMON, 1, 4, 74},
-        {"the chain on, WSHAPE SOFT FOLD (6.7 %: four a core, all 8)", ENGI_WSHAPE, 0, 8, 74},
+    static const row_t CHAIN2[] = {                     /* .. and both cores: the busier one within 62 - 25.7 % */
+        {"the chain on, HRMNC AIR PAD (17.7 %: one here with the part's own, two there)", ENGI_HARMON, 1, 3, 74},
+        {"the chain on, WSHAPE SOFT FOLD (7.3 %: four a core, all 8)", ENGI_WSHAPE, 0, 8, 74},
     };
     /* M-Vave-OP1 (2026-12-14): the two hall kernels on the second core (fx.c hall_job), 20 % of a half there before any
-     * part (the unit: 310 us each a half): AIR PAD five, three on this core, two beside the halls (59 and 59 %); six
-     * would be 78 % on one of them, shed */
+     * part (the unit: 310 us each a half): AIR PAD five, three on this core, two beside the halls (57.5 and 55.4 %); six
+     * would be 73.1 % on one of them */
     static const row_t HALL2[] = {
-        {"the halls on the second core (20 %), HRMNC AIR PAD (19.5 %: 3 + 2)", ENGI_HARMON, 1, 5, 0, 200},
+        {"the halls on the second core (20 %), HRMNC AIR PAD (17.7 %: 3 + 2)", ENGI_HARMON, 1, 5, 0, 200},
     };
     uint32_t i;
     setvbuf(stdout, NULL, _IONBF, 0);

@@ -555,6 +555,12 @@ Stimmen; »8 Töne geteilt durch 8« (`ENG_VCOST`) macht daraus 1,2 % je Stimme.
 der FPU-Engines aus dem schlimmsten Halbpuffer stammen, die der Integer-Engines aus Schätzungen: zwei verschiedene
 Grundlagen in einer Tabelle.
 
+> Nachtrag (die Messung je Engine, [unten](#kosten-je-engine-am-gerät-und-das-neue-stimmenmodell-2026-12-14)): Die
+> Erklärung mit dem Pool stimmt nicht. GRAIN kostet am Gerät 4,3 % je Stimme und dazu die festen Kosten des Parts wie
+> jede andere Engine; falsch war die geschätzte Zahl selbst. Die Spalte »gemessen« ist außerdem nicht sauber: Am Gerät
+> hatte die Bremse schon Stimmen abgeworfen (4 200 in fünf Minuten), die Nachbildung zählt die Stimmen ohne Bremse.
+> Deshalb wirkt SWARM dort billiger, als es ist.
+
 **3. Auch mit richtigen Zahlen bliebe es knapp.** Mit GRAIN als Kosten des Parts (17,9 %, solange er klingt) stünde
 das Modell im Mittel bei 55 + 22,7 = 78 %, im oberen Zehntel an seiner Grenze. Die Grenze (83 %) liegt aber nur
 2 Punkte unter der Bremse (85 % in zwei Halbpuffern hintereinander), und die Halbpuffer von CPU0 streuen: Median 78 %,
@@ -585,3 +591,78 @@ verspäteten Halbpuffer (0,9 %). Wege:
 3. Die Kosten messen statt schätzen: je Part aus den Ticks, die `mix_split` schon hat (Grundkosten des Parts und je
    Stimme), so kennt das Modell auch GRAIN, INSERT und EQ; größerer Umbau, am Host nicht mehr deterministisch.
 4. Hinnehmen und nach `audio_late` urteilen.
+
+## Kosten je Engine am Gerät und das neue Stimmenmodell (2026-12-14)
+
+Gemessen mit `build/device-test/engine_cost_runner.py` am installierten `c2145e0`, ohne neue Firmware: Spur 1, alle
+Spuren ohne ARP, Sends und INSERT, je Engine das teuerste POLY-Preset am Host (`ecost.c`, alle Presets mit 4 Tönen).
+Erst ein Ton, dann vier (60 64 67 71), je 7 s gehalten; `prof` 1,2 s nach dem Anschlag zurückgesetzt und 5 s später
+gelesen (rund 1 760 Halbpuffer), die Stufe `p1` des Parts (bei geteilten Stimmen die Ticks beider Kerne). Wie viele
+Stimmen klingen, sagt der Host mit denselben Zeilen (GRAIN und PHYS höchstens 3, ACID einstimmig). DRUM und VDRUM: die
+Schläge von `vdrum_scene` (8 Lanes im Abstand einer 1/16) über die klingenden Lanes. Keine Stimme abgeworfen oder
+übernommen. Auf Spur 1 lief ein EQ-Band (L.SHF +6,5 dB, mit `memr` gelesen: `build/device-test/read_eq.py`); drei
+Zeilen auf Spur 2 ohne EQ wiederholt: 50 bis 59 µs weniger, je Stimme gleich. Ein EQ-Band kostet also 1,9 %, das ist
+unten abgezogen. Ergebnisse: `devtest-results/20261214-engine-cost` und `…-engine-cost-track2`.
+
+Eine Stimme ist die Steigung von einem zu vier Tönen, die eigenen Kosten des Parts das, was ein Ton darüber hinaus
+kostet. Alles im Mittel, in Prozent eines Halbpuffers (2 902 µs):
+
+| Engine (Preset) | 1 Ton µs | 4 Töne µs | Stimmen | Part eigen | je Stimme | bisher je Stimme |
+| --- | --- | --- | --- | --- | --- | --- |
+| ANALOG PWM STR | 301 | 630 | 1 / 4 | 4,7 | 3,8 | 2,2 |
+| ANALOG PWM STR mit INSERT SOFT | 402 | 725 | 1 / 4 | 8,2 | 3,7 | |
+| LOFI ARP 8BIT | 211 | 306 | 1 / 4 | 4,3 | 1,1 | 1,0 |
+| WHEEL FULL ORGAN | 323 | 712 | 1 / 4 | 4,8 | 4,5 | 2,1 |
+| GRAIN CLOUD PAD | 313 | 561 | 1 / 3 | 4,8 | 4,3 | 1,2 |
+| PHYS BOWED METAL | 567 | 1 271 | 1 / 3 | 5,5 | 12,2 | 2,2 |
+| NOISE RAIN | 278 | 537 | 1 / 4 | 4,7 | 3,0 | 2,1 |
+| FM6 BRASS | 333 | 704 | 1 / 4 | 5,3 | 4,3 | 2,2 |
+| ANALOG2 SWEEP PAD | 299 | 630 | 1 / 4 | 4,6 | 3,8 | 2,5 |
+| WSHAPE SWEEP | 407 | 1 040 | 1 / 4 | 4,9 | 7,3 | 6,7 |
+| HRMNC AIR PAD (AUX 30) | 694 | 2 232 | 1 / 4 | 4,4 | 17,7 | 19,5 |
+| HRMNC AIR PAD, AUX 0 | 577 | 1 765 | 1 / 4 | 4,3 | 13,7 | 17,0 |
+| HRMNC AIR PAD, AUX 127 | 436 | 1 199 | 1 / 4 | 4,4 | 8,8 | 10,6 |
+| PRTCL DUST CLOUD | 585 | 1 299 | 1 / 4 | 10,1 | 8,2 | 12,0 |
+| WTABLE WAVE SCAN | 523 | 1 323 | 1 / 4 | 6,9 | 9,2 | 12,0 |
+| SWARM SAW CLOUD | 423 | 1 130 | 1 / 4 | 4,6 | 8,1 | 10,6 |
+| SWARM DRONE | 439 | 1 208 | 1 / 4 | 4,4 | 8,9 | 10,6 |
+| ACID ACID LINE (einstimmig) | 289 | 290 | 1 / 1 | (4,7) | 3,4 | 6,0 |
+| DRUM 808 KIT, Schläge | 654 | | 4,4 Lanes | (4,7) | 3,7 | 1,7 |
+| VDRUM Kit, Schläge | 487 | | 3,4 Lanes | (4,7) | 3,0 | 3,3 |
+
+- Die Integer-Engines sind am Chip nicht billig: PHYS kostet je Stimme das 5,5-fache, GRAIN das 3,6-fache der
+  Schätzung. Die FPU-Engines liegen im Mittel 10 bis 30 % unter dem schlimmsten Halbpuffer, aus dem ihre Werte stammten.
+- Jeder klingende Part kostet selbst 4,3 bis 5,5 %, egal mit welcher Engine (PRTCL 10,1, WTABLE 6,9). Ein stummer
+  Part kostet 1,4 %. Der INSERT kostet 3,5 %, bei einem und bei vier Tönen gleich; ein EQ-Band 1,9 %.
+- SAMPLE ließ sich nicht messen: Das Preset lud nicht, der Part blieb stumm. Der Wert 2,7 % ist aus den Befehlen am
+  Host gegen ANALOG gerechnet.
+- Die Sends sind nicht gemessen; am Host kosten REV, DLY und SHIM zusammen ein Zehntel der eigenen Kosten des Parts.
+
+**Was das Modell jetzt rechnet** (`voice.c`): je klingendem Part seine eigenen Kosten (`PART_PM`, dazu `INS_PM` 3,5 %
+bei einem INSERT, `EQ_BAND_PM` 1,9 % je spielendem EQ-Band) und je Stimme `VOICE_PM`, alles aus der Tabelle oben. Bei
+geteilten Stimmen bleiben die eigenen Kosten auf CPU0. Die Grenze ist 62 % für einen Kern und für den volleren von
+zweien (`VOICE_LIMIT`, `VOICE_CORE2`), mit dem festen Anteil 77 %, also 8 Punkte unter der Bremse. Bei 8 Tönen
+(Host-Test `voice_budget_test`, von Hand nachgerechnet; in Klammern bisher):
+
+| | ein Kern | zwei Kerne | ein Kern mit Kette (41 %) | zwei Kerne mit Kette |
+| --- | --- | --- | --- | --- |
+| HRMNC AIR PAD | 3 (3) | 6 (6) | | 3 (4) |
+| HRMNC GLASS BELL | 4 (3) | 8 (8) | | |
+| HRMNC DRAWBARS | 6 (6) | | | |
+| PRTCL DUST CLOUD | 6 (5) | 6 (5) | 3 (3) | |
+| WTABLE WAVE SCAN | 5 (5) | | | |
+| SWARM SAW CLOUD | 6 (6) | 6 (6) | | |
+| WSHAPE SOFT FOLD | 7 (8) | 8 (8) | 4 (5) | 8 (8) |
+
+Von den Referenz-Renders ändern sich zwei: HRMNC GLASS BELL und SPECTRAL (AUX 0) spielen den Akkord aus 5 Tönen jetzt
+mit 4 statt 3 Stimmen. `union_test`, `budget_test` und `worstcase_test` prüfen nicht die Aufnahme und heben die
+Grenzen deshalb auf. Mit der neuen Tabelle hätte das Modell dort gegriffen: ein PHYS-Akkord neben einem zweiten Part,
+20 ANALOG-Stimmen auf vier Parts (95 %), die schwerste Szene mit vier EQ-Bändern je Part. Ohne Grenze stimmen alle 546
+Wechselfolgen weiter mit 1.4 überein.
+
+**Die Volllast am Host nachgespielt** (`fullload-replay`, fester Anteil 22,7 %, Hall-Kerne 21,4 % wie am Gerät):
+Das neue Modell schätzt die Szene ohne Grenze auf 81 % im Mittel (das Gerät maß 79 %, mit Bremse), es sieht sie also
+jetzt. Mit Grenze schätzt es höchstens 77 %, im Mittel 69 %. Dafür klingen im Mittel 4,9 statt 7,6 Stimmen (SWARM 2,2
+statt 3,6, PRTCL 1,0 statt 1,8, VDRUM 0,8 statt 1,2, GRAIN unverändert 1,0): Das Modell übernimmt in fünf Minuten rund
+1 250 Stimmen mehr selbst, zuerst ausklingende. Am Gerät hat bisher die Bremse rund 4 200 Stimmen abgeworfen, erst nach
+zwei vollen Halbpuffern. Ob `voices_shed` und `audio_late` jetzt fallen, zeigt nur ein Lauf am Gerät.
