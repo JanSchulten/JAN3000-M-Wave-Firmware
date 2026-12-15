@@ -1199,7 +1199,9 @@ static __attribute__((noinline)) void dly_glide(const int32_t *dly_in, int32_t *
 
 /* f (Q16, -65536 .. 65536) of w onto x: nothing at 0 and a plain add at full, the two a feed mostly stands at (a
  * multiply a sample for each of the three feeds cost the unit 80 us of a half buffer, docs/MESSLAUF_1.md) */
-static __attribute__((noinline)) void chain_feed(int32_t *x, const int32_t *w, uint32_t n, int32_t f)
+/* (used: x is always chain_rev, and with every call known the compiler folds it into a constant whose address decides
+ * the loops' addressing: 5 instructions more in them when .bss moved it 96 B, tests/target_budget.txt) */
+static __attribute__((noinline, used)) void chain_feed(int32_t *x, const int32_t *w, uint32_t n, int32_t f)
 {
     uint32_t i;
     if (f == 65536)
