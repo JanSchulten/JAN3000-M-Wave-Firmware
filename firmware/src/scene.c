@@ -40,7 +40,7 @@ static uint8_t scn_bar;                           /* main (ui.c rp_apply, MENU >
  * NEXT BAR is for picks). A row on the scene playing (the same one twice) needs no swap. Not unpacked in time (a pass
  * shorter than the main loop's turn) or the scene leaving too big for the bank: the scene plays its pass again and
  * the row waits. Editing and live recording go on in the scene playing; a pick by hand (SEQ + a key, OCT+ / OCT-, a
- * copy) ends the song there, as does STOP. A GLO > SONG chain and the scene song exclude each other */
+ * copy) ends the song there, as does STOP. A SEQ > PATTERN chain and the scene song exclude each other */
 #define SSG_ROWS 16u
 #define SSG_LOOP 1u
 typedef struct {                                  /* (stored: XTRA_V8) */
@@ -832,7 +832,7 @@ static void ssong_clear(void)                     /* (a new project, one without
     memset(&ssong, 0, sizeof ssong);
     ssp.on = 0;
 }
-/* the song ends where it is (STOP, a pick by hand, a GLO > SONG chain); the scene it had waiting taken back */
+/* the song ends where it is (STOP, a pick by hand, a SEQ > PATTERN chain); the scene it had waiting taken back */
 static void ssong_off(void)
 {
     if (!ssp.on)

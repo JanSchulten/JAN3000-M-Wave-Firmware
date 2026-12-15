@@ -202,9 +202,10 @@
 #                   with no live part, RAMP UP from standing to in time, GLITCH's slices (from the next 1/16, their
 #                   sources, no click); each let go: bit for bit; MAP B (FX + ALGORITHM), its key map apart from MAP A's,
 #                   kept with the settings; screens into build/punch_shots, WAV demos into build/punch_demo.
-# SONG CHAIN (tests/songchain_test.c, M-Vave-OP1): SONG as the OP-Z's pattern chains: REC + A..D types a chain (a new
-#                   one, repeats, sections), LOOP / STOP (+ ADD's KNOB 4, kept with the project), a new chain at the end of
-#                   the loop playing, sections added and cells edited while it plays, a slot not saved silent, STOP.
+# SONG CHAIN (tests/songchain_test.c, M-Vave-OP1): SEQ > PATTERN (was GLO > SONG) as the OP-Z's pattern chains: REC +
+#                   A..D types a chain (a new one, repeats, sections), LOOP / STOP (+ ADD's KNOB 4, kept with the
+#                   project), a new chain at the end of the loop playing, sections added and cells edited while it
+#                   plays, a slot not saved silent, STOP.
 # FX TRACKS (tests/fxtrack_test.c, M-Vave-OP1): two lanes of punch-in effects (fxtrack.c): an effect from its step over its
 #                   TIEs, LEN and two lengths, step for step with a 1/16 track, a REPEAT on its step, mutes, STOP / PLAY;
 #                   recording only armed and playing, early / late presses, TIEs, overdub, a punch inside a take, FX LATCH,
@@ -223,10 +224,11 @@
 #                   back, stopping at the next note and at LEN, chords, undo, TIME elsewhere, the DRUM grid untouched,
 #                   the longer note played), a step's VEL as it plays (96 by default, ACC 127, drum hits) and
 #                   SEQ > AUTOMATION's VEL rows (SHOW / HIDE, KNOB 4, EDIT, undo).
-# DETAIL 1.5.1 (tests/detail_test.c, #199): SEQ > DETAIL (STEP -> DETAIL -> AUTOMATION), KNOB 1..4 the cursor step's
-#                   CHANCE RATCH NUDGE VEL walked with PRESETS (NO NOTE on a REST / empty step), the same values as
-#                   AUTOMATION's rows (gone at their default; EDIT there deletes one), EDIT resets, undo per gesture, the
-#                   DRUM grid's keys picking steps (several held), a chord's ratchet, playback, STEP's marks.
+# DETAIL 1.5.1 (tests/detail_test.c, #199): SEQ > DETAIL (STEP -> DETAIL -> AUTOMATION -> PATTERN), KNOB 1..4 the
+#                   cursor step's CHANCE RATCH NUDGE VEL walked with PRESETS (NO NOTE on a REST / empty step), the
+#                   same values as AUTOMATION's rows (gone at their default; EDIT there deletes one), EDIT resets,
+#                   undo per gesture, the DRUM grid's keys picking steps (several held), a chord's ratchet, playback,
+#                   STEP's marks.
 # MOD (tests/mod_test.c): the modulation matrix: slots that do nothing are bit-identical, every source on each
 #                   kind of destination, clamping, MIDI CC1 / CC11 / aftertouch routing, the cost of 4 active
 #                   slots (at most +5 %), demos in build/mod_demo/.

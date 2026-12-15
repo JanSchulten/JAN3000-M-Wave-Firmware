@@ -112,8 +112,8 @@ static uint8_t kit_key(const track_t *t, uint32_t k)
     kit_ev.n++;
     return kit_notes(t->eng_req)[l];
 }
-/* GLO > SONG (song.grid 3): key k's slot, the white keys A3 B3 C4 D4 (white places 2..5: keys 4 6 7 9 from F) A..D; -1 = a
- * key that plays. A table, not key_place (a loop); the audio ISR's key loop reads SONG_KEYS, the same keys */
+/* SEQ > PATTERN (song.grid 3): key k's slot, the white keys A3 B3 C4 D4 (white places 2..5: keys 4 6 7 9 from F)
+ * A..D; -1 = a key that plays. A table, not key_place (a loop); the audio ISR's key loop reads SONG_KEYS, the same keys */
 #define SONG_KEYS (1u << 4 | 1u << 6 | 1u << 7 | 1u << 9)
 static int32_t song_key(uint32_t k)
 {

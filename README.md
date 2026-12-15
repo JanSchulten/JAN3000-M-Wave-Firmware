@@ -29,8 +29,8 @@ explained. The same manual is in this repository at [`web/manual/manual.html`](w
 ## Features
 
 - **Song / Scene Mode:** 16 scenes per project, switched while playing (at the end of the pattern or at the next
-  bar), copied and cleared on the fly and chained into a scene song; SONG chains the project slots A to D. A KEY
-  track moves the patterns through a chord progression, one per scene.
+  bar), copied and cleared on the fly and chained into a scene song; SEQ > PATTERN chains the project slots A to D.
+  A KEY track moves the patterns through a chord progression, one per scene.
 - **FX Tracks:** two lanes of effects next to the four instrument tracks, as on the OP-Z, each 1 to 64 steps long:
   repeat, reverse, filters, tape stop, freeze, pitch, flanger, phaser, throws and track mutes, step by step.
 - **Multiple engines:** ANALOG2, VDRUM (six drum parts into a resonator), five engines after Mutable Instruments'

@@ -17,6 +17,10 @@ editor, the browser emulator, the offline bounce, USB DISK and the FLUTE / SAX s
   menu if you want one core. As before, a start that follows a failed one, a misread or a fault of the second core
   falls back to one core and turns the option OFF with a message (2ND CORE OFF: BAD START, 2ND CORE MISREAD: OFF).
 - The audio profile in the console (`prof`) and the measurement protocol of docs/MESSLAUF_1.md.
+- **GLO > SONG is now SEQ > PATTERN.** The chains of project slots A to D are SEQ's fourth page (SELECT: STEP,
+  DETAIL, AUTOMATION, PATTERN) and the page is called PATTERN. It works as before: REC and the keys A3 B3 C4 D4
+  type a chain, KNOB 1..4 edit it, PLAY plays it; songs saved with a project and the editor's SONG command are
+  unchanged. GLO keeps the KEY page alone; the scene song stays where it was (SEQ held, SELECT: [SEQ] SONG).
 
 ## What's new in v0.2
 

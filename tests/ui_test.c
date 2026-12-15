@@ -2583,11 +2583,11 @@ static int test_chain(void)
     bad += check("PROJECT load during SONG stops it before loading new timing", !chain.running && !song.playing &&
         trk[0].p[P_SLEN] == 2 && trk[0].step[0].note[0] == 60 && !chain_config.count);
     ui_power_on();
-    fam_next(FAM_GLO);
-    for (k = 0; k < NPAGES && cur_page()->graph != GR_SONG; k++) fam_next(FAM_GLO);
+    fam_next(FAM_SEQ);                                   /* (M-Vave-OP1: SEQ's last page, PATTERN; 1.2: GLO's SONG) */
+    for (k = 0; k < NPAGES && cur_page()->graph != GR_SONG; k++) fam_next(FAM_SEQ);
     press(B_PLAY);
-    bad += check("SONG page (GLO's, 1.2) empty PLAY explains how to start", msg_is("ADD A SECTION") && !transport_req &&
-                 cur_page()->fam == FAM_GLO);
+    bad += check("SEQ > PATTERN (the song of slots; 1.2: GLO > SONG) empty PLAY explains how to start",
+                 msg_is("ADD A SECTION") && !transport_req && cur_page()->fam == FAM_SEQ && !song.seq_mode);
     turn(EN_K3, 1);
     bad += check("SONG PAT knob (K3) on + ADD adds the first section: every track on A, one repeat",
                  chain_config.count == 1 && !memcmp(&chain_config.row[0], &(chain_row_t){{0, 0, 0, 0}, 1}, sizeof(chain_row_t)));
@@ -2849,9 +2849,9 @@ static int test_page_cycles(void)
     ok = 1;
     for (i = 0; i < NPAGES; i++) {                       /* every page in a family its button reaches, and its LED */
         uint32_t f = PAGES[i].fam;
-        ok &= f != FAM_SEQ || PAGES[i].graph == GR_ROLL || PAGES[i].graph == GR_EVENTS;
-        ok &= f != FAM_GLO || PAGES[i].graph == GR_SONG ||   /* (1.2: GLO's only page; M-Vave-OP1: KEY */
-              PAGES[i].graph == GR_KEY;                       /* before it) */
+        ok &= f != FAM_SEQ || PAGES[i].graph == GR_ROLL || PAGES[i].graph == GR_EVENTS ||
+              PAGES[i].graph == GR_SONG;                      /* (M-Vave-OP1: PATTERN, GLO's SONG up to now) */
+        ok &= f != FAM_GLO || PAGES[i].graph == GR_KEY;       /* (M-Vave-OP1: KEY, GLO's only page now) */
         ok &= f != FAM_TRK || PAGES[i].graph == GR_TRK || str_eq(PAGES[i].title, "CLOCK") ||   /* HOME's: MIXER CLOCK */
               PAGES[i].graph == GR_EQ || PAGES[i].graph == GR_DYN;   /* (M-Vave-OP1: and EQ, MASTER) */
         ok &= PAGES[i].graph != GR_TRK || f == FAM_TRK;
@@ -2859,10 +2859,11 @@ static int test_page_cycles(void)
         ok &= FAM_BTN[cur_fam()] == (f == FAM_TRK ? B_HOME : f == FAM_GLO ? B_GLO : f == FAM_SEQ ? B_SEQ :
                                     f == FAM_SAVE ? B_SAVE : FAM_BTN[f]);
     }
-    for (i = 0; i < NPAGES; i++)
-        ok &= !str_eq(PAGES[i].title, "PATTERN") && !str_eq(PAGES[i].title, "CHANCE") && !str_eq(PAGES[i].title, "AUTO LIST");
-    bad += check("1.2: SEQ has STEP and AUTOMATION only; GLO's TAPE, TAPE 2 and SONG, PHRASES SAVE's, MIXER CLOCK EQ "
-                 "HOME's (their LED HOME)", ok);
+    for (i = 0; i < NPAGES; i++)                         /* (the old PATTERN, LEN DIV SWG GATE, gone; the name is the */
+        ok &= !(str_eq(PAGES[i].title, "PATTERN") && PAGES[i].graph != GR_SONG) &&   /* song of slots' since */
+              !str_eq(PAGES[i].title, "CHANCE") && !str_eq(PAGES[i].title, "AUTO LIST");   /* M-Vave-OP1) */
+    bad += check("1.2: SEQ has STEP and AUTOMATION (M-Vave-OP1: and PATTERN, the song of slots); GLO's TAPE, TAPE 2 gone, "
+                 "SONG SEQ's PATTERN, KEY GLO's only page, PHRASES SAVE's, MIXER CLOCK EQ HOME's (their LED HOME)", ok);
     {   /* 1.2: GLOBAL and SYSTEM are gone; their knobs: BPM SWG CLK on HOME > CLOCK, TUNE and ROUT on no page (the MENU's),
          * MIDI SYNC CPU on none (INFO shows the USB state and the CPU) */
         uint32_t k, clock = 0;
@@ -2892,9 +2893,11 @@ static int test_page_cycles(void)
     fam_next(FAM_SEQ); ok &= cur_page()->graph == GR_ROLL;
     fam_next(FAM_ENV); ok &= str_eq(cur_page()->title, "ENV");
     fam_next(FAM_SAVE); ok &= str_eq(cur_page()->title, "PROJECT");
-    fam_next(FAM_GLO); fam_next(FAM_GLO);          /* KEY remembered, then the next: SONG */
-    ok &= str_eq(cur_page()->title, "SONG");
-    go_home(); fam_next(FAM_GLO); ok &= str_eq(cur_page()->title, "SONG");
+    fam_next(FAM_GLO); fam_next(FAM_GLO);          /* KEY remembered, then the next: KEY (M-Vave-OP1: its only one) */
+    ok &= str_eq(cur_page()->title, "KEY");
+    for (i = 0; i < NPAGES && cur_page()->graph != GR_SONG; i++) fam_next(FAM_SEQ);   /* SEQ's PATTERN remembered */
+    go_home(); fam_next(FAM_SEQ); ok &= str_eq(cur_page()->title, "PATTERN") && cur_page()->fam == FAM_SEQ;
+    go_home(); fam_next(FAM_GLO); ok &= str_eq(cur_page()->title, "KEY");
     for (i = 0; i < 256u; i++) {                         /* any remembered index (the old GLOBAL 25, SYSTEM 27, ..) */
         go_home(); ui.fam_last[FAM_GLO] = (uint8_t)i; fam_next(FAM_GLO);
         ok &= str_eq(cur_page()->title, i < NPAGES && PAGES[i].fam == FAM_GLO ? PAGES[i].title : "KEY") &&
@@ -2996,9 +2999,34 @@ static int test_product_ux(void)
     ui_power_on();
     frames(320);                                       /* (taps further apart than a double tap: #83) */
     press(B_GLO); frames(320); ok = cur_page()->fam == FAM_GLO && str_eq(cur_page()->title, "KEY");
-    press(B_GLO); frames(320); ok &= str_eq(cur_page()->title, "SONG") && cur_page()->fam == FAM_GLO && !ui.home;
-    go_title("CLOCK"); press(B_GLO); frames(320); ok &= str_eq(cur_page()->title, "SONG");
-    bad += check("1.2: GLO opens KEY, again SONG; from elsewhere the last (no GLOBAL, no SYSTEM, no MIXER)", ok);
+    press(B_GLO); frames(320); ok &= str_eq(cur_page()->title, "KEY") && cur_page()->fam == FAM_GLO && !ui.home;
+    go_title("CLOCK"); press(B_GLO); frames(320); ok &= str_eq(cur_page()->title, "KEY");
+    bad += check("1.2: GLO opens KEY, SELECT KEY again (M-Vave-OP1: SONG is SEQ > PATTERN); from elsewhere KEY (no "
+                 "GLOBAL, no SYSTEM, no MIXER)", ok);
+    {   /* M-Vave-OP1: SEQ's pages go round STEP DETAIL AUTOMATION PATTERN; PATTERN is GLO's SONG as it was (its keys A..D,
+         * REC types a chain), no step page: no cursor (song.seq_mode 0, ui.c page_entered) */
+        static const char *const SEQ_CYC[5] = {"STEP", "DETAIL", "AUTOMATION", "PATTERN", "STEP"};
+        ui_power_on();
+        frames(320);
+        ok = 1;
+        for (i = 0; i < NELEM(SEQ_CYC); i++) {
+            press(B_SEQ); frames(320);
+            ok &= !ui.home && cur_page()->fam == FAM_SEQ && str_eq(cur_page()->title, SEQ_CYC[i]) &&
+                  song.seq_mode == (i < 3u || i == 4u) && (cur_page()->graph == GR_SONG) == (i == 3u);
+            if (i == 3u) {
+                frame();
+                ok &= song.grid == 3u && song_keys_on();
+                press(B_REC);
+                ok &= ui.song_rec && msg_is("NEW CHAIN: TAP A-D") && !song.rec;
+                frames(400);                      /* (two REC taps apart: not a double tap) */
+                press(B_REC);
+                ok &= !ui.song_rec && msg_is("CHAIN DONE");
+                frames(320);
+            }
+        }
+        bad += check("M-Vave-OP1: SEQ, then SELECT: STEP > DETAIL > AUTOMATION > PATTERN > STEP; PATTERN the song of "
+                     "slots (keys A..D, REC a chain) without the step cursor", ok);
+    }
     go_home(); btn_down(B_SEQ); frames(500);
     ok = ui.layer == LAYER_SEQ && ui.home;
     btn_up(B_SEQ); frame();
@@ -6712,17 +6740,21 @@ static int test_seq_tools(void)
     press(B_SEQ); frames(320);
     ok &= cur_page()->graph == GR_EVENTS && str_eq(cur_page()->title, "AUTOMATION");
     press(B_SEQ); frames(320);
+    ok &= cur_page()->graph == GR_SONG && str_eq(cur_page()->title, "PATTERN");   /* (M-Vave-OP1: GLO's SONG) */
+    press(B_SEQ); frames(320);
     ok &= str_eq(cur_page()->title, "STEP");
     press(B_SEQ); frames(320);
     press(B_SEQ); frames(320);
     ok &= cur_page()->graph == GR_EVENTS;
-    bad += check("1.2: SELECT on STEP: DETAIL (1.5.1), AUTOMATION, then STEP again (three SEQ pages)", ok);
+    bad += check("1.2: SELECT on STEP: DETAIL (1.5.1), AUTOMATION, PATTERN (M-Vave-OP1), then STEP again (four SEQ "
+                 "pages)", ok);
     go_title("ENV"); frame();
     press(B_SEQ); frames(320);
     ok = cur_page()->graph == GR_EVENTS;                /* (the SEQ page shown last) */
     go_home(); frame();
     for (k = 0; k < NPAGES; k++)                        /* a remembered page that is no SEQ page any more: STEP */
-        if (PAGES[k].graph == GR_SONG) ui.fam_last[FAM_SEQ] = (uint8_t)k;
+        if (PAGES[k].graph == GR_PATS) ui.fam_last[FAM_SEQ] = (uint8_t)k;   /* (PHRASES, SEQ's up to 1.1.5; M-Vave-
+                                                         * OP1: SONG is SEQ's again, PATTERN) */
     press(B_SEQ); frames(320);
     ok &= cur_page()->graph == GR_ROLL;
     bad += check("  from elsewhere the SEQ page shown last; one remembered that left SEQ: STEP", ok);

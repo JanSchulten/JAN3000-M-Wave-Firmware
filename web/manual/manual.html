@@ -562,8 +562,8 @@ figcaption { font-size: 14px; line-height: 1.5; color: var(--mute); max-width: 7
       <thead><tr><th>Button</th><th>Pages (SELECT turns)</th><th>Hold</th></tr></thead>
       <tbody>
         <tr><td class="m">HOME</td><td>HOME · MIXER · CLOCK · EQ <span class="d">SELECT goes round</span></td><td><a href="#menu">Menu</a></td></tr>
-        <tr><td class="m">SEQ</td><td>STEP · DETAIL · AUTOMATION</td><td><a href="#scenes">SEQ layer</a>: scenes, tools</td></tr>
-        <tr><td class="m">GLO</td><td>KEY · SONG</td><td><a href="#mx-glo">GLO layer</a>: mute, solo, levels, tap</td></tr>
+        <tr><td class="m">SEQ</td><td>STEP · DETAIL · AUTOMATION · PATTERN</td><td><a href="#scenes">SEQ layer</a>: scenes, tools</td></tr>
+        <tr><td class="m">GLO</td><td>KEY</td><td><a href="#mx-glo">GLO layer</a>: mute, solo, levels, tap</td></tr>
         <tr><td class="m">SAVE</td><td>PROJECT · USER · PRESETS · PHRASES</td><td><a href="#ba-undo">Undo</a></td></tr>
         <tr><td class="m">FX</td><td>MIX · MIX 2 · DRIVE · CHORUS · SHIMMER · DELAY · REVERB · SLICER · FX TRACKS</td><td><a href="#fx-punch">FX layer</a>: punch-ins</td></tr>
         <tr><td class="m">SCL</td><td>SCL · CHORD</td><td><a href="#sd-scale">SCL layer</a>: root by key</td></tr>
@@ -1058,7 +1058,7 @@ figcaption { font-size: 14px; line-height: 1.5; color: var(--mute); max-width: 7
       <div class="fig-scroll"><div data-panel data-shot="key_play" data-hl="GLO A3 F3 C4 G3 K4 PLAY" data-turn="K4" data-num="GLO:1 KEYS:2 K4:3 PLAY:4" data-screen="KEY|BAR:1|ROOT:A|LEN:4|KEY:ON" data-alt="GLO, KEY: roots on the keys, KNOB 4 turns it on"></div></div>
     </figure>
     <ol class="steps">
-      <li><span><kbd>GLO</kbd> (and <kbd>SELECT</kbd> if it opens on SONG): the KEY page with 16 bars. Each shows the chord its root makes in the selected track's scale.</span></li>
+      <li><span><kbd>GLO</kbd>: the KEY page with 16 bars. Each shows the chord its root makes in the selected track's scale.</span></li>
       <li><span>Stopped, play <kbd>A3</kbd>, <kbd>F3</kbd>, <kbd>C4</kbd>, <kbd>G3</kbd> in turn: bars 1 to 4 get their roots and the cursor moves on. Each key counts by its name, whatever the octave.</span></li>
       <li><span><kbd>KNOB 4</kbd> to the right: KEY ON.</span></li>
       <li><span><kbd>PLAY</kbd>: the patterns follow the progression; the bar playing lights up.</span></li>
@@ -1165,12 +1165,12 @@ figcaption { font-size: 14px; line-height: 1.5; color: var(--mute); max-width: 7
   <section class="sub" id="so-type">
     <h3>Typing a chain</h3>
     <figure class="fig">
-      <div class="fig-scroll"><div data-keymap data-labels="A3=A;B3=B;C4=C;D4=D" data-alt="SONG: keys A3 to D4 are slots A to D"></div></div>
-      <figcaption>On GLO &gt; SONG with REC: <kbd>A3</kbd> <kbd>B3</kbd> <kbd>C4</kbd> <kbd>D4</kbd> are the project slots A to D.</figcaption>
+      <div class="fig-scroll"><div data-keymap data-labels="A3=A;B3=B;C4=C;D4=D" data-alt="PATTERN: keys A3 to D4 are slots A to D"></div></div>
+      <figcaption>On SEQ &gt; PATTERN with REC: <kbd>A3</kbd> <kbd>B3</kbd> <kbd>C4</kbd> <kbd>D4</kbd> are the project slots A to D.</figcaption>
     </figure>
     <ol class="steps">
       <li><span>Save patterns into the project slots (see <a href="#sv-projects">Projects</a>). A pattern here is a slot: its sequences and FX tracks, played with the current sounds.</span></li>
-      <li><span><kbd>GLO</kbd>, then <kbd>SELECT</kbd> if KEY appears: the SONG page.</span></li>
+      <li><span><kbd>SEQ</kbd>, then <kbd>SELECT</kbd> until PATTERN appears (after STEP, DETAIL and AUTOMATION): the PATTERN page.</span></li>
       <li><span><kbd>REC</kbd>, then the keys in the order you want, such as A A B. The same key again plays that pattern once more.</span></li>
       <li><span><kbd>REC</kbd> ends the typing, <kbd>PLAY</kbd> plays the chain in a loop.</span></li>
     </ol>
@@ -1898,8 +1898,8 @@ figcaption { font-size: 14px; line-height: 1.5; color: var(--mute); max-width: 7
       <thead><tr><th>Taste</th><th>Seiten (SELECT blättert)</th><th>Halten</th></tr></thead>
       <tbody>
         <tr><td class="m">HOME</td><td>HOME · MIXER · CLOCK · EQ <span class="d">SELECT geht reihum</span></td><td><a href="#de-menue">Menü</a></td></tr>
-        <tr><td class="m">SEQ</td><td>STEP · DETAIL · AUTOMATION</td><td><a href="#de-szenen">SEQ-Ebene</a>: Szenen, Werkzeuge</td></tr>
-        <tr><td class="m">GLO</td><td>KEY · SONG</td><td><a href="#de-mix-glo">GLO-Ebene</a>: Mute, Solo, Pegel, Tap</td></tr>
+        <tr><td class="m">SEQ</td><td>STEP · DETAIL · AUTOMATION · PATTERN</td><td><a href="#de-szenen">SEQ-Ebene</a>: Szenen, Werkzeuge</td></tr>
+        <tr><td class="m">GLO</td><td>KEY</td><td><a href="#de-mix-glo">GLO-Ebene</a>: Mute, Solo, Pegel, Tap</td></tr>
         <tr><td class="m">SAVE</td><td>PROJECT · USER · PRESETS · PHRASES</td><td><a href="#de-gr-undo">Rückgängig</a></td></tr>
         <tr><td class="m">FX</td><td>MIX · MIX 2 · DRIVE · CHORUS · SHIMMER · DELAY · REVERB · SLICER · FX TRACKS</td><td><a href="#de-fx-punch">FX-Ebene</a>: Punch-ins</td></tr>
         <tr><td class="m">SCL</td><td>SCL · CHORD</td><td><a href="#de-kl-skala">SCL-Ebene</a>: Grundton per Taste</td></tr>
@@ -2396,7 +2396,7 @@ figcaption { font-size: 14px; line-height: 1.5; color: var(--mute); max-width: 7
       <div class="fig-scroll"><div data-panel data-shot="key_play" data-hl="GLO A3 F3 C4 G3 K4 PLAY" data-turn="K4" data-num="GLO:1 KEYS:2 K4:3 PLAY:4" data-screen="KEY|BAR:1|ROOT:A|LEN:4|KEY:ON" data-alt="GLO, KEY: Grundtöne auf den Tasten, KNOB 4 schaltet ein"></div></div>
     </figure>
     <ol class="steps">
-      <li><span><kbd>GLO</kbd> (und <kbd>SELECT</kbd>, falls SONG erscheint): die KEY-Seite mit 16 Takten. Jeder zeigt den Akkord, den sein Grundton in der Skala der gewählten Spur ergibt.</span></li>
+      <li><span><kbd>GLO</kbd>: die KEY-Seite mit 16 Takten. Jeder zeigt den Akkord, den sein Grundton in der Skala der gewählten Spur ergibt.</span></li>
       <li><span>Im Stopp nacheinander <kbd>A3</kbd>, <kbd>F3</kbd>, <kbd>C4</kbd>, <kbd>G3</kbd>: Takt 1 bis 4 bekommen ihren Grundton, der Cursor springt weiter. Jede Taste zählt nur als ihr Name, gleich in welcher Oktave.</span></li>
       <li><span><kbd>KNOB 4</kbd> nach rechts: KEY ON.</span></li>
       <li><span><kbd>PLAY</kbd>: Die Patterns folgen der Folge, der laufende Takt leuchtet.</span></li>
@@ -2503,12 +2503,12 @@ figcaption { font-size: 14px; line-height: 1.5; color: var(--mute); max-width: 7
   <section class="sub" id="de-song-tippen">
     <h3>Eine Kette tippen</h3>
     <figure class="fig">
-      <div class="fig-scroll"><div data-keymap data-labels="A3=A;B3=B;C4=C;D4=D" data-alt="SONG: die Tasten A3 bis D4 sind die Slots A bis D"></div></div>
-      <figcaption>Auf GLO &gt; SONG mit REC: <kbd>A3</kbd> <kbd>B3</kbd> <kbd>C4</kbd> <kbd>D4</kbd> sind die Projekt-Slots A bis D.</figcaption>
+      <div class="fig-scroll"><div data-keymap data-labels="A3=A;B3=B;C4=C;D4=D" data-alt="PATTERN: die Tasten A3 bis D4 sind die Slots A bis D"></div></div>
+      <figcaption>Auf SEQ &gt; PATTERN mit REC: <kbd>A3</kbd> <kbd>B3</kbd> <kbd>C4</kbd> <kbd>D4</kbd> sind die Projekt-Slots A bis D.</figcaption>
     </figure>
     <ol class="steps">
       <li><span>Patterns in die Projekt-Slots speichern (siehe <a href="#de-sp-projekte">Projekte</a>). Ein Pattern ist hier ein Slot: seine Sequenzen und FX-Spuren, gespielt mit den aktuellen Sounds.</span></li>
-      <li><span><kbd>GLO</kbd>, dann <kbd>SELECT</kbd>, falls KEY erscheint: die SONG-Seite.</span></li>
+      <li><span><kbd>SEQ</kbd>, dann <kbd>SELECT</kbd>, bis PATTERN erscheint (nach STEP, DETAIL und AUTOMATION): die PATTERN-Seite.</span></li>
       <li><span><kbd>REC</kbd>, dann die Tasten in der gewünschten Folge, etwa A A B. Dieselbe Taste noch einmal spielt das Pattern ein weiteres Mal.</span></li>
       <li><span><kbd>REC</kbd> beendet die Eingabe, <kbd>PLAY</kbd> spielt die Kette im Kreis.</span></li>
     </ol>

@@ -685,9 +685,9 @@ static const page_t PAGES[] = {
     {"VOICE", FAM_EDIT, SC_TRACK, GR_NONE, {P_VOICE, P_GLIDE, P_GLMODE, P_PRIO}, 0},
     {"VOICE 2", FAM_EDIT, SC_TRACK, GR_NONE, {P_ALLOC, P_DETUNE, P_SPRD, 0xFF}, 0},
     /* 1.2 (Discussion #153): a family's pages go round in this order, a tap of its button each (ui.c open_family) */
-    /* M-Vave-OP1: GLO's first page the KEY (key.c): KNOB 1 BAR, 2 ROOT, 3 LEN, 4 ON; a key sets the bar's root */
+    /* M-Vave-OP1: GLO's page the KEY (key.c): KNOB 1 BAR, 2 ROOT, 3 LEN, 4 ON; a key sets the bar's root (its only
+     * one since the chains of project slots moved to SEQ > PATTERN, below) */
     {"KEY", FAM_GLO, SC_GLOBAL, GR_KEY, {0xFF, 0xFF, 0xFF, 0xFF}, &KEY_OPS},
-    {"SONG", FAM_GLO, SC_GLOBAL, GR_SONG, {0xFF, 0xFF, 0xFF, 0xFF}, &SONG_OPS},        /* (1.2; up to 1.1.5 SEQ's) */
     /* SAVE's taps (1.5, #173): USER (SAVE from another page: the quick save, SAVE OCT+ OCT+), PRESETS (the engines and
      * sounds one tap on; up to 1.4.1 the last), PHRASES, PROJECT, TOOLS */
     {"PROJECT", FAM_SAVE, SC_GLOBAL, GR_SLOTS, {G_SLOT, 0xFF, G_LOAD, G_SAVE}, &SLOTS_OPS},   /* M-Vave-OP1: SAVE's first (the keys pick) */
@@ -704,6 +704,11 @@ static const page_t PAGES[] = {
                                                              * (ui.c detail_on, ui_input.c sd_turn) */
     {"AUTOMATION", FAM_SEQ, SC_TRACK, GR_EVENTS, {0xFF, 0xFF, 0xFF, 0xFF}, &EVENTS_OPS},  /* the locks, events, CHANCE and RATCH as a
                                                                              * list, PLAY and CLEAR (ui_events.c) */
+    /* M-Vave-OP1: the song of project slots A..D (ui_pages.c SONG_OPS), SEQ's last page: up to 1.1.5 SEQ's, from 1.2
+     * GLO's SONG, now back under SEQ as PATTERN. Only where it is shown moved: the chain (chain_config), its editor
+     * command (ED_SONG) and its keys, PLAY and REC are the same. After the step pages, so SEQ and its layer (ui_layer.c
+     * page_first) still open on STEP; not a step page (ui.c page_entered: song.seq_mode stays 0) */
+    {"PATTERN", FAM_SEQ, SC_GLOBAL, GR_SONG, {0xFF, 0xFF, 0xFF, 0xFF}, &SONG_OPS},
     /* HOME's pages (1.2): HOME tapped on HOME the MIXER (up to 1.1.5 GLO's; LEVEL PAN REV MUTE), again CLOCK (up to 1.1.5
      * GLO > GLOBAL; its TUNE is MENU > AUDIO's now), again HOME (ui.c home_tap). M-Vave-OP1: EQ and MASTER after CLOCK */
     {"MIXER", FAM_TRK, SC_TRK, GR_TRK, {0, 1, 2, 3}, 0},

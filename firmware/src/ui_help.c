@@ -52,7 +52,7 @@ static const struct { const char *title, *hint; } HELP_PAGE[] = {
     {"DELAY", "[K1]DELAY / CLOUD[SELECT]REVERB"},
     {"CLOUD", "[K1]SIZE[K2]DENSITY[K3]PITCH"},
     {"KEY", "[KEYS]ROOT[REC]RECORD[K4]ON"},
-    {"SONG", "[KEYS]F#3:SEC G#3:SONG[PLAY]RUN"},
+    {"PATTERN", "[KEYS]F#3:SEC G#3:SONG[PLAY]RUN"},   /* (M-Vave-OP1: GLO's SONG up to now) */
     {"USER", "[K1]SLOT[OCT+]SAVE[SELECT]PRESETS"},
     {"PRESETS", "[K2]ENGINE[K3]FAV[K4]LIST"},
     {"PHRASES", "[K1]PHRASE[OCT+]LOAD[SELECT]NEXT"},

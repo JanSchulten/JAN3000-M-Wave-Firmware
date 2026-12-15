@@ -396,7 +396,7 @@ static const page_t *cur_page(void) { return page_over ? page_over : &PAGES[ui.p
  *            in M or S when L is too wide or lacks a glyph, the unit under it, the gauge), the panel a strip: HOME's
  *            scope, ENV's ADSR, LFO's wave, MIXER's four tracks (name, state, meter) small; the
  *            page's title and number in L on the others (their charts cannot be read that small);
- *   LK_LABEL the list and graph pages (PRESETS, USER, PROJECT, PHRASES, SONG, the piano roll and the drum grid,
+ *   LK_LABEL the list and graph pages (PRESETS, USER, PROJECT, PHRASES, PATTERN, the piano roll and the drum grid,
  *            AUTOMATION), HOME with MENU > HOME TRACKS (1.3) and the quick layers' maps: the layout as it
  *            is, the card labels in M;
  *   LK_OFF   LARGE off; the menu (its own LARGE: ui_menu.c), the dialogs and NAME keep their own layout in every case. */
@@ -579,7 +579,9 @@ static void page_entered(void)
         page_ops(pg)->enter();
     if (!ui.home && lock_page_ok(ui.page))
         ui.plk_src = (uint8_t)(ui.page + 1u);
-    song.seq_mode = !ui.home && pg->fam == FAM_SEQ;
+    song.seq_mode = !ui.home && pg->fam == FAM_SEQ && !(page_ops(pg)->flags & PG_CHAIN_KEYS);   /* (M-Vave-OP1: SEQ >
+                                                  * PATTERN, the song of slots, has no step cursor: the footer's step
+                                                  * markers show the playhead there, as on GLO > SONG before) */
     ui.entry_open = 0;
     ui.hot_t = 0;                                /* clear the previous page's emphasis */
     ui.act = 0u;     /* the save screen is ready for OCT+ */
@@ -646,8 +648,9 @@ static int detail_on(void)
 {
     return !ui.home && !ui.menu && !ui.confirm && cur_page()->scope == SC_STEP && str_eq(cur_page()->title, "DETAIL");
 }
-/* GLO > SONG (1.2): the white keys A B C D (A3 B3 C4 D4, white places 2..5: seq.c song_key) set the selected cell's slot;
- * they do not sound there, the other keys play as anywhere (seq.c keyboard_block: song.grid 3) */
+/* SEQ > PATTERN (1.2 up to now: GLO > SONG): the white keys A B C D (A3 B3 C4 D4, white places 2..5: seq.c song_key)
+ * set the selected cell's slot; they do not sound there, the other keys play as anywhere (seq.c keyboard_block:
+ * song.grid 3) */
 static int song_keys_on(void)
 {
     return !ui.home && !ui.menu && !ui.confirm && !ui.layer && (page_ops(cur_page())->flags & PG_CHAIN_KEYS);   /* (SONG) */

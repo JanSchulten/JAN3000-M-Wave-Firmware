@@ -2,7 +2,7 @@
  * Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments */
 /* 1.5.1, Discussion #199: SEQ > DETAIL, the step page between STEP and AUTOMATION, on the real sequencer and UI
  * sources (with the stubs of tests/ui_test.c):
- *   the page   SEQ goes STEP -> DETAIL -> AUTOMATION -> STEP; the cursor is STEP's
+ *   the page   SEQ goes STEP -> DETAIL -> AUTOMATION -> PATTERN -> STEP; the cursor is STEP's
  *   knobs      KNOB 1 CHANCE, 2 RATCH, 3 NUDGE, 4 VEL of the cursor step, PRESETS walks the cursor (KNOB 1 does not),
  *              nothing else of the step changes; a REST / an empty step takes none (NO NOTE), a TIE its CHANCE only
  *   AUTOMATION the same fields: a value set here is its row there, back at its default the row is gone; EDIT there
@@ -105,17 +105,19 @@ static int page_cycle(void)
           song.seq_mode;
     press(B_SEQ); frames(320);
     ok &= cur_page()->graph == GR_EVENTS && !detail_on();
+    press(B_SEQ); frames(320);                    /* (M-Vave-OP1: the song of slots, GLO > SONG up to now) */
+    ok &= str_eq(cur_page()->title, "PATTERN") && !detail_on() && !song.seq_mode;
     press(B_SEQ); frames(320);
     ok &= str_eq(cur_page()->title, "STEP") && !detail_on();
-    bad += check("SEQ: STEP -> DETAIL (the same cursor) -> AUTOMATION -> STEP", ok);
+    bad += check("SEQ: STEP -> DETAIL (the same cursor) -> AUTOMATION -> PATTERN -> STEP", ok);
     go_detail();
     {
         char ti[20];
         page_title(ti);
-        ok = str_eq(ti, "DETAIL 2/3");
+        ok = str_eq(ti, "DETAIL 2/4");                /* (M-Vave-OP1: PATTERN the fourth) */
     }
     ok &= help_page() && str_eq(help_page(), "[PRESETS]STEP[K1]CHANCE[K2]RATCH");
-    bad += check("  its footer title DETAIL 2/3 (not the scale), its HELP hint", ok);
+    bad += check("  its footer title DETAIL 2/4 (not the scale), its HELP hint", ok);
     return bad;
 }
 

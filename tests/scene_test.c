@@ -1055,12 +1055,12 @@ static void test_key(void)
     scene_setup();
     key_set(AM_F_C_G, 4);
     page_title(ti);
-    ok = key_own && key_is(AM_F_C_G, 4, 1) && str_eq(ti, "KEY S1 1/2");
+    ok = key_own && key_is(AM_F_C_G, 4, 1) && str_eq(ti, "KEY S1");   /* (M-Vave-OP1: GLO's only page, no "1/2") */
     seq_pick(1);
     go_page(GR_KEY);
     frame();
     page_title(ti);
-    ok &= scn.cur == 1u && key_is(AM_F_C_G, 4, 1) && !key_own && str_eq(ti, "KEY S2 1/2");
+    ok &= scn.cur == 1u && key_is(AM_F_C_G, 4, 1) && !key_own && str_eq(ti, "KEY S2");
     ck("KEY: scene 1's set on GLO > KEY (KEY S1) is its own; an empty scene 2 takes it (KEY S2, not its own yet)", ok);
     key_set(D_G, 2);
     ok = key_own && key_is(D_G, 2, 1);
