@@ -266,6 +266,11 @@
 #                   keyboard (YIN), 0.75 s at a root, the aliases, GRAIN SRC 0;
 #                   1.2's PIANO HD user-slot file (gen_samples.py --user-slot: build/piano_hd/PIANO_HD), as old users may
 #                   have installed it: valid in USR1 and bit for bit as SET 0.
+# SAMPLE BITS (tests/sample_bits_test.c, M-Vave-OP1): SAMPLE's BITS (E2), which no preset sets (the golden renders never
+#                   reach it), at every value 0..127 x DRV x CUT on PIANO, each render from boot state: a hash a step of
+#                   the rounding against the code before (tests/sample_bits_golden.txt), a step's values alike, every step
+#                   apart from BITS 0; again under UBSan (the UBSan stage), where the rounding's old left shift of a
+#                   negative sample stopped it.
 # INPUT (tests/input_test.c): the key / button debounce of hal/fm1_input.h against the TIMER5 scan and bouncing
 #                   contacts: a press within 2 scans (<= 2.3 ms), one note per bouncy press, no early or hanging
 #                   release, stray samples ignored, fast repeats, the encoders' detents; the LED scan: lit LEDs every
@@ -707,6 +712,11 @@ if [ -f build/gen/felucca_tables.h ]; then
         run "UBSan over the render path: the second core (every check on)" "$OUT/dualcore_ubsan"
         $UB_CC -o "$OUT/dac_bounds_ubsan" tests/dac_bounds_test.c -lm
         run "UBSan over the render path: the DAC bounds, the master at +-2^20 (every check on)" "$OUT/dac_bounds_ubsan"
+        if grep -q '^    {"PIANO", 0, 5},' build/gen/felucca_samples.h; then   # (SAMPLE's preset 0 with its zones)
+            $UB_CC -o "$OUT/sample_bits_ubsan" tests/sample_bits_test.c -lm
+            run "UBSan over the render path: SAMPLE's BITS at every value, which no preset reaches (every check on)" \
+                "$OUT/sample_bits_ubsan" tests/sample_bits_golden.txt
+        fi
     fi
     if [ "${TSAN:-1}" != 0 ]; then              # the same under ThreadSanitizer (7.7 min measured, 4 cores): shared
         # state between the parts. Part of the suite since the audio plan's 1.7; TSAN=0 leaves it out
@@ -795,6 +805,9 @@ if [ -f build/gen/felucca_tables.h ]; then
         $CC -O2 $HW -Ibuild/gen -Ifirmware/src -o "$OUT/sample_test" tests/sample_test.c -lm
         run "SAMPLE: PIANO (5 zones as 1.1.5: splits, pitch, length, GRAIN), a PIANO HD slot" "$OUT/sample_test" \
             build/piano_hd/PIANO_HD build/sample_demo
+        $CC -O2 $HW -Ibuild/gen -Ifirmware/src -o "$OUT/sample_bits_test" tests/sample_bits_test.c -lm
+        run "SAMPLE's BITS at every value x DRV x CUT (no preset reaches it): as the code before, a step's values alike" \
+            "$OUT/sample_bits_test" tests/sample_bits_golden.txt
     else
         echo "== skip SAMPLE's PIANO (no CC0 library: assets/samples-cc0, tools/fetch_cc0.py)"
     fi

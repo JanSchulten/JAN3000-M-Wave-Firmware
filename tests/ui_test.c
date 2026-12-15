@@ -1243,7 +1243,7 @@ static int test_grid(void)
     ok = !(leds >> key_at(0, 4) & 1u);
     t->seq_idx = 6;
     leds = grid_leds();
-    ok &= (leds >> key_at(0, 6) & 1u) && !(leds >> key_at(0, 4) & 1u) == 0u;
+    ok &= (leds >> key_at(0, 6) & 1u) && (leds >> key_at(0, 4) & 1u) != 0u;
     song.playing = 0;
     bad += check("LEDs: the step playing inverted (a hit goes dark, an empty step lights)", ok);
     tap_key(key_at(0, 4));
