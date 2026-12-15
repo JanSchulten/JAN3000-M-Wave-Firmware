@@ -188,7 +188,7 @@ at 1..3 and hides 6 5 8: what it sets still plays the right kit, and the device 
 
 | cmd | Request args | Reply args |
 | --- | --- | --- |
-| 1 INFO | — | version string, NENGINES, P_COUNT, G_COUNT, NSTEP, P_E0, then NENGINES engine-name strings, then (v3) NTRK (4), then (v6) CHAIN_ROWS (16), then the tagged blocks `55 01 uiCaps`, `4D 01 64 01`, `42 01 3`, `46 01 nfactory nbank`, `53 01 3`, (1.0.3) `50 01 3` and (1.0.4) `4E 01 count` (MENU settings; 12, 1.1: 15, 1.2: 17, 1.1.5: 18, 1.2: 23, 1.3: 24, 1.5: 25, M-Vave-OP1: 26 SYNC OUT, 27 SCENE CHANGE, 33 CLOCK OUT CC OUT T1..T4 OUT: ids 27..32, 34 2ND CORE: id 33, ON / OFF (0 ON, the default), from the next power-on) and (1.0.5) `52 01 4` (ratchet) and (1.1) `4C 01 1` (parameter locks) and (1.2) `41 01 00 01` (128 motion records: two 7-bit bytes, LSB first; `4D 01 64 01` keeps saying 64) and `54 01 16` (a step's nudge, 1/16 of a step) and `57 01 4` (song sections: a slot per track, SONG ops 4..7) and (1.4.1) `56 01 32` (FM6's voice bank: cmds 74..77, SLOT 9..40) and (1.5) `43 01 16` (MIDI LEARN's map: cmds 78, 79) and (M-Vave-OP1) `58 01 lo hi` (the steps a track: 128, two 7-bit bytes, LSB first; the NSTEP byte says 64, so an editor of before works on the first 64) (below); older firmware ends earlier |
+| 1 INFO | — | version string, NENGINES, P_COUNT, G_COUNT, NSTEP, P_E0, then NENGINES engine-name strings, then (v3) NTRK (4), then (v6) CHAIN_ROWS (16), then the tagged blocks `55 01 uiCaps`, `4D 01 64 01`, `42 01 3`, `46 01 nfactory nbank`, `53 01 3`, (1.0.3) `50 01 3` and (1.0.4) `4E 01 count` (MENU settings; 12, 1.1: 15, 1.2: 17, 1.1.5: 18, 1.2: 23, 1.3: 24, 1.5: 25, M-Vave-OP1: 26 SYNC OUT, 27 SCENE CHANGE, 33 CLOCK OUT CC OUT T1..T4 OUT: ids 27..32, 34 2ND CORE: id 33, ON / OFF (0 ON, the default), from the next power-on) and (1.0.5) `52 01 4` (ratchet) and (1.1) `4C 01 1` (parameter locks) and (1.2) `41 01 00 01` (128 motion records: two 7-bit bytes, LSB first; `4D 01 64 01` keeps saying 64) and `54 01 16` (a step's nudge, 1/16 of a step) and `57 01 4` (song sections: a slot per track, SONG ops 4..7) and (1.4.1) `56 01 32` (FM6's voice bank: cmds 74..77, SLOT 9..40) and (1.5) `43 01 16` (MIDI LEARN's map: cmds 78, 79) and (M-Vave-OP1) `58 01 lo hi` (the steps a track: 128, two 7-bit bytes, LSB first; the NSTEP byte says 64, so an editor of before works on the first 64) and `59 01 3` (whole .FM1 files: cmds 80, 81) (below); older firmware ends earlier |
 | 2 GET | scope, id | scope, id, v14 |
 | 3 SET | scope, id, v14 | scope, id, v14 (the value after clamping). Setting global `G_ENGSEL` (id from DESC label "ENG") changes the engine: its defaults, then its first preset (as on the device) |
 | 4 DUMP | — | engine, preset, then P_COUNT × v14 (the selected track), then G_COUNT × v14 (globals) |
@@ -989,6 +989,55 @@ rc 0 = applied and saved; 1 = invalid arguments; 2 = unsupported feature;
 by the same persistence path as the panel. These changes never stop playback.
 Unchanged writes do not erase flash. Replies echo preference ids/values and
 favorite ranges so the editor rejects replies to a different request.
+
+## Whole .FM1 files (80, 81; M-Vave-OP1, INFO `59 01 caps`)
+
+INFO ends with `59 01 caps`: bit 0 = `FM1_GET` (80), bit 1 = `FM1_PUT` (81); this firmware sends 3. Firmware without
+the block has neither. The full backup above carries a project slot's project alone: put back that way it has lost
+what M-Vave-OP1 keeps beside it (its extras: the FX TRACKS, KEY, the steps 65..128, the scene song ..; its scenes),
+because both name their project by its id, the CRC-32 of its payload as written. These two commands move the whole of
+it, as the files of MENU > SYSTEM > USB DISK (`firmware/src/usbdisk.c`, `fm1x.c`: FM1X). Requests name files, slots and
+parts, never flash addresses. `web/library/device.js` is the page's side; `tests/fm1x_test.c` and
+`web/library/device_test.mjs` test both against each other.
+
+**FM1_GET (80).** The files: 0 `CURRENT.FM1` (the music as it is now), 1..4 `PROJ_A.FM1` .. `PROJ_D.FM1`.
+
+| Request | Reply |
+| --- | --- |
+| `0` (list) | `0, rc`, then five sizes (u32 as the backup's: five 7-bit bytes, LSB first; 0: no such file). The device stops the transport, writes the music into its autosave if it changed (as USB DISK does) and makes the files' headers and tables from the flash as it is |
+| `1, file, offset u32, count lo, count hi` (count 1..256) | `1, file, rc, offset u32, count lo, count hi`, then the bytes as pack7 (the backup's). Byte for byte the file the drive shows |
+
+Read a file's header (64 bytes) and its table (16 bytes an entry) first; an entry the files share (the settings, the
+sample, FM6's bank: the same flash offset, length and CRC) need be read once. Check each entry's CRC: if it differs
+the device changed, so list again.
+
+**FM1_PUT (81).** A slot's parts, one after the other, each begun, sent and committed: part 0 PROJ first, then 1 XTRA
+and 2 SCNS. What is sent is a storage object's payload: in a .FM1 file an entry is the flash from its sector's start,
+the commit record at 0 (`magic, type u16, copy u16, seq, len, crc`), the payload from byte 256, `len` bytes.
+
+| Request | Reply |
+| --- | --- |
+| `0, slot 0..3, part, size u32, crc u32` (begin) | `0, rc` |
+| `1, offset u32, pack7` (at most 256 bytes; the offsets follow each other; SCNS: whole pages of 256, the last one what is left) | `1, rc` |
+| `2` (commit) | `2, rc` |
+| `3` (abort) | `3, rc` |
+
+- **PROJ**: a project as the backup's `PUT` takes one (3840 bytes; 3648, 3584 or 3388 become today's format), or size 0:
+  the slot is emptied. Checked and written at the commit. The device remembers the CRC it was sent with (the id its
+  extras and scenes name) and the id of the project as it stored it.
+- **XTRA** and **SCNS**: only after this slot's PROJ in the same USB session (else rc 5). Their payload names the
+  project at byte 8 (u32): it has to be the one just sent (else rc 2); the device writes them under the project's id
+  there, as a rename does. Size 0: the slot has no extras / no scenes of this project. Send size 0 for a part the
+  file does not have or that names another project, so nothing of the project that was there before stays.
+- PROJ and XTRA wait in the backup's staging RAM until their commit (a backup `PUT` or `LIST` in between ends the part,
+  rc 5; a begin here ends a backup's). The scenes go page by page into the copy that is not the set's newest, their
+  commit record at the commit: a transfer that stops anywhere leaves the scenes that were there in charge.
+- A part is closed by 15 s without a request and by a USB reset (rc 5). Every write stops the transport first.
+
+rc as the backup's: 0 ok, 1 arguments, 2 the bytes do not hold (CRC, length, content, another project's), 3 it plays
+and did not stop, 4 flash, 5 stale (no list, the flash written since the list, a USB reset, the time, no PROJ first).
+The settings, the sample and FM6's bank a .FM1 file also holds are the device's, not the project's: `FM1_PUT` does not
+write them (the backup's `PUT` and the sample commands do).
 
 ## MENU settings (72, 73; 1.0.4)
 

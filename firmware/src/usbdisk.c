@@ -18,102 +18,20 @@
 #ifndef DISK_FLASH
 #define DISK_FLASH(off) fm1_xip_ptr(off)        /* host tests: their NOR image */
 #endif
-#define FM1X_VER 1u
-#define FM1X_NENT 6u
-typedef struct {
-    uint8_t magic[4];                           /* "FM1X" */
-    uint16_t ver, n;                            /* FM1X_VER; the entries */
-    uint32_t size;                              /* the whole file */
-    uint8_t slot, rsv0[3];                      /* 0..3 project A..D; 4 the music as it is now (the autosave) */
-    char fw[16];                                /* FELUCCA_VERSION */
-    char name[16];                              /* the project's name, 0-padded ("" none) */
-    uint32_t tcrc;                              /* CRC-32 of the entries that follow */
-    uint8_t rsv[12];
-} fm1x_hdr_t;
-typedef struct {
-    uint8_t tag[4];                             /* PROJ XTRA SCNS SETS SMP1 FMVB */
-    uint32_t off, len, crc;                     /* the flash extent [off, off + len) and its CRC-32; its bytes follow the
-                                                 * table in the entries' order, each padded to 4 */
-} fm1x_ent_t;
-_Static_assert(sizeof(fm1x_hdr_t) == 64u && sizeof(fm1x_ent_t) == 16u, "FM1X layout");
-#define DISK_NF 5u                              /* CURRENT + A..D */
-static struct {
-    fm1x_hdr_t h[DISK_NF];
-    fm1x_ent_t e[DISK_NF][FM1X_NENT];
-    char readme[640];
-    uint8_t made;                               /* the disk is made: usb.c may show it */
-} dsk __attribute__((section(".pool")));
+#include "fm1x.c"                               /* the FM1X file: its header and entries (the editor's FM1_GET reads the
+                                                 * same files over MIDI: editor_fm1.c) */
+#define DISK_NF FM1X_NF                         /* CURRENT + A..D */
 
 #ifndef USBDISK_SCREEN_ONLY                     /* (tests/vdisk_screen_test.c: the screen alone, on the UI harness) */
-static void dsk_ent(fm1x_hdr_t *h, fm1x_ent_t *e, const char *tag, uint32_t off, uint32_t len)
-{
-    fm1x_ent_t *x = &e[h->n];
-    if (!len || h->n >= FM1X_NENT)
-        return;
-    memcpy(x->tag, tag, 4);
-    x->off = off;
-    x->len = len;
-    x->crc = st_crc32(DISK_FLASH(off), len);
-    h->n++;
-}
-/* a storage object's current copy as an extent: its sector's start, the record and its payload; 0 none */
-static uint32_t dsk_obj(uint32_t obj, uint32_t *off)
-{
-    st_hdr_t h;
-    int c = st_current(obj, &h);
-    if (c < 0)
-        return 0;
-    *off = st_sector(obj, (uint32_t)c);
-    return ST_PAYLOAD_OFF + h.len;
-}
-static uint32_t dsk_scenes(uint32_t s, uint32_t *off)   /* scene set s's newest whole copy (opstore.c) */
-{
-    st_hdr_t h;
-    uint32_t seq;
-    int c = scb_newest(s, &h, &seq);
-    if (c < 0)
-        return 0;
-    *off = SCB_BASE(s, (uint32_t)c);
-    return ST_PAYLOAD_OFF + h.len;
-}
 /* file k (0 CURRENT, 1..4 slot A..D) into vd: its header, its entries, their bytes */
 static void dsk_file(uint32_t k, const char *fname, const char *pname)
 {
     static const uint8_t pad[4];
     fm1x_hdr_t *h = &dsk.h[k];
     fm1x_ent_t *e = dsk.e[k];
-    uint32_t off = 0, len, i, size;
-    memset(h, 0, sizeof *h);
-    memcpy(h->magic, "FM1X", 4);
-    h->ver = FM1X_VER;
-    h->slot = (uint8_t)(k ? k - 1u : 4u);
-    str_cpy(h->fw, FELUCCA_VERSION, sizeof h->fw);
-    str_cpy(h->name, pname, sizeof h->name);
-    len = dsk_obj(k ? OBJ_PROJECT0 + k - 1u : OBJ_AUTOSAVE, &off);
-    if (!len)
+    uint32_t i;
+    if (!dsk_head(k, pname))
         return;                                 /* (no project: no file) */
-    dsk_ent(h, e, "PROJ", off, len);
-    len = dsk_obj(k ? OBJ_XPROJ0 + k - 1u : OBJ_XAUTO, &off);
-    dsk_ent(h, e, "XTRA", off, len);
-    len = dsk_scenes(k ? k - 1u : 4u, &off);
-    dsk_ent(h, e, "SCNS", off, len);
-    len = dsk_obj(OBJ_SETTINGS, &off);
-    dsk_ent(h, e, "SETS", off, len);
-    {                                           /* USR1, as the editor's backup takes it (editor_backup.c id 32) */
-        const smp_user_hdr_t *sh = (const smp_user_hdr_t *)smp_user_xip(0);
-        if (usr_nz[0] && sh->magic == SMP_USER_MAGIC && sh->data_len <= SMP_USER_SIZE - SMP_USER_DATA)
-            dsk_ent(h, e, "SMP1", SMP_USER_BASE, SMP_USER_DATA + sh->data_len);
-    }
-    {
-        st_hdr_t vh;
-        if (fvb_valid(FVB_HOME, 0, &vh) == 0)
-            dsk_ent(h, e, "FMVB", FVB_HOME, FVB_INFO + FVB_LEN);
-    }
-    size = sizeof *h + h->n * (uint32_t)sizeof *e;
-    for (i = 0; i < h->n; i++)
-        size += (e[i].len + 3u) & ~3u;
-    h->size = size;
-    h->tcrc = st_crc32(e, h->n * (uint32_t)sizeof *e);
     if (vd_begin(fname))
         return;
     vd_add(h, sizeof *h);
