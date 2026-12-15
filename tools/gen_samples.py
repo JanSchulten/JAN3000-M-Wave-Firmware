@@ -245,7 +245,8 @@ class Builder:
             k = self.kinds.get(name, "wave")
             a, d, s_, r = ENV[k]
             loop = 0 if k == "kit" else 1
-            pat = ", PAT(12)" if k == "kit" else ""     # a kit: engines.c PATTERNS[11] BEAT
+            pat = ", PAT(12)" if k == "kit" else ", PAT(0)"   # a kit: engines.c PATTERNS[11] BEAT; else none (0),
+                                                               # spelled out so no field is left to the compiler
             si = self.alias.get(i, i)                   # an alias: the original's preset (hidden by its name)
             L.append(f'    {{"{name}", {{{si}, 0, 0, {loop}, 127, 0, 0, 0}}, {{{a}, {d}, {s_}, {r}}}, 0, 0{pat}}},')
         L.append("};")

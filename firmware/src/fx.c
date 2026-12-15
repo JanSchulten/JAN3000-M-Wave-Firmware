@@ -1,36 +1,43 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments */
-/* Effects: per track the DRIVE (the INSERT of 1.5), then sends into four shared buses, one serial chain (M-Vave-OP1):
- * CHORUS -> SHIMMER -> DELAY -> REVERB. Each stage takes the tracks' sends to it and what every stage before it gives
- * (chain_feed, chain_reverb); every stage's wet goes to the mix as well. MIX 2's levels (params.c fx_lvl; the DELAY's
- * is its MIX, G_DMIX) scale a stage's input, so a stage turned down rings out as a send would and passes nothing on.
+/* Effects: per track the DRIVE (the INSERT of 1.5), then sends into four shared buses (M-Vave-OP1): CHORUS, SHIMMER,
+ * DELAY and REVERB, side by side. Each takes the tracks' sends to it alone, and its wet goes to the mix; the REVERB
+ * takes as much of the other three's wet as MIX 2 says as well (params.c fx_lvl: CHR SHR DEL its feeds, REV the level of
+ * its whole input; chain_reverb). Until the device runs of 2026-12-14 the four were one serial chain, and a CHORUS send
+ * alone woke the SHIMMER, the DELAY and the REVERB: 27 % of a half buffer where its own is 5 % (docs/MESSLAUF_1.md).
  * Mono buses (the CHORUS, HALL, SHIMMER and the CLOUD add a side), stereo dry mix. */
 #define DLY_LEN 65536u           /* 1.49 s: 1/4 fits from 41 BPM, 1/4D from 61, 1/2 from 81 */
 /* M-Vave-OP1: the delay bus is FX1, of a TYPE (fx1.c): DELAY, or CLOUD (granular, in the delay's line). Its settings:
- * the main loop's (FX1 and CLOUD pages), kept with the project's extras (opstore.c); bytes the ISR reads a block at a time */
+ * the main loop's (FX1 and CLOUD pages), kept with the project's extras (opstore.c); bytes the ISR reads a block at a
+ * time: a knob writes one (a block with the step before is the same sound), a project all eight in one piece (opstore.c
+ * xtra_fx1) */
 enum { FX1_DELAY, FX1_CLOUD, FX1_NTYPE };
-static volatile struct {
+typedef struct {
     uint8_t type;                        /* FX1_* */
     uint8_t size, dens, spread;          /* CLOUD: the grains' length, rate and spread, 0..100 */
     int8_t pitch;                        /* .. their pitch, -24..+24 semitones */
     uint8_t rnd, fdbk, mix;              /* .. RAND (detune, reversed), FDBK, MIX, 0..100 */
-} fx1s = {FX1_DELAY, 50, 50, 30, 0, 10, 0, 80};
-/* M-Vave-OP1: the chorus bus's TYPE and FDBK (the CHORUS page; kept with the project's extras, opstore.c; the ISR reads
- * them a block at a time). TYPE CHORUS with FDBK 0 is Felucca's chorus bit for bit */
+} fx1s_t;
+static volatile fx1s_t fx1s = {FX1_DELAY, 50, 50, 30, 0, 10, 0, 80};
+/* M-Vave-OP1: the chorus bus's TYPE and FDBK (the CHORUS page; kept with the project's extras, opstore.c: both in one
+ * piece; the ISR reads them a block at a time). TYPE CHORUS with FDBK 0 is Felucca's chorus bit for bit */
 enum { CHO_CHORUS, CHO_FLANGER, CHO_VIBRATO, CHO_NTYPE };
-static volatile struct {
+typedef struct {
     uint8_t type;                        /* CHO_* */
     uint8_t fdbk;                        /* 0..100 */
-} chos;
+} chos_t;
+static volatile chos_t chos;
 static int32_t cho_wet[CTL], cho_sd[CTL], shim_wet[CTL], chain_rev[CTL];
-static uint8_t cho_on;                   /* the CHORUS gave something this block (cho_bus): it feeds the stages after it */
-/* MIX 2's level of stage k (0 CHORUS, 1 SHIMMER, 3 REVERB; params.c fx_lvl), Q15 */
+static uint8_t cho_on;                   /* the CHORUS gave something this block (cho_bus) */
+static uint8_t shim_live, shim_quiet;    /* the SHIMMER bus is live (shimmer_bus; its quiet blocks since: its sleep) */
+/* MIX 2's value k (params.c fx_lvl: 0 CHORUS, 1 SHIMMER, 2 DELAY into the REVERB, 3 the REVERB's level), Q15 */
 static inline int32_t chain_g(uint32_t k) { return fx_lvl[k & 3u] >= 127 ? 32768 : fx_lvl[k & 3u] <= 0 ? 0 : fx_lvl[k & 3u] * 258; }
 #define CHO_LEN 2048u
 static int16_t dly_buf[DLY_LEN] __attribute__((section(".pool")));
 static int16_t cho_buf[CHO_LEN] __attribute__((section(".pool")));
-static const uint16_t REV_COMB[4] = {1116, 1188, 1277, 1356};
-static const uint16_t REV_AP[2] = {556, 441};
+static const uint16_t REV_LEN[6] = {1116, 1188, 1277, 1356, 556, 441};   /* the 4 combs' lengths, the 2 allpasses' */
+#define REV_COMB REV_LEN
+#define REV_AP (REV_LEN + 4)
 static int16_t rev_comb[1116 + 1188 + 1277 + 1356] __attribute__((section(".pool")));
 static union {                          /* ROOM's allpasses; SPRING's allpass chain (int32: no clamps) */
     int16_t ap[556 + 441];
@@ -40,7 +47,7 @@ static union {                          /* ROOM's allpasses; SPRING's allpass ch
 static struct {
     uint32_t dly_w, cho_w, cho_ph;
     int32_t dly_lp;
-    uint16_t comb_i[4], ap_i[2];
+    uint16_t rev_i[6];                   /* the combs' indices, the allpasses' (REV_LEN's order) */
     int32_t comb_lp[4];
     uint8_t rtype;                       /* the reverb model running (G_RTYPE: 0 ROOM, 1 SPRING, 2 HALL; 3, the retired
                                           * SHIMMER, runs as 2) */
@@ -50,7 +57,98 @@ static struct {
     uint32_t sp_ph;                      /* .. the output tap's wobble */
     uint32_t dl_cur, dl_new;             /* M-Vave-OP1: the delay's tap (0: none yet), the one fading in (dly_glide) */
     int32_t dxf;                         /* .. samples of that fade still to go (0: none) */
+    int32_t cd, dmix;                    /* M-Vave-OP1: the chorus's depth (samples) and the delay's MIX (Q15) gliding,
+                                          * << GL_SH (mixg_t below: the same ramp); cd_set, dm_set 0: snapped first */
+    uint8_t cd_set, dm_set;
 } fx;
+/* M-Vave-OP1 (the audio plan, Phase 2.5): the buses and the master sleep while they have nothing to do. A stage sleeps
+ * only when its input block is all 0 (a scan of the 32 words: a host test feeds a stage its own buffer, so no flag from
+ * mix_block is trusted) and its state is proven empty, so that its output is the zeros its loop would have written and
+ * its state after the block is what the loop would have left: the lines' indices and the LFOs' phases move on, nothing
+ * else changes. The proofs: the CHORUS's and the DELAY's lines are empty once a whole line's length of zeros has been
+ * written into them (cho_nz, dly_nz: samples that may still hold sound, set to the line's length by a block that read or
+ * wrote anything but 0 and counted down by the quiet ones; a low-pass is at rest at 0 only, its remainder may stay); the
+ * REVERB's (any model) once its state words have been at rest for 256 blocks and a scan of its lines and states
+ * (rev_scan) finds nothing (rev_nz, rev_cnt: shimmer_bus's shim_quiet is the model), or at once after rev_clear; the
+ * master's once the DC blocker, SPEAKER EQ and the limiter are at rest (master_block; BASS+'s states at the fixed point
+ * of their arithmetic, sb_busy: the third round, where the sleeping block is the loop's one sample, 32 times, a small
+ * DC with BASS+ after a swing that ended negative, as the loop wrote it). All 0 at boot: the pool's and
+ * .bss's zeros are every stage's empty state. tests/idle2_test.c hashes each stage's sleeping, waking and the knobs
+ * turned meanwhile against the code before. Where the sleep's test sits matters to tests/target_budget.py: the compiler
+ * sinks the branch it takes for the cold one behind the epilogue with a jump back, and the script reads a jump back as a
+ * loop round all that lies between (slicer_track_sd had the same). So a sleep is its function's tail after the loop's own
+ * return (rev_room, rev_spring, rev_hall, dly_block: a jump back over nothing but the sleep), the CHORUS's test is in
+ * cho_stage (nobody's budget line) and dly_block and mix_clear are out of mix_block, lines of their own */
+#define FX_IDLE 1                        /* (tests/idle2_test.c: the sleeps are in) */
+static struct {
+    uint32_t dly_nz;                     /* the DELAY's line: samples that may still hold sound (0: empty, dly_lp at rest) */
+    uint16_t cho_nz;                     /* the CHORUS's line: the same */
+    uint8_t rev_nz;                      /* the REVERB's lines and states may hold sound */
+    uint8_t rev_cnt;                     /* .. blocks its state words have been at rest (wraps: the scan) */
+    uint8_t chain_rev_nz;                /* chain_rev holds something not 0 */
+} idl;
+static __attribute__((noinline)) int32_t idl_any32(const int32_t *x, uint32_t n)   /* the words of x[0 .. n) ORed */
+{
+    int32_t a = 0;
+    uint32_t i;
+    for (i = 0; i < n; i++)
+        a |= x[i];
+    return a;
+}
+static __attribute__((noinline)) int32_t idl_any16(const int16_t *x, uint32_t n)
+{
+    int32_t a = 0;
+    uint32_t i;
+    for (i = 0; i < n; i++)
+        a |= x[i];
+    return a;
+}
+
+/* M-Vave-OP1 (the audio plan, Phase 1; tests/zipper_test.c): the mix's gains glide. LEVEL, PAN, the four sends, the
+ * DRIVE's LEVEL, the CHORUS's DEPTH and the DELAY's MIX were read once a block and stepped the signal at the block's
+ * first sample when turned (a detent 3 .. 15 % of the peak, a flick of 8 detents in one frame up to 68 %, DEPTH 64 %).
+ * Each is now a linear ramp a sample from the gain of the block before towards the parameter's value, at most GL_* of
+ * it a block (the order of the DRIVE's MIX, SL_SLOPE: the whole swing in a few blocks), one add and a shift a sample a
+ * gain. A ramp's state holds the gain << GL_SH: a block of CTL = 1 << GL_SH samples, each a step of d, brings it exactly
+ * to (gain + d) << GL_SH, so it lands on the value itself (LEVEL 0 is silence, PAN hard left nothing on the right) and
+ * a value that holds renders bit for bit as before. The parts' states are per part (mixg[], written by the part's own
+ * render only, as ins[]: the second core); set 0 (boot, a part from silence) snaps them to the values before the
+ * block, so a note starts at its LEVEL and the renders of tests/golden.txt stay */
+#define GL_SH 5
+_Static_assert(CTL == 1u << GL_SH, "a block of CTL samples lands a ramp on its value");
+#define GL_LVL 2048                      /* LEVEL (Q12) a block: 0 dB (4096) in 2 blocks, the top (9713) in 5 */
+#define GL_PAN 1024                      /* a pan gain (Q12) a block: hard left to the centre in 4 */
+#define GL_SEND 8192                     /* a send (Q15) a block: 0 to full in 4 (SL_SLOPE x CTL) */
+#define GL_CD 2                          /* the CHORUS's DEPTH (samples) a block: a CHORUS detent (6) in 3, the swing (762)
+                                          * in 0.28 s: the read moves 2 / 32 of a sample a sample at most, a wobble of a
+                                          * semitone while it turns, no click */
+typedef struct {
+    int32_t lvl;                         /* LEVEL, Q12 << GL_SH */
+    int32_t gl, gr;                      /* PAN's left and right gains, Q12 << GL_SH (with SPREAD the mid pair, mix_spread) */
+    int32_t gld, grd;                    /* SPREAD's side pair, Q12 << GL_SH (0 without) */
+    int32_t c, d, r, sh;                 /* the sends CHO DLY REV SHIM, Q15 << GL_SH */
+    int32_t dlvl;                        /* LEVEL's step this block (shimmer_send ramps with it after the mix's loop) */
+    int32_t xm_d, xm_lim;                /* the sends' clamp of the block (mix_xmax) and the divisor it was made for (odd:
+                                          * 0 is none yet; the audio plan's Phase 2.2: the divide once a change) */
+    int32_t sh_d, sh_lim;                /* .. the SHIMMER send's (shimmer_send) */
+    uint8_t set;                         /* the state is this part's sound (0: snap to the values before the block) */
+} mixg_t;
+static mixg_t mixg[NTRK] __attribute__((section(".pool")));
+/* the step a sample that brings *g (<< GL_SH) towards t, at most s a block */
+static inline int32_t gl_step(const int32_t *g, int32_t t, int32_t s) { return clamp(t - (*g >> GL_SH), -s, s); }
+/* a send's clamp 0x7FFFFFFF / m (m odd, the loudest of the block's sends: mix_xmax, shimmer_send), made again only
+ * when m is not the one *d holds (M-Vave-OP1, the audio plan, Phase 2.2: a part a block took the divide, two with the
+ * SHIMMER; cached in the part's own mixg_t, keyed on the divisor, so the value is the divide's in every block: a send
+ * turned or gliding misses, one that holds hits; out of line, so the divide is not in the ISR's loop budget) */
+static __attribute__((noinline)) int32_t send_lim(int32_t *d, int32_t *lim, int32_t m)
+{
+    *d = m;
+    *lim = 0x7FFFFFFF / m;
+    return *lim;
+}
+/* the pan gains of pan p (Q12): the far side down, the near one as it is */
+#define PAN_GL(p) (4096 - ((p) > 0 ? (p) * 64 : 0))
+#define PAN_GR(p) (4096 + ((p) < 0 ? (p) * 64 : 0))
 
 /* the chorus bus: a short line read through a sine, between samples, the read fed back (FDBK). By TYPE: CHORUS
  * Felucca's (M-Vave-OP1: read twice, stereo: cho_bus), 9.1 .. 26 ms (DEPTH 6 samples a step), feedback up to 0.49; FLANGER 0.5 .. 6.3 ms (2 a step: the comb
@@ -58,13 +156,19 @@ static struct {
  * swings (the bus is all wet: a track with its CHO send up and its LEVEL down is a vibrato alone). Its constants a
  * block (cho_setup), a sample (cho_tick: read first, the line's shortest read 22 samples back, so the order does not
  * change Felucca's) */
-typedef struct { int32_t base, cd, g; uint32_t inc; } cho_k_t;
-static inline void cho_setup(cho_k_t *k)
+typedef struct { int32_t base, cd, g, dcd; uint32_t inc; } cho_k_t;   /* (cd: the depth this sample; dcd its step: fx.cd glides) */
+static __attribute__((noinline)) void cho_setup(cho_k_t *k)   /* (out of line: cho_bus's and cho_sleep's) */
 {
     uint32_t ty = chos.type, fb = chos.fdbk > 100u ? 100u : chos.fdbk;
+    int32_t cd = song.g[G_CDEPTH] * (ty == CHO_FLANGER ? 2 : ty == CHO_VIBRATO ? 3 : 6);
     k->inc = LFO_INC[song.g[G_CRATE] & 127] / CTL;
     k->base = (ty == CHO_FLANGER ? 22 : ty == CHO_VIBRATO ? 44 : 400) << 8;
-    k->cd = song.g[G_CDEPTH] * (ty == CHO_FLANGER ? 2 : ty == CHO_VIBRATO ? 3 : 6);
+    if (!fx.cd_set) {                               /* (boot, a fresh fx: the depth as set, no ramp from 0) */
+        fx.cd = cd * (1 << GL_SH);
+        fx.cd_set = 1;
+    }
+    k->dcd = gl_step(&fx.cd, cd, GL_CD);
+    k->cd = fx.cd >> GL_SH;
     k->g = (int32_t)fb * (ty == CHO_FLANGER ? 285 : 160);   /* Q15 */
 }
 static inline int32_t cho_tick(const cho_k_t *k, int32_t in)
@@ -81,7 +185,7 @@ static inline int32_t cho_tick(const cho_k_t *k, int32_t in)
     c1 = (c * k->g + (c < 0 ? 32767 : 0)) >> 15;     /* (the feedback rounded towards zero: no hum left after it) */
     cho_buf[fx.cho_w & (CHO_LEN - 1u)] = (int16_t)clamp((in >> 1) + c1, -32768, 32767);
     fx.cho_w++;
-    return c << 1;
+    return c * 2;
 }
 /* M-Vave-OP1: the chorus's second read, for the right (cho_bus), after cho_tick wrote this sample: its sine a quarter turn
  * on (ph), the same depth */
@@ -91,24 +195,49 @@ static inline int32_t cho_tap(const cho_k_t *k, uint32_t ph)
     uint32_t ri = (uint32_t)r >> 8;
     c0 = cho_buf[(fx.cho_w - 1u - ri) & (CHO_LEN - 1u)];
     c1 = cho_buf[(fx.cho_w - 2u - ri) & (CHO_LEN - 1u)];
-    return (c0 + (((c1 - c0) * f) >> 8)) << 1;
+    return (c0 + (((c1 - c0) * f) >> 8)) * 2;
 }
 /* M-Vave-OP1: the CHORUS, the chain's first stage, a block: in (the sends, CHORUS's level on them) through the line,
  * read twice (cho_tick's read the left, cho_tap's a quarter turn on the right): cho_wet their mean (the mono bus, what
- * the stages after take), cho_sd half their difference (mix_block: added left, taken right). cho_on: any of it not 0 */
+ * the stages after take), cho_sd half their difference (mix_block: added left, taken right). cho_on: any of it not 0.
+ * Asleep (idl.cho_nz 0: the line holds nothing, and the sends are 0; cho_stage, cho_sleep below): the line's index,
+ * the sine's phase and DEPTH's glide move on by the block, cho_wet is 0 (cho_sd is read only when cho_on). A block
+ * writes only zeros into the line when its sends are 0 and its left read is 0 (the feedback of 0 is 0): a line's
+ * length of those and it is empty */
 static __attribute__((noinline)) void cho_bus(const int32_t *in, uint32_t n)
 {
     cho_k_t k;
     uint32_t i;
-    int32_t g = chain_g(0), any = 0;
+    int32_t any = 0, q = 0;
+    int32_t cd;
     cho_setup(&k);
+    cd = fx.cd;
     for (i = 0; i < n; i++) {
-        int32_t a = cho_tick(&k, g == 32768 ? in[i] : mulq16(in[i], (uint32_t)g << 1)), b = cho_tap(&k, fx.cho_ph + 0x40000000u);
+        int32_t a, b;
+        k.cd = (cd += k.dcd) >> GL_SH;                  /* (the depth glides: GL_CD) */
+        a = cho_tick(&k, in[i]);
+        b = cho_tap(&k, fx.cho_ph + 0x40000000u);
         cho_wet[i] = (a + b) >> 1;
         cho_sd[i] = (a - b) >> 1;
         any |= a | b;
+        q |= in[i];                                     /* (the line was written something not 0 this block: a send,
+                                                         * or the feedback of a left read, which any holds) */
     }
+    fx.cd = cd;
     cho_on = any != 0;
+    idl.cho_nz = (uint16_t)(q | any ? CHO_LEN : idl.cho_nz > n ? idl.cho_nz - n : 0u);
+}
+/* M-Vave-OP1: the CHORUS asleep (cho_stage: cho_bus's test sinks behind its epilogue as a jump back, read as a loop
+ * round it by tests/target_budget.py; here it is nobody's budget line) */
+static __attribute__((noinline)) void cho_sleep(uint32_t n)
+{
+    cho_k_t k;
+    cho_setup(&k);
+    fx.cho_w += n;
+    fx.cho_ph += n * k.inc;
+    fx.cd += (int32_t)n * k.dcd;
+    memset(cho_wet, 0, n * sizeof cho_wet[0]);
+    cho_on = 0;
 }
 
 /* SPRING (G_RTYPE 1): one spring of a spring tank, mono like the other buses, in the ROOM's own buffers (no
@@ -159,8 +288,10 @@ _Static_assert(sizeof rev_comb / 2u >= SP_LEN && sizeof rev_u.sp / 4u >= 4u * (S
                                           * int16 carried the tail 11 .. 23 dB below full scale in the demos, its last
                                           * second in the rounding's noise; the loudest demo now peaks 5 dB below) */
 #define HL_OUT 2                         /* the outputs' gain: the level of ROOM's tail (M-Vave-OP1: 4 / 2, for HL_IN) */
-static const uint16_t HL_LEN[HL_NL] = {467, 509, 547, 593, 631, 673, 709, 743};   /* (+1 each: the mirror) */
-static const uint16_t HL_AP[HL_NAP] = {131, 307};
+static const uint16_t HL_LENS[HL_NL + HL_NAP] = {467, 509, 547, 593, 631, 673, 709, 743, 131, 307};   /* the lines' lengths
+                                                                                * (+1 each: the mirror), the diffusers' */
+#define HL_LEN HL_LENS
+#define HL_AP (HL_LENS + HL_NL)
 static const int16_t HL_APG[HL_NAP] = {11469, 10240};               /* Q14: 0.7, 0.625 */
 _Static_assert(467 + 509 + 547 + 593 + 631 + 673 + 709 + 743 + HL_NL <= sizeof rev_comb / 2u &&
                131 + 307 <= sizeof rev_u.ap / 2u, "HALL in ROOM's buffers");
@@ -178,12 +309,18 @@ _Static_assert(CTL % 2u == 0u && HL_NC + 2u * HL_MOD + 2u < 467u && HL_NC <= 131
 static const float HB_K[HB_N] = {-0.000125854f, 0.001064443f, -0.003772257f, 0.009803523f, -0.021590671f, 0.043986472f,
                                  -0.093085237f, 0.313719582f};
 typedef struct {                         /* persistent state, one per HALL / SHIMMER bus */
-    uint16_t i[HL_NL], d[HL_NAP];        /* the lines' write indices, the diffusers' */
+    uint16_t i[HL_NL + HL_NAP];          /* the lines' write indices, then the diffusers' (HL_LENS's order) */
     int32_t lp[HL_NL], le[HL_NL];        /* the low-passes and their steps' remainders */
     int32_t x, m, s, hp, he;             /* the send's last sample, its low cut and that step's remainder; the
                                           * last mid and side out (half rate) */
-    float hin[2u * HB_D];                /* M-Vave-OP1: the send's last 30 samples (hall_down) */
-    float hm[HB_D], hs[HB_D];            /* .. the last 15 mid and side out (hall_up) */
+    union {
+        struct {
+            float hin[2u * HB_D];        /* M-Vave-OP1: the send's last 30 samples (hall_down) */
+            float hm[HB_D], hs[HB_D];    /* .. the last 15 mid and side out (hall_up) */
+        };
+        int32_t hw[4u * HB_D];           /* .. the same 60 as words (rev_scan: a float not 0 has a bit set; -0.0 never
+                                          * gets in, every entry is an integer made float) */
+    };
     int16_t g[HL_NL], sz;                /* the lines' gains / sqrt(7) (Q14), for SIZE sz - 1 (0: none yet) */
     uint32_t ph;                         /* the taps' drift */
     uint8_t side;                        /* sd holds this block's stereo difference (HALL running) */
@@ -229,7 +366,34 @@ static __attribute__((noinline)) void usb_fixed_dac(int32_t *out, uint32_t n)   
 }
 static volatile uint8_t fx_lowcut;     /* settings: 1 LOWCUT 12 dB/oct ~110 Hz, 2 BASS+ (the small speaker):
                                         * 12 dB/oct ~220 Hz plus the harmonics of the bass (spk_bass) */
-static int32_t lc_l1, lc_l2, lc_r1, lc_r2, dc_l, dc_r, dce_l, dce_r;
+/* the master's filter states (M-Vave-OP1: in one struct, so master_block can test the ones at work for rest in one
+ * scan: the DC blocker's two, SPEAKER EQ's four with LOWCUT; a state is at rest at 0 only, its step's remainder may
+ * hold anything. BASS+'s eight (sb_t, spk_bass) floor, so after a swing that ended negative they rest a little below 0
+ * for ever, and their rest is not 0 but a fixed point of the arithmetic, tested as such (sb_busy, the third round) */
+typedef struct { int32_t lp1, lp2, lp3, lp4, env, h1, h2, hl; } sb_t;   /* BASS+'s states (spk_bass) */
+static struct {
+    int32_t dc_l, dc_r;
+    int32_t lc_l1, lc_l2, lc_r1, lc_r2;
+    sb_t sb;
+    int32_t dce_l, dce_r, lce[4];
+} mst;
+#define dc_l mst.dc_l
+#define dc_r mst.dc_r
+#define dce_l mst.dce_l
+#define dce_r mst.dce_r
+#define lc_l1 mst.lc_l1
+#define lc_l2 mst.lc_l2
+#define lc_r1 mst.lc_r1
+#define lc_r2 mst.lc_r2
+#define lce mst.lce
+#define sb_lp1 mst.sb.lp1
+#define sb_lp2 mst.sb.lp2
+#define sb_lp3 mst.sb.lp3
+#define sb_lp4 mst.sb.lp4
+#define sb_env mst.sb.env
+#define sb_h1 mst.sb.h1
+#define sb_h2 mst.sb.h2
+#define sb_hl mst.sb.hl
 
 /* DC blocker (~2 Hz), always on: a leaky integrator of the input (Q6 state) subtracted from it.
  * The >> 12 step keeps its remainder (error feedback, 0..4095) and adds it to the next one, so no
@@ -238,17 +402,16 @@ static int32_t lc_l1, lc_l2, lc_r1, lc_r2, dc_l, dc_r, dce_l, dce_r;
  * to +-31 at the output after silence.) */
 static inline int32_t dc_block(int32_t x, int32_t *dc, int32_t *err)
 {
-    int32_t e = (x << 6) - *dc + *err, d = e >> 12;
-    *err = e - (d << 12);
+    int32_t e = x * 64 - *dc + *err, d = e >> 12;
+    *err = e - d * 4096;
     *dc += d;
     return x - ((*dc + 32) >> 6);
 }
 
-static int32_t lce[4];
 static inline int32_t lowcut1(int32_t x, int32_t *lc, int32_t *err, uint32_t sh)   /* x minus its one-pole low-pass */
 {
     int32_t e = x - *lc + *err, d = e >> sh;
-    *err = e - (d << sh);
+    *err = e - d * (1 << sh);
     *lc += d;
     return x - *lc;
 }
@@ -257,27 +420,48 @@ static inline int32_t lowcut1(int32_t x, int32_t *lc, int32_t *err, uint32_t sh)
  * own envelope (a level-following trapezoid: odd harmonics), then band-passed ~220 Hz..1 kHz and added.
  * The low-pass has 4 poles (#42: with 2, the trapezoid rebuilt the 300 .. 600 Hz of the mix itself, late,
  * and cancelled up to 6 dB of it; now under 0.5 dB) */
-static int32_t sb_lp1, sb_lp2, sb_lp3, sb_lp4, sb_env, sb_h1, sb_h2, sb_hl;
-static inline int32_t spk_bass(int32_t m)
+static inline int32_t sb_run(sb_t *s, int32_t m)   /* (on s: the master's, or sb_busy's copy) */
 {
     int32_t a, t, u;
-    sb_lp1 += ((m - sb_lp1) * 692) >> 15;
-    sb_lp2 += ((sb_lp1 - sb_lp2) * 692) >> 15;
-    sb_lp3 += ((sb_lp2 - sb_lp3) * 692) >> 15;
-    sb_lp4 += ((sb_lp3 - sb_lp4) * 692) >> 15;
-    a = sb_lp4 < 0 ? -sb_lp4 : sb_lp4;
-    if (a > sb_env)
-        sb_env += (a - sb_env) >> 2;
-    else if (sb_env > 0)
-        sb_env -= (sb_env >> 11) + 1;
-    t = clamp(sb_lp4 * 8, -sb_env, sb_env);
-    sb_h1 += (t - sb_h1) >> 5;
-    u = t - sb_h1;
-    sb_h2 += (u - sb_h2) >> 5;
-    u -= sb_h2;
-    sb_hl += (u - sb_hl) >> 3;
-    return sb_hl + (sb_hl >> 1);      /* x1.5 (#180: x3 peaked at 1.5 .. 3.5 x a full-scale kick, the limiter */
+    s->lp1 += ((m - s->lp1) * 692) >> 15;
+    s->lp2 += ((s->lp1 - s->lp2) * 692) >> 15;
+    s->lp3 += ((s->lp2 - s->lp3) * 692) >> 15;
+    s->lp4 += ((s->lp3 - s->lp4) * 692) >> 15;
+    a = s->lp4 < 0 ? -s->lp4 : s->lp4;
+    if (a > s->env)
+        s->env += (a - s->env) >> 2;
+    else if (s->env > 0)
+        s->env -= (s->env >> 11) + 1;
+    t = clamp(s->lp4 * 8, -s->env, s->env);
+    s->h1 += (t - s->h1) >> 5;
+    u = t - s->h1;
+    s->h2 += (u - s->h2) >> 5;
+    u -= s->h2;
+    s->hl += (u - s->hl) >> 3;
+    return s->hl + (s->hl >> 1);      /* x1.5 (#180: x3 peaked at 1.5 .. 3.5 x a full-scale kick, the limiter */
 }                                     /* pulled the mix down up to 16 dB on each hit and the buzz took over) */
+static inline int32_t spk_bass(int32_t m) { return sb_run(&mst.sb, m); }
+/* M-Vave-OP1 (the audio plan, Phase 2.5, the third round; idl above): BASS+ at rest, for the master's sleep. Its
+ * eight states are not at 0 after a swing: every step above floors (an arithmetic shift), so a state moves only while
+ * its error is at least a step, and rests anywhere under one. With the input 0 (the DC blocker's and the low cuts'
+ * outputs at rest): lp1 holds for lp1 in -47 .. 0 (-lp1 x 692 under 32768; above 0 it steps down to 0 exactly, under
+ * -47 up to -47), lp2 for lp1 - lp2 in 0 .. 47 and lp3, lp4 the same after them (so after a swing that ended negative
+ * the four rest a little below 0 for ever, as found in the second round); env for env 0 with |lp4| at most 3, or
+ * |lp4| - env in 1 .. 3 (over |lp4| it steps down one a sample until under it: it never passes 0); t is then +-env
+ * (or lp4 x 8 within it); h1 holds for t - h1 in 0 .. 31, h2 for u - h2 in 0 .. 31 (u = t - h1), hl for u - hl in
+ * 0 .. 7 (u = t - h1 - h2); and the output is hl x 1.5: a DC of up to 46 (-57 dBFS) wherever hl rests off 0, which it
+ * does after most swings that ended negative (the high-passes land under their targets from below, anywhere in the
+ * band): the code before wrote that DC for ever, and so does the sleep (dyn.c master_block: the loop's one sample, 32
+ * times). The test is the arithmetic itself, not these ranges: one sample of sb_run with the input 0 on a copy of the
+ * states leaves each as it is, or not; so every sample of the block would (each sees the same state and input), and
+ * the output would be the copy's every sample. Not at rest: the loop (out of line: a sample's work, once a block) */
+static __attribute__((noinline)) int32_t sb_busy(void)
+{
+    sb_t s = mst.sb;
+    sb_run(&s, 0);
+    return (s.lp1 ^ mst.sb.lp1) | (s.lp2 ^ mst.sb.lp2) | (s.lp3 ^ mst.sb.lp3) | (s.lp4 ^ mst.sb.lp4) |
+           (s.env ^ mst.sb.env) | (s.h1 ^ mst.sb.h1) | (s.h2 ^ mst.sb.h2) | (s.hl ^ mst.sb.hl);
+}
 
 /* the master's first half: the DC blocker, SPEAKER EQ */
 static inline void master_pre(int32_t *l, int32_t *r)
@@ -320,14 +504,50 @@ static inline void master_out(int32_t *l, int32_t *r)
 /* length of one division (N_DIV order) in samples at the song tempo */
 static const uint8_t DIV_DEN[6] = {1, 2, 4, 8, 3, 6};    /* original IDs stay fixed; slow rates append */
 static uint32_t midi_beat_samples;                    /* zero until an external clock has a measured tempo */
+/* M-Vave-OP1 (the audio plan, Phase 2.2): the quarter's divide, FS x 60 / BPM, once a tempo change. The audio ISR asked
+ * it a dozen times a block (seq_tick a track, the arp a part, the click, the KEY, the lanes, ENV SYNC, LFO 2 SYNC, the
+ * beat's LED), each a hardware divide (tests/target_budget.py weighs one as nine instructions), and div_samples divided
+ * again by the note value's denominator. tempo_c holds the quotient and the BPM it was made for; tempo_block refreshes
+ * it at the block's start on this core (events_block, before the parts render: a render only reads it, the second
+ * core's rule), and a BPM that differs from its key (the main loop turned it since the block began; a host test before
+ * its first block) is divided as before, so the value is the divide's in every case. At boot both are 0: BPM 0 (never
+ * a project's: 40 .. 240) reads 0 where it divided by zero */
+static struct { uint32_t bpm, beat; } tempo_c;
 static uint32_t beat_samples(void)
 {
-    return song.g[G_CLOCK] && midi_beat_samples ? midi_beat_samples : (uint32_t)FS * 60u / (uint32_t)song.g[G_BPM];
+    uint32_t bpm = (uint32_t)song.g[G_BPM];
+    if (song.g[G_CLOCK] && midi_beat_samples)
+        return midi_beat_samples;
+    return bpm == tempo_c.bpm ? tempo_c.beat : (uint32_t)FS * 60u / bpm;
+}
+static __attribute__((noinline)) void tempo_refresh(uint32_t bpm)   /* (out of line: the divide off the ISR's loop budget) */
+{
+    tempo_c.beat = (uint32_t)FS * 60u / bpm;
+    tempo_c.bpm = bpm;
+}
+static inline void tempo_block(void)                     /* (seq.c events_block, first thing) */
+{
+    uint32_t bpm = (uint32_t)song.g[G_BPM];
+    if (bpm != tempo_c.bpm)
+        tempo_refresh(bpm);
+}
+/* q / DIV_DEN[k] (k 0 .. 5) without the divide: 1 2 4 8 are shifts; a third is (q x 0xAAAAAAAB) >> 33 for every 32-bit
+ * q (0xAAAAAAAB = (2^33 + 1) / 3: q x that / 2^33 = q / 3 + q / (3 x 2^33), the second term under 1/6 and q / 3's fraction
+ * at most 2/3, so the floor is q / 3's; Hacker's Delight 10-9), a sixth that halved (floor(floor(q / 3) / 2) =
+ * floor(q / 6)); tests/divcache_test.c checks the six against the divide over the range and random words */
+static inline uint32_t div_den(uint32_t q, uint32_t k)
+{
+    uint32_t third = (uint32_t)(((uint64_t)q * 0xAAAAAAABu) >> 33);
+    return k < 4u ? q >> k : k == 4u ? third : third >> 1;
 }
 static uint32_t div_samples(uint32_t div)
 {
     uint32_t quarter = beat_samples();
-    return div < 6u ? quarter / DIV_DEN[div] : div < 10u ? quarter << (div - 5u) : quarter / DIV_DEN[div % 6u];
+    if (div < 6u)
+        return div_den(quarter, div);
+    if (div < 10u)
+        return quarter << (div - 5u);
+    return div_den(quarter, div % 6u);                  /* (past N_DIV's ten: as it always read) */
 }
 
 #include "perform.c"                                 /* the FX hold layer's effects (the master) */
@@ -355,43 +575,98 @@ static uint32_t delay_samples(void)
     return s < 16u ? 16u : s >= DLY_LEN ? DLY_LEN - 1u : s;
 }
 
-/* ROOM (G_RTYPE 0): 4 damped combs + 2 allpasses (Freeverb-like, mono), added to out */
-static __attribute__((noinline)) void rev_room(const int32_t *rev_in, int32_t *out, uint32_t n)
+/* ROOM's allpass stage k on x: the line c at index *ai (Freeverb: out = buf - in; o - v is a notch comb) */
+static inline int32_t rev_ap1(int16_t *c, uint32_t *ai, uint32_t len, int32_t x)
 {
-    uint32_t i, k;
-    int32_t size = 25000 + song.g[G_RSIZE] * 50, damp = 32767 - song.g[G_RDAMP] * 200;
-    for (i = 0; i < n; i++) {
-        int32_t a = 0;
-        int16_t *c = rev_comb;
-        int32_t in = mulq15(rev_in[i], 2580);           /* 1/8 at -4 dB: level as before the allpass fix */
-        for (k = 0; k < 4u; k++) {
-            int32_t o = c[fx.comb_i[k]], f = (fx.comb_lp[k] - o) * (32767 - damp);
-            fx.comb_lp[k] = o + ((f + ((f >> 31) & 32767)) >> 15);
-            f = fx.comb_lp[k] * size;                   /* the low-pass and the feedback rounded towards zero
-                                                         * (floored, at DAMP 0 a pattern of small negatives went
-                                                         * round for ever, a hum of 32 .. 40 Hz near -60 dBFS, on
-                                                         * USB too; at other DAMPs an offset): the tail ends in 0 */
-            c[fx.comb_i[k]] = (int16_t)clamp(in + ((f + ((f >> 31) & 32767)) >> 15), -32768, 32767);
-            if (++fx.comb_i[k] >= REV_COMB[k])
-                fx.comb_i[k] = 0;
-            a += o;
-            c += REV_COMB[k];
-        }
-        c = rev_ap;
-        for (k = 0; k < 2u; k++) {
-            int32_t o = c[fx.ap_i[k]];
-            int32_t v = a + ((o + (int32_t)((uint32_t)o >> 31)) >> 1);   /* (halved towards zero: a -1 floored
+    uint32_t j = *ai;
+    int32_t o = c[j], v = x + ((o + (int32_t)((uint32_t)o >> 31)) >> 1);   /* (halved towards zero: a -1 floored
                                                                           * stayed for ever) */
-            c[fx.ap_i[k]] = (int16_t)clamp(v, -32768, 32767);
-            a = o - a;                                  /* Freeverb: out = buf - in (o - v is a notch comb) */
-            if (++fx.ap_i[k] >= REV_AP[k])
-                fx.ap_i[k] = 0;
-            c += REV_AP[k];
-        }
-        out[i] += a;
+    c[j] = (int16_t)clamp(v, -32768, 32767);
+    *ai = j + 1u >= len ? 0u : j + 1u;
+    return o - x;
+}
+
+/* ROOM (G_RTYPE 0): 4 damped combs + 2 allpasses (Freeverb-like, mono), added to out. M-Vave-OP1: each comb runs
+ * over the whole block with its index and low-pass in registers (a comb reads and writes only its own line and
+ * state: comb after comb over the block is the sample by sample order's arithmetic step for step, their sum the same
+ * integers), then the two allpasses a sample, their indices in registers too; before, the loop a sample took the four
+ * combs' and the two allpasses' indices and low-passes from fx and wrote them back, 5 loads and stores a comb a sample */
+/* M-Vave-OP1: the REVERB asleep (idl.rev_nz 0, every line and state of the model at rest: idl above) with a silent
+ * input: nothing to add to out, the lines' indices move on by the block (i + n mod len, n below every length). And
+ * after a block that ran: the model's state words at rest (ROOM: the combs' low-passes 0; SPRING: its low-pass and low
+ * cut at their fixed point; HALL: the shimmer bus's test) for 256 blocks in a row, then the scan of the lines */
+static __attribute__((noinline)) int32_t rev_scan(void)   /* 0: the lines and HALL's states hold nothing */
+{
+    return idl_any16(rev_comb, NELEM(rev_comb)) | idl_any16(rev_u.ap, NELEM(rev_u.ap)) | idl_any32(hl.lp, HL_NL) |
+           idl_any32(hl.hw, NELEM(hl.hw));
+}
+static __attribute__((noinline)) void rev_rest(int32_t busy)
+{
+    if (busy)
+        idl.rev_cnt = 0;
+    idl.rev_nz = busy || ++idl.rev_cnt || rev_scan();
+}
+static inline int rev_asleep(const int32_t *rev_in, uint32_t n) { return !idl.rev_nz && !idl_any32(rev_in, n); }
+/* a sleeping model's cnt lines' indices i[] on by n (n under every length len[]) */
+static __attribute__((noinline)) void idx_adv(uint16_t *i, const uint16_t *len, uint32_t cnt, uint32_t n)
+{
+    uint32_t k, v;
+    for (k = 0; k < cnt; k++) {
+        v = i[k] + n;
+        i[k] = (uint16_t)(v >= len[k] ? v - len[k] : v);
     }
 }
 
+static __attribute__((noinline)) void rev_room(const int32_t *rev_in, int32_t *out, uint32_t n)
+{
+    uint32_t i, k, a0 = fx.rev_i[4], a1 = fx.rev_i[5];
+    int32_t size = 25000 + song.g[G_RSIZE] * 50, damp = 32767 - song.g[G_RDAMP] * 200;
+    int32_t a[CTL];                                     /* the combs' sum */
+    int16_t *c = rev_comb;
+    uint16_t *cip = fx.rev_i;
+    int32_t *lpp = fx.comb_lp;
+    if (!rev_asleep(rev_in, n)) {
+        memset(a, 0, n * sizeof a[0]);
+        for (k = 0; k < 4u; k++, cip++, lpp++) {
+            uint32_t ci = *cip, len = REV_COMB[k];
+            int32_t lp = *lpp;
+            for (i = 0; i < n; i++) {
+                int32_t in = mulq15(rev_in[i], 2580);   /* 1/8 at -4 dB: level as before the allpass fix */
+                int32_t o = c[ci], f = (lp - o) * (32767 - damp);
+                lp = o + ((f + ((f >> 31) & 32767)) >> 15);
+                f = lp * size;                          /* the low-pass and the feedback rounded towards zero
+                                                         * (floored, at DAMP 0 a pattern of small negatives went
+                                                         * round for ever, a hum of 32 .. 40 Hz near -60 dBFS, on
+                                                         * USB too; at other DAMPs an offset): the tail ends in 0 */
+                c[ci] = (int16_t)clamp(in + ((f + ((f >> 31) & 32767)) >> 15), -32768, 32767);
+                if (++ci >= len)
+                    ci = 0;
+                a[i] += o;
+            }
+            *cip = (uint16_t)ci;
+            *lpp = lp;
+            c += len;
+        }
+        for (i = 0; i < n; i++)
+            out[i] += rev_ap1(rev_ap + REV_AP[0], &a1, REV_AP[1], rev_ap1(rev_ap, &a0, REV_AP[0], a[i]));
+        fx.rev_i[4] = (uint16_t)a0;
+        fx.rev_i[5] = (uint16_t)a1;
+        rev_rest(fx.comb_lp[0] | fx.comb_lp[1] | fx.comb_lp[2] | fx.comb_lp[3]);   /* (at rest: a comb reading 0
+                                                                                    * keeps its low-pass at 0, writes 0) */
+        return;
+    }
+    idx_adv(fx.rev_i, REV_LEN, 6u, n);                  /* asleep */
+}
+
+/* SPRING at rest with an empty line, for the loop's gain g and low-pass kl: its low-pass lp holds (mulq15(-lp, kl) is 0:
+ * lp = 0, or a small negative the floor keeps, -1 at DAMP 0 .. -5 at 127), the loop's return c = lp x g towards zero is
+ * what its low cut holds (sp_hp = c: then the cut's step is its remainder alone, nothing moves, and the chain gets 0).
+ * Not 0: the state still moves, or would with these knobs */
+static __attribute__((noinline)) int32_t sp_busy(int32_t g, int32_t kl)
+{
+    int32_t o = fx.sp_lp * g;
+    return mulq15(-fx.sp_lp, kl) | (fx.sp_hp - ((o + ((o >> 31) & 32767)) >> 15));
+}
 /* SPRING (see the top), added to out */
 static __attribute__((noinline)) void rev_spring(const int32_t *rev_in, int32_t *out, uint32_t n)
 {
@@ -410,22 +685,24 @@ static __attribute__((noinline)) void rev_spring(const int32_t *rev_in, int32_t 
     L2 = w >> 8;
     f = w & 255;
     L3 = (L * 3) >> 2;
+    if (sp_busy(g, kl) || !rev_asleep(rev_in, n)) {    /* (the fixed point is SIZE's and DAMP's: tested with this
+                                                         * block's, so a knob turned while asleep runs the loop) */
     for (i = 0; i < n; i++) {
         uint32_t wp = fx.sp_w, j = (wp & 3u) * (SP_N + 1u);
         int32_t x = mulq15(rev_in[i], 2580), r = ln[(wp - (uint32_t)L) & SP_MASK], p, o;
         int32_t t0 = ln[(wp - (uint32_t)L2) & SP_MASK], t1 = ln[(wp - (uint32_t)L2 - 1u) & SP_MASK];
         fx.sp_lp += mulq15(r - fx.sp_lp, kl);
         o = fx.sp_lp * g;
-        x += (o + ((o >> 31) & 32767)) >> 15;           /* towards 0: a loop of floors would hold an offset */
-        o = x - fx.sp_hp + fx.sp_he;                    /* the low cut, its step's remainder kept (as */
-        fx.sp_he = o & 63;                              /* dc_block): no dead band to hold an offset in the loop */
+        x += (o + ((o >> 31) & 32767)) >> 15;       /* towards 0: a loop of floors would hold an offset */
+        o = x - fx.sp_hp + fx.sp_he;                /* the low cut, its step's remainder kept (as */
+        fx.sp_he = o & 63;                          /* dc_block): no dead band to hold an offset in the loop */
         fx.sp_hp += o >> 6;
         x -= fx.sp_hp;
-        p = ap[j];                                      /* the chain: ap[j + k], stage k's output 4 samples ago */
+        p = ap[j];                                  /* the chain: ap[j + k], stage k's output 4 samples ago */
         ap[j] = x;
-        for (k = 1; k <= SP_N; k++) {                   /* (lossless: bounded by the loop's input, no clamp) */
-            int32_t v = (x - ap[j + k]) * SP_A;         /* towards 0, as the loop's gain: floors would feed */
-            o = ap[j + k];                              /* the loop a little offset and noise for ever */
+        for (k = 1; k <= SP_N; k++) {               /* (lossless: bounded by the loop's input, no clamp) */
+            int32_t v = (x - ap[j + k]) * SP_A;     /* towards 0, as the loop's gain: floors would feed */
+            o = ap[j + k];                          /* the loop a little offset and noise for ever */
             x = ((v + ((v >> 31) & 4095)) >> 12) + p;
             p = o;
             ap[j + k] = x;
@@ -434,6 +711,10 @@ static __attribute__((noinline)) void rev_spring(const int32_t *rev_in, int32_t 
         fx.sp_w = (uint16_t)(wp + 1u);
         out[i] += (t0 + (((t1 - t0) * f) >> 8)) * 4 + ln[(wp - (uint32_t)L3) & SP_MASK] * 2;
     }
+    rev_rest(sp_busy(g, kl));
+    return;
+    }
+    fx.sp_w = (uint16_t)(fx.sp_w + n);                  /* asleep */
 }
 
 /* HALL's helpers: m / 2^sh rounded towards zero (a product that feeds back must not floor: a loop of floors
@@ -621,9 +902,9 @@ static __attribute__((noinline)) void hall_block(hall_t *h, int16_t *comb, int16
     }
     h->x = xp, h->hp = hp, h->he = he;
     for (k = 0; k < HL_NAP; k++) {                      /* the diffusers */
-        d = h->d[k];
+        d = h->i[HL_NL + k];
         HL_RUNS(d, HL_AP[k], m, s, hall_ap(a + d, HL_APG[k], hw.bx + s, m));
-        h->d[k] = (uint16_t)d;
+        h->i[HL_NL + k] = (uint16_t)d;
         a += HL_AP[k];
     }
     h->ph += HL_LFO;
@@ -687,14 +968,86 @@ static __attribute__((noinline)) void hall_block(hall_t *h, int16_t *comb, int16
 
 static __attribute__((noinline)) void rev_hall(const int32_t *in, int32_t *out, uint32_t n)
 {
-    (void)n;
-    hall_block(&hl, rev_comb, rev_ap, 0, in, out, song.g[G_RSIZE], song.g[G_RDAMP], 0);
+    if (!rev_asleep(in, n)) {
+        hall_block(&hl, rev_comb, rev_ap, 0, in, out, song.g[G_RSIZE], song.g[G_RDAMP], 0);
+        rev_rest(hl.m | hl.s | hl.x | hl.hp);           /* (at rest: shimmer_bus's test; the lines' low-passes and the
+                                                         * half-band's histories are the scan's) */
+        return;
+    }
+    hl.ph += HL_LFO;                                    /* asleep: the taps' drift and the lines' indices move on by a
+                                                         * block; the gains' cache waits for a block that runs */
+    idx_adv(hl.i, HL_LENS, HL_NL + HL_NAP, HL_NC);
+}
+
+#include "aprof.c"                                   /* M-Vave-OP1: where the ISR's time goes (console `prof`; here:
+                                                     * hall_job times the kernels) */
+
+/* M-Vave-OP1: the two hall kernels a block late, so that the second core can have them. On the unit a kernel is 310 us
+ * of a half buffer and both ran on this core after the parts, 21 % of a half while the second core idled (docs/
+ * MESSLAUF_1.md). Each now renders the input of the block before (hj_sin: the SHIMMER's sends; hj_rin: the REVERB's
+ * input, chain_reverb's), latched after the buses took its output for this block: 0.73 ms more before the first echo
+ * (21 ms). So a block's kernels need nothing of that block and run beside its parts, in the second core's job
+ * (c1_parts; hall_due says which, mix_parts2 hands them over), or on this core where they ran before (shimmer_bus,
+ * rev_hall_lag: no second core, its FPU wrong, a REVERB asleep): the same input either way, the same bits. What a
+ * kernel touches is its own (hl, shim_hl, their lines, the scratch hw and hb, rev_nz and rev_cnt, shim_wet and hj_rout
+ * as its output); this core leaves those alone from the job's hand-over to its join */
+static int32_t hj_sin[CTL] __attribute__((section(".pool")));   /* (the pool: .bss keeps its 4 KiB spare) */
+static int32_t hj_rin[CTL] __attribute__((section(".pool")));
+static int32_t hj_rout[CTL] __attribute__((section(".pool")));
+static uint8_t hj_due;                                  /* this block: 1 the SHIMMER's kernel runs, 2 the REVERB's (HALL) */
+static uint8_t hj_done;                                 /* .. and the second core ran them */
+static uint8_t hj_c1;                                   /* .. those it may have (hall_due) */
+static uint32_t ap_hall[2] __attribute__((aligned(32)));   /* each kernel's ticks the last time it ran (the REVERB's:
+                                                         * awake), on either core (mix_split: c1_fix) */
+static __attribute__((noinline)) void hall_job(uint32_t f, uint32_t n)   /* either core: the kernels of f (1 the SHIMMER's, 2 the REVERB's) */
+{
+    uint32_t t = AP_TICKS(), u;
+    if (f & 1u) {
+        memset(shim_wet, 0, sizeof shim_wet);           /* (the kernel adds into it: a job run again after the second
+                                                         * core stopped answering must not add twice) */
+        hall_block(&shim_hl, shim_comb, shim_ap, shim_shb, hj_sin, shim_wet, shim_p[0], shim_p[1], 1);
+        u = AP_TICKS();
+        ap_hall[0] = u - t;
+        t = u;
+    }
+    if (f & 2u) {
+        memset(hj_rout, 0, sizeof hj_rout);
+        hl.side = 0;
+        rev_hall(hj_rin, hj_rout, n);
+        if (hl.side)
+            ap_hall[1] = AP_TICKS() - t;
+    }
+}
+/* the block's kernels (hj_due), before its parts: the SHIMMER's while its bus is live, the REVERB's while its model is
+ * HALL and stays it this block (a change: rev_switch, this core). Returns those the second core may have: with its FPU
+ * right, and the REVERB's only awake (asleep it is a few adds: not worth a job) */
+static uint32_t hall_due(void)
+{
+    uint32_t rt = (uint32_t)song.g[G_RTYPE], f;
+    hj_done = 0;
+    hj_due = f = (uint8_t)((shim_live != 0) | (fx.rtype >= 2u && (rt == 2u || rt == 3u)) << 1);
+    if (!(idl.rev_nz | idl.chain_rev_nz))
+        f &= 1u;
+    return hj_c1 = (uint8_t)f;
+}
+/* the REVERB's HALL in fx_buses: its kernel if the second core did not run it, its wet of the block before's input
+ * into the bus, this block's input latched */
+static __attribute__((noinline)) void rev_hall_lag(const int32_t *in, int32_t *out, uint32_t n)
+{
+    uint32_t i;
+    if (!(hj_done & 2u))
+        hall_job(2u, n);
+    if (hl.side)
+        for (i = 0; i < n; i++)
+            out[i] += hj_rout[i];
+    memcpy(hj_rin, in, n * sizeof hj_rin[0]);
 }
 
 /* the reverb's buffers and states to silence (the model changed) */
 static void rev_clear(void)
 {
     uint32_t i;
+    memset(hj_rin, 0, sizeof hj_rin);                   /* (M-Vave-OP1: the HALL's latched input) */
     for (i = 0; i < sizeof rev_comb / 2u; i++)
         rev_comb[i] = 0;
     for (i = 0; i < sizeof rev_u.ap / 2u; i++)          /* (int16: 997 of them, an odd count the int32 view misses one of) */
@@ -711,6 +1064,7 @@ static void rev_clear(void)
     for (i = 0; i < HL_NC; i++)                         /* (the octave's of the retired SHIMMER TYPE: 0) */
         hl.sh[i] = 0;
     hl.shlp = 0;
+    idl.rev_nz = idl.rev_cnt = 0;                       /* (M-Vave-OP1: empty, so the model sleeps until a send) */
 }
 
 #if FELUCCA_CPU2
@@ -721,6 +1075,10 @@ static void rev_clear(void)
 typedef struct {
     int32_t l[CTL], r[CTL], c[CTL], d[CTL], v[CTL], sh[CTL], b[CTL];
     uint8_t shl;
+    uint8_t used;                                       /* a part added into the sums (M-Vave-OP1: mix_block clears
+                                                         * them before the next block only when something did) */
+    uint8_t vnr;                                        /* the second core's: the voices of a split part it rendered
+                                                         * into b (c1_voices, the audio plan's 2.8b) */
 } mixsum_t;
 static mixsum_t mx[2] __attribute__((section(".pool")));
 #define mix_l (mx[0].l)
@@ -730,14 +1088,21 @@ static mixsum_t mx[2] __attribute__((section(".pool")));
 #define send_r (mx[0].v)
 #define send_sh (mx[0].sh)
 #define part_buf (mx[0].b)
+#define mix_used (mx[0].used)
 #define SM_DECL , mixsum_t *sm                          /* mix_part, mix_spread, shimmer_send: the sums they add into */
 #define SM_ARG(x) , (x)
 #define SM(f) (sm->f)
+#define VX_DECL , uint32_t vx                           /* mix_part: the part's voices on the second core (bits 0..7,
+                                                         * c1_voices) and bit 8, its prelude ran (mix_part_begin) */
+#define VX_ARG(x) , (x)
 #else
 /* one core: the arrays of before, the same code (SM(l) = mix_l, ...; send_c .. mix_r are declared below) */
 static int32_t part_buf[CTL];                            /* a part's block (mix_part); the fade of a model change */
+static uint8_t mix_used;                                 /* (as mixsum_t's) */
 #define SM_DECL
 #define SM_ARG(x)
+#define VX_DECL
+#define VX_ARG(x)
 #define SM(f) SM1_##f
 #define SM1_l mix_l
 #define SM1_r mix_r
@@ -747,6 +1112,7 @@ static int32_t part_buf[CTL];                            /* a part's block (mix_
 #define SM1_sh send_sh
 #define SM1_b part_buf
 #define SM1_shl shim_live
+#define SM1_used mix_used
 #endif
 
 /* the model changed (to rt): the old one's block fades out (HALL's stereo difference with it), its buffers are
@@ -778,10 +1144,33 @@ static __attribute__((noinline)) void rev_switch(const int32_t *rev_in, int32_t 
  * fx_buses' own loop, which stays as it was while the tap holds still (this one out of line) */
 #define DLY_XF_LOG2 10
 #define DLY_XF (1 << DLY_XF_LOG2)
+/* the DELAY's MIX (G_DMIX, Q15) this block: the ramp's start, its step a sample into *inc (GL_SEND a block; the loop
+ * that ran it puts the end into fx.dmix: one of the two a block, dly_glide or fx_buses' own) */
+static inline int32_t dly_mix(int32_t *inc)
+{
+    int32_t m = song.g[G_DMIX] * 258;
+    if (!fx.dm_set) {
+        fx.dmix = m * (1 << GL_SH);
+        fx.dm_set = 1;
+    }
+    *inc = gl_step(&fx.dmix, m, GL_SEND);
+    return fx.dmix;
+}
+/* M-Vave-OP1: after a block through the DELAY's line (dly_block's loop, dly_glide): the line is empty, and dly_lp at
+ * rest, once a line's length of zeros went in. A block is quiet when it wrote only zeros and read only zeros with the
+ * low-pass at rest at its start (dly_still: then it stays); busy: any of those was not so */
+static inline void dly_rest(int32_t busy, uint32_t n)
+{
+    idl.dly_nz = busy ? DLY_LEN : idl.dly_nz > n ? idl.dly_nz - n : 0u;
+}
+/* the DELAY's low-pass lp reading zeros holds (0, or a small negative the floor keeps: -1 at COLOR 70, down to -16 at
+ * COLOR 0) and feeds back 0 for the loop's gain fb: 0 then; not 0: it would move, or write (the fixed point is COLOR's
+ * and FDBK's: tested with this block's, so a knob turned while asleep runs the loop) */
+static inline int32_t dly_still(int32_t lp, int32_t col, int32_t fb) { return mulq15(-lp, col) | dly_fb(lp, fb); }
 static __attribute__((noinline)) void dly_glide(const int32_t *dly_in, int32_t *wet, uint32_t n, int32_t fb, uint32_t dl)
 {
     uint32_t i;
-    int32_t col = 2000 + song.g[G_DCOLOR] * 240, dmix = song.g[G_DMIX] * 258;
+    int32_t col = 2000 + song.g[G_DCOLOR] * 240, dmi, dm = dly_mix(&dmi), q = 0, lp0 = dly_still(fx.dly_lp, col, fb);
     if (!fx.dl_cur)
         fx.dl_cur = dl;                                 /* (the first block: nothing to fade from) */
     if (!fx.dxf && dl != fx.dl_cur) {
@@ -789,7 +1178,7 @@ static __attribute__((noinline)) void dly_glide(const int32_t *dly_in, int32_t *
         fx.dxf = DLY_XF;
     }
     for (i = 0; i < n; i++) {
-        int32_t y = cho_wet[i], x = dly_buf[(fx.dly_w - fx.dl_cur) & (DLY_LEN - 1u)];
+        int32_t y = cho_wet[i], x = dly_buf[(fx.dly_w - fx.dl_cur) & (DLY_LEN - 1u)], w;
         if (fx.dxf) {
             int32_t xb = dly_buf[(fx.dly_w - fx.dl_new) & (DLY_LEN - 1u)];
             x += ((xb - x) * (DLY_XF - fx.dxf)) >> DLY_XF_LOG2;   /* (|xb - x| < 2^16: fits) */
@@ -797,35 +1186,99 @@ static __attribute__((noinline)) void dly_glide(const int32_t *dly_in, int32_t *
                 fx.dl_cur = fx.dl_new;
         }
         fx.dly_lp += mulq15(x - fx.dly_lp, col);
-        dly_buf[fx.dly_w & (DLY_LEN - 1u)] =
-            (int16_t)clamp((dly_in[i] >> 1) + dly_fb(fx.dly_lp, fb), -32768, 32767);
+        w = clamp((dly_in[i] >> 1) + dly_fb(fx.dly_lp, fb), -32768, 32767);
+        dly_buf[fx.dly_w & (DLY_LEN - 1u)] = (int16_t)w;
         fx.dly_w++;
-        y += mulq15(x << 1, dmix);
+        y += mulq15(x * 2, (dm += dmi) >> GL_SH);
         wet[i] = y;
+        q |= w | x;                                     /* (the line was written, or read, something not 0: dly_rest) */
     }
+    fx.dmix = dm;
+    dly_rest(q | lp0, n);
 }
 
-/* the REVERB's input in the chain: its sends, the SHIMMER's wet and out (the CHORUS's wet and the DELAY's echoes: fx_buses'
- * wet so far), at the REVERB's level (MIX 2). Clamped before the reverb's Q15 multiply: several loud tracks plus the
- * stages before must not wrap */
+/* f (Q16, -65536 .. 65536) of w onto x: nothing at 0 and a plain add at full, the two a feed mostly stands at (a
+ * multiply a sample for each of the three feeds cost the unit 80 us of a half buffer, docs/MESSLAUF_1.md) */
+/* (used: x is always chain_rev, and with every call known the compiler folds it into a constant whose address decides
+ * the loops' addressing: 5 instructions more in them when .bss moved it 96 B, tests/target_budget.txt) */
+static __attribute__((noinline, used)) void chain_feed(int32_t *x, const int32_t *w, uint32_t n, int32_t f)
+{
+    uint32_t i;
+    if (f == 65536)
+        for (i = 0; i < n; i++) x[i] += w[i];
+    else if (f > 0)
+        for (i = 0; i < n; i++) x[i] += mulq16(w[i], (uint32_t)f);
+    else if (f)
+        for (i = 0; i < n; i++) x[i] -= mulq16(w[i], (uint32_t)-f);
+}
+/* the REVERB's input: its sends, and MIX 2's feeds of the other buses' wet (the CHORUS's, the SHIMMER's, the DELAY's
+ * echoes: out, fx_buses' wet so far, is the CHORUS's plus those, so out goes in at the DELAY's feed and the CHORUS's
+ * wet at the difference of the two), at the REVERB's level (MIX 2). All three feeds full: the sum the serial chain
+ * gave it. A bus asleep gives zeros and is passed by. Clamped before the reverb's Q15 multiply: several loud tracks
+ * plus the feeds must not wrap */
 static __attribute__((noinline)) const int32_t *chain_reverb(const int32_t *in, const int32_t *out, uint32_t n)
 {
     uint32_t i;
-    int32_t g = chain_g(3);
-    for (i = 0; i < n; i++)
-        chain_rev[i] = mulq16(clamp(in[i] + shim_wet[i] + out[i], -262143, 262143), (uint32_t)g << 1);   /* (Q16: the sum
-                                                         * of four loud tracks would wrap a Q15 multiply) */
+    int32_t g = chain_g(3), fd = chain_g(2) << 1, any = 0;
+    memcpy(chain_rev, in, n * sizeof chain_rev[0]);
+    chain_feed(chain_rev, out, n, fd);
+    if (cho_on)
+        chain_feed(chain_rev, cho_wet, n, (chain_g(0) << 1) - fd);
+    if (shim_live)
+        chain_feed(chain_rev, shim_wet, n, chain_g(1) << 1);
+    for (i = 0; i < n; i++) {
+        int32_t x = clamp(chain_rev[i], -262143, 262143);
+        any |= chain_rev[i] = g == 32768 ? x : mulq16(x, (uint32_t)g << 1);   /* (Q16: the sum of four loud tracks
+                                                         * would wrap a Q15 multiply) */
+    }
+    idl.chain_rev_nz = any != 0;                        /* (M-Vave-OP1: fx_buses skips the call while it holds zeros) */
     return chain_rev;
 }
 
 /* the DELAY and the REVERB for one block, after the CHORUS (cho_bus) and the SHIMMER: their inputs in, wet (the
  * CHORUS's, the DELAY's, the REVERB's) stereo-equal out */
+/* the DELAY's own loop for a block (M-Vave-OP1: out of line, with its sleep: the line's index and MIX's glide move on,
+ * the wet is the chorus's; 1 then, 0 after the loop) */
+static __attribute__((noinline)) uint32_t dly_block(const int32_t *dly_in, int32_t *wet, uint32_t n, int32_t fb, uint32_t dl)
+{
+    uint32_t i;
+    int32_t col = 2000 + song.g[G_DCOLOR] * 240, dmi, dm = dly_mix(&dmi), q = 0;   /* (MIX glides, GL_SEND) */
+    int32_t lp0 = dly_still(fx.dly_lp, col, fb);
+    if (idl.dly_nz || lp0 || idl_any32(dly_in, n)) {
+        for (i = 0; i < n; i++) {
+            int32_t y = cho_wet[i], x, w;               /* the chorus's (cho_bus) */
+            /* delay with a low-passed feedback */
+            x = dly_buf[(fx.dly_w - dl) & (DLY_LEN - 1u)];
+            fx.dly_lp += mulq15(x - fx.dly_lp, col);
+            w = clamp((dly_in[i] >> 1) + dly_fb(fx.dly_lp, fb), -32768, 32767);
+            dly_buf[fx.dly_w & (DLY_LEN - 1u)] = (int16_t)w;
+            fx.dly_w++;
+            y += mulq15(x * 2, (dm += dmi) >> GL_SH);
+            wet[i] = y;
+            q |= w | x;                                 /* (the line was written, or read, something not 0: dly_rest) */
+        }
+        fx.dmix = dm;
+        dly_rest(q | lp0, n);
+        return 0;
+    }
+    fx.dmix = dm + (int32_t)n * dmi;                    /* asleep */
+    fx.dly_w += n;
+    memcpy(wet, cho_wet, n * sizeof wet[0]);
+    return 1;
+}
+/* the REVERB's input (chain_reverb), or chain_rev as it is when that would compute zeros again: the sends 0, the
+ * SHIMMER asleep (shim_wet 0) and the wet so far too (the DELAY asleep, so it is the CHORUS's, 0 when cho_on is 0) */
+static __attribute__((noinline)) const int32_t *chain_stage(const int32_t *in, const int32_t *out, uint32_t n, uint32_t slept)
+{
+    if (slept && !(cho_on | shim_live) && !idl.chain_rev_nz && !idl_any32(in, n))
+        return chain_rev;
+    return chain_reverb(in, out, n);
+}
+
 static void fx_buses(const int32_t *dly_in, const int32_t *rev_in, int32_t *wet, uint32_t n)
 {
-    uint32_t i, dl = delay_samples();
-    int32_t fb = song.g[G_DFDBK] * 230, col = 2000 + song.g[G_DCOLOR] * 240;
-    int32_t dmix = song.g[G_DMIX] * 258;
-    int32_t rt;
+    uint32_t dl = delay_samples(), slept = 0;
+    int32_t fb = song.g[G_DFDBK] * 230, rt;
     if (pf.ew1 && fb < THR_FB)
         fb += mulq16(THR_FB - fb, (uint32_t)pf.ew1 << 1);   /* ECHO THROW (perform.c): more feedback while held, 0.7
                                                              * at most (the loop's gain below 1: it never runs away) */
@@ -834,25 +1287,17 @@ static void fx_buses(const int32_t *dly_in, const int32_t *rev_in, int32_t *wet,
     else if ((dl != fx.dl_cur) | fx.dxf)
         dly_glide(dly_in, wet, n, fb, dl);              /* M-Vave-OP1: TIME changed, the taps crossfade */
     else
-    for (i = 0; i < n; i++) {
-        int32_t y = cho_wet[i], x;                      /* the chorus's (cho_bus) */
-        /* delay with a low-passed feedback */
-        x = dly_buf[(fx.dly_w - dl) & (DLY_LEN - 1u)];
-        fx.dly_lp += mulq15(x - fx.dly_lp, col);
-        dly_buf[fx.dly_w & (DLY_LEN - 1u)] =
-            (int16_t)clamp((dly_in[i] >> 1) + dly_fb(fx.dly_lp, fb), -32768, 32767);
-        fx.dly_w++;
-        y += mulq15(x << 1, dmix);
-        wet[i] = y;
-    }
-    rev_in = chain_reverb(rev_in, wet, n);
+        slept = dly_block(dly_in, wet, n, fb, dl);      /* the DELAY's loop, or its sleep */
+    rev_in = chain_stage(rev_in, wet, n, slept);
     rt = song.g[G_RTYPE];
     rt = rt == 1 ? 1 : rt == 2 || rt == 3 ? 2 : 0;     /* (3: the retired SHIMMER, a HALL now) */
-    hl.side = 0;
-    if (rt != fx.rtype)
+    if (hj_due & 2u)
+        rev_hall_lag(rev_in, wet, n);                   /* M-Vave-OP1: a block late (hall_job; a TYPE turned meanwhile:
+                                                         * the next block's rev_switch, the kernel ran once) */
+    else if (hl.side = 0, rt != fx.rtype)
         rev_switch(rev_in, wet, n, rt);
     else if (rt >= 2)
-        rev_hall(rev_in, wet, n);
+        rev_hall(rev_in, wet, n);                       /* (a test calling fx_buses alone: no hall_due before) */
     else if (rt)
         rev_spring(rev_in, wet, n);
     else
@@ -898,6 +1343,7 @@ typedef struct {
     uint8_t type;                       /* the type running */
     uint8_t cnt;                        /* CRUSH: samples left of the held one */
     int32_t hp, lp1, lp2, dc, hold;     /* low cut (Q8), the two low-passes, DC blocker (Q8), CRUSH's held sample */
+    int32_t lvl;                        /* LEVEL (P_IC) gliding, Q12 << GL_SH (mixg_t; snapped as the DRIVE starts) */
 } ins_t;
 static ins_t ins[NTRK] __attribute__((section(".pool")));
 
@@ -925,7 +1371,7 @@ static inline int32_t ins_shape(uint32_t ty, int32_t v, uint32_t sh)
     case IT_FUZZ:
         return v > 0 ? (v > 20000 ? 20000 : v) : softclip(v) >> 1;
     case IT_CRUSH:                                      /* sh: 16 - BITS; to the nearest step */
-        return sh ? ((v + (1 << (sh - 1u))) >> sh) << sh : v;
+        return sh ? ((v + (1 << (sh - 1u))) >> sh) * (1 << sh) : v;
     default:
         return v;
     }
@@ -938,9 +1384,10 @@ static __attribute__((noinline)) void ins_drive(ins_t *s, const track_t *t, int3
     uint32_t i, ty = s->type, crush = ty == IT_CRUSH, sh = ins_bits_sh(t->p[P_IA]);
     uint32_t hold = INS_HOLD[clamp(t->p[P_IB], 0, 127) >> 3];
     int32_t a = t->p[P_IA], g = 4096 + a * a * 3;       /* DRIVE, Q12: 1x .. 12.8x, gentle at first */
-    int32_t k = ins_lpk(crush ? t->p[P_IC] : t->p[P_IB]), lvl = crush ? 4096 : LEVEL_Q12[t->p[P_IC] & 127];
+    int32_t k = ins_lpk(crush ? t->p[P_IC] : t->p[P_IB]), tl = crush ? 4096 : LEVEL_Q12[t->p[P_IC] & 127];
+    int32_t vl = s->lvl, dl = gl_step(&s->lvl, tl, GL_LVL);   /* LEVEL glides (GL_LVL a block) */
     for (i = 0; i < n; i++) {
-        int32_t x = b[i], y, v;
+        int32_t x = b[i], y, v, lvl = (vl += dl) >> GL_SH;
         s->w += clamp(tw - s->w, -SL_SLOPE, SL_SLOPE);
         if (crush) {
             if (!s->cnt) {
@@ -950,11 +1397,11 @@ static __attribute__((noinline)) void ins_drive(ins_t *s, const track_t *t, int3
             s->cnt--;
             y = s->hold;
         } else {
-            s->hp += ((x << 8) - s->hp) >> 8;            /* ~27 Hz low cut (Q8: no offset left by the rounding) */
+            s->hp += (x * 256 - s->hp) >> 8;            /* ~27 Hz low cut (Q8: no offset left by the rounding) */
             v = clamp(x - (s->hp >> 8), -230000, 230000);
             y = ins_shape(ty, ((v >> 3) * g) >> 9, 0);    /* (>> 3 first: 32 bits) */
         }
-        y <<= 4;                                        /* (x16: the low cutoffs' rounding leaves no offset) */
+        y *= 16;                                        /* (x16: the low cutoffs' rounding leaves no offset) */
         v = mulq16(y - s->lp1, (uint32_t)k);             /* TONE / LPF: two one-pole low-passes */
         y = v + s->lp1;
         s->lp1 = y + v;
@@ -964,17 +1411,18 @@ static __attribute__((noinline)) void ins_drive(ins_t *s, const track_t *t, int3
         y = (y + 8) >> 4;
         if (!crush) {
             y = (y * lvl) >> 12;                        /* LEVEL */
-            s->dc += ((y << 8) - s->dc) >> 9;           /* DC blocker, ~14 Hz (FUZZ's lopsided halves) */
+            s->dc += (y * 256 - s->dc) >> 9;           /* DC blocker, ~14 Hz (FUZZ's lopsided halves) */
             y -= s->dc >> 8;
         }
         b[i] = pf_mix(x, y, s->w);
     }
+    s->lvl = vl;
 }
 
 /* the DRIVE at rest at once (mix_part: TYPE turned OFF while the part was silent, its fade never ran) */
 static __attribute__((noinline)) void ins_rest(track_t *t)
 {
-    memset(&ins[(uint32_t)(t - trk) % NTRK], 0, sizeof(ins_t));
+    memset(&ins[trk_index(t) % NTRK], 0, sizeof(ins_t));
     t->ins_run = 0;
 }
 
@@ -982,7 +1430,7 @@ static __attribute__((noinline)) void ins_rest(track_t *t)
  * faded */
 static __attribute__((noinline)) void track_insert(track_t *t, int32_t *b, uint32_t n)
 {
-    ins_t *s = &ins[(uint32_t)(t - trk) % NTRK];
+    ins_t *s = &ins[trk_index(t) % NTRK];
     int32_t ty = (uint32_t)t->p[P_ITYPE] < IT_N ? t->p[P_ITYPE] : IT_OFF, tw;
     if (s->type != ty && !s->w)                         /* faded out: the new type from rest */
         s->type = (uint8_t)ty;
@@ -994,6 +1442,7 @@ static __attribute__((noinline)) void track_insert(track_t *t, int32_t *b, uint3
         }
         memset(s, 0, sizeof *s);                        /* starting: no stale filter */
         s->type = (uint8_t)ty;
+        s->lvl = (ty == IT_CRUSH ? 4096 : LEVEL_Q12[t->p[P_IC] & 127]) * (1 << GL_SH);   /* (LEVEL as set: no ramp from 0) */
     }
     ins_drive(s, t, b, n, tw);
     t->ins_run = s->w != 0;                             /* (mix_part calls again while it fades) */
@@ -1009,41 +1458,47 @@ static int32_t send_c[CTL], send_d[CTL], send_r[CTL], send_sh[CTL], wet[CTL], mi
 #endif
 
 /* Silent buses sleep only after 256 zero-output blocks and empty delay/filter states. A low-pass can retain
- * an inaudible +/-1 rounding residue, and its fractional remainder alone cannot produce output. */
-static uint8_t shim_live, shim_quiet;
+ * an inaudible +/-1 rounding residue, and its fractional remainder alone cannot produce output. (shim_live, shim_quiet:
+ * with cho_on at the top) */
+static void mixg_snap(const track_t *t, mixg_t *g);   /* (below) */
 static __attribute__((noinline)) void shimmer_send(const track_t *t, const int32_t *b, uint32_t n SM_DECL)
 {
+    mixg_t *mg = &mixg[trk_index(t) % NTRK];
     uint32_t i;
-    int32_t g = t->p[P_SHIM] * 258, lvl = LEVEL_Q12[t->p[P_LEVEL] & 127];
-    int32_t lim = 0x7FFFFFFF / (g | 1);
+    int32_t tg, vg, dg, dl, vl, lim;
+    if (!mg->set)
+        mixg_snap(t, mg);                               /* (mix_part did: a test calling this alone gets the values at once) */
+    tg = t->p[P_SHIM] * 258, vg = mg->sh, dg = gl_step(&mg->sh, tg, GL_SEND);   /* the send glides (GL_SEND) */
+    dl = mg->dlvl, vl = mg->lvl - (int32_t)n * dl;      /* LEVEL's ramp again (mix_part's loop ran it to its end) */
+    lim = ((vg >> GL_SH) > tg ? vg >> GL_SH : tg) | 1;  /* the clamp: 0x7FFFFFFF / the loudest of start and value */
+    lim = lim == mg->sh_d ? mg->sh_lim : send_lim(&mg->sh_d, &mg->sh_lim, lim);
     SM(shl) = 1;                                        /* (two cores: the sums' flag, shim_live after the parts) */
     for (i = 0; i < n; i++) {
-        int32_t x = ((b[i] >> 2) * lvl) >> 10;
-        SM(sh)[i] += mulq15(clamp(x, -lim, lim), g);
+        int32_t x = ((b[i] >> 2) * ((vl += dl) >> GL_SH)) >> 10;
+        SM(sh)[i] += mulq15(clamp(x, -lim, lim), (vg += dg) >> GL_SH);
     }
+    mg->sh = vg;
 }
 
-/* a stage's input at its level g (Q15, below 1: MIX 2; as Q16: several loud tracks' sends would wrap a Q15 multiply) */
-static __attribute__((noinline)) void chain_scale(int32_t *x, uint32_t n, int32_t g)
+/* the SHIMMER's bus after the parts: its kernel of the block before's sends (hall_job) if the second core did not run
+ * it, its stereo into the mix; this block's sends latched (they keep the bus awake: they are sound to come); then its
+ * sleep */
+static __attribute__((noinline)) void shimmer_bus(uint32_t n)
 {
     uint32_t i;
-    for (i = 0; i < n; i++)
-        x[i] = mulq16(x[i], (uint32_t)g << 1);
-}
-static __attribute__((noinline)) void shimmer_bus(int32_t *out, uint32_t n)
-{
-    uint32_t i;
-    int32_t g = chain_g(1);
-    if (!shim_live)
+    if (!(hj_due & 1u)) {                               /* asleep until now: a part's send this block woke it (shim_live) */
+        if (shim_live)
+            memcpy(hj_sin, send_sh, n * sizeof hj_sin[0]);
         return;
-    if (g != 32768)
-        chain_scale(send_sh, n, g);                 /* (MIX 2's SHIMMER level on its input) */
-    hall_block(&shim_hl, shim_comb, shim_ap, shim_shb, send_sh, out, shim_p[0], shim_p[1], 1);
+    }
+    if (!(hj_done & 1u))
+        hall_job(1u, n);
     for (i = 0; i < n; i++) {
         mix_l[i] += shim_hl.sd[i];
         mix_r[i] -= shim_hl.sd[i];
     }
-    if (shim_hl.m | shim_hl.s | shim_hl.x | shim_hl.hp | (shim_hl.shlp < -1 || shim_hl.shlp > 1))
+    memcpy(hj_sin, send_sh, n * sizeof hj_sin[0]);
+    if (idl_any32(hj_sin, n) | shim_hl.m | shim_hl.s | shim_hl.x | shim_hl.hp | (shim_hl.shlp < -1 || shim_hl.shlp > 1))
         shim_quiet = 0;
     else if (!++shim_quiet) {
         int32_t busy = 0;
@@ -1056,20 +1511,6 @@ static __attribute__((noinline)) void shimmer_bus(int32_t *out, uint32_t n)
     }
 }
 
-/* the chain after the CHORUS: its wet into the SHIMMER (a stage with something to take wakes up) and both into the DELAY */
-static __attribute__((noinline)) void chain_shimmer_in(uint32_t n)
-{
-    uint32_t i;
-    shim_live = 1;
-    for (i = 0; i < n; i++)
-        send_sh[i] += cho_wet[i];
-}
-static __attribute__((noinline)) void chain_delay_in(uint32_t n)
-{
-    uint32_t i;
-    for (i = 0; i < n; i++)
-        send_d[i] = clamp(send_d[i] + cho_wet[i] + shim_wet[i], -262143, 262143);
-}
 /* the CHORUS's stereo: its side to the left and from the right of the dry mix (cho_wet, the mid, is in wet) */
 static __attribute__((noinline)) void cho_side_mix(uint32_t n)
 {
@@ -1094,28 +1535,75 @@ static __attribute__((noinline)) void shimmer_return(uint32_t n)
  * perf_mute_sd) and passes the DRIVE by (the spread of a distorted chord is its voices' clean difference). The sends
  * take b, mono, as before. SPRD 0, MONO or LEGATO: mix_part's own loop, bit for bit as before. The cost: a block's
  * clear and sum of spread_buf, the side and a wider mix loop, per part; per voice none (it picks its buffer) */
+/* the mix's values of this block (the targets its gains glide to): LEVEL, the pan gains (SPREAD's two pairs, else the
+ * one pair and 0), the sends CHO DLY REV, as mix_part and mix_spread read them; mixg_snap puts them in the state */
+typedef struct { int32_t lvl, gl, gr, gld, grd, c, d, r; } mixv_t;
+static __attribute__((noinline)) void mix_values(const track_t *t, mixv_t *v)   /* (once a part a block: out of line) */
+{
+    int32_t pan = t->p[P_PAN];
+    v->lvl = LEVEL_Q12[t->p[P_LEVEL] & 127];
+    if (T_SPREAD(t)) {
+        int32_t s = (t->p[P_SPRD] + 1) >> 1, pa = clamp(pan - s, -64, 63), pb = clamp(pan + s, -64, 63);
+        int32_t gla = PAN_GL(pa), gra = PAN_GR(pa), glb = PAN_GL(pb), grb = PAN_GR(pb);
+        v->gl = (gla + glb) >> 1, v->gr = (gra + grb) >> 1, v->gld = (gla - glb) >> 1, v->grd = (gra - grb) >> 1;
+    } else {
+        v->gl = PAN_GL(pan), v->gr = PAN_GR(pan);
+        v->gld = v->grd = 0;
+    }
+    v->c = t->p[P_CHOR] * 258, v->d = t->p[P_DLY] * 258, v->r = t->p[P_REV] * 258;
+}
+/* a part's gains at their values at once: boot, or the part from silence (its last block went through mix_part's
+ * silent path: set 0), so a note starts at its LEVEL; the SHIMMER send too */
+static __attribute__((noinline)) void mixg_snap(const track_t *t, mixg_t *g)
+{
+    mixv_t v;                                           /* (declared above shimmer_send) */
+    mix_values(t, &v);
+    g->lvl = v.lvl * (1 << GL_SH), g->gl = v.gl * (1 << GL_SH), g->gr = v.gr * (1 << GL_SH);   /* (* not <<: the side */
+    g->gld = v.gld * (1 << GL_SH), g->grd = v.grd * (1 << GL_SH);                                /* pair can be negative) */
+    g->c = v.c * (1 << GL_SH), g->d = v.d * (1 << GL_SH), g->r = v.r * (1 << GL_SH), g->sh = t->p[P_SHIM] * 258 * (1 << GL_SH);
+    g->dlvl = 0;
+    g->set = 1;
+}
+/* the sends' clamp of the block: the loudest of a send's start and its value (a ramp stays between them); the divide
+ * only when that loudest moved (send_lim) */
+static inline int32_t mix_xmax(mixg_t *g, const mixv_t *v)
+{
+    int32_t m = g->c >> GL_SH, k;
+    k = g->d >> GL_SH, m = k > m ? k : m;
+    k = g->r >> GL_SH, m = k > m ? k : m;
+    m = v->c > m ? v->c : m, m = v->d > m ? v->d : m, m = v->r > m ? v->r : m;
+    m |= 1;
+    return m == g->xm_d ? g->xm_lim : send_lim(&g->xm_d, &g->xm_lim, m);
+}
+
 static __attribute__((noinline)) void mix_spread(track_t *t, int32_t *b, uint32_t n SM_DECL)
 {
     int32_t *d = SPREAD_BUF(t);
-    uint32_t i;
-    int32_t lvl = LEVEL_Q12[t->p[P_LEVEL] & 127], pan = t->p[P_PAN], s = (t->p[P_SPRD] + 1) >> 1;
-    int32_t pa = clamp(pan - s, -64, 63), pb = clamp(pan + s, -64, 63);
-    int32_t gla = 4096 - (pa > 0 ? pa * 64 : 0), gra = 4096 + (pa < 0 ? pa * 64 : 0);
-    int32_t glb = 4096 - (pb > 0 ? pb * 64 : 0), grb = 4096 + (pb < 0 ? pb * 64 : 0);
-    int32_t glm = (gla + glb) >> 1, grm = (gra + grb) >> 1, gld = (gla - glb) >> 1, grd = (gra - grb) >> 1;
-    int32_t c = t->p[P_CHOR] * 258, dl = t->p[P_DLY] * 258, r = t->p[P_REV] * 258, pk = t->peak;
-    int32_t xmax = c > dl ? c : dl;
-    xmax = 0x7FFFFFFF / ((xmax > r ? xmax : r) | 1);
+    uint32_t i, k = trk_index(t);
+    mixg_t *g = &mixg[k % NTRK];
+    mixv_t v;
+    int32_t il, igl, igr, igld, igrd, ic, id, ir, vl, vgl, vgr, vgld, vgrd, vc, vd, vr, xmax, pk = t->peak;
     for (i = 0; i < n; i++)
-        d[i] = (d[i] << 1) - b[i];                      /* left - right */
+        d[i] = d[i] * 2 - b[i];                      /* left - right */
     slicer_track_sd(t, b, d, n);                        /* (M-Vave-OP1: the SLICER first, then the DRIVE) */
     if (t->p[P_ITYPE] | t->ins_run)
         track_insert(t, b, n);                          /* (the mono sum) */
-    if (eqa.run[t - trk] | eqx.req[t - trk])
+    if (eqa.run[k] | eqx.req[k])
         track_eq(t, b, d, n);                           /* (M-Vave-OP1: the EQ, the side too) */
-    if ((pf.mute >> (t - trk)) & 1u)
-        perf_mute_sd((uint32_t)(t - trk), b, d, n);
+    if ((pf.mute >> k) & 1u)
+        perf_mute_sd(k, b, d, n);
+    mix_values(t, &v);                                  /* the gains glide to the values (mixg_t: GL_LVL, GL_PAN, GL_SEND) */
+    xmax = mix_xmax(g, &v);
+    il = gl_step(&g->lvl, v.lvl, GL_LVL), vl = g->lvl;
+    igl = gl_step(&g->gl, v.gl, GL_PAN), vgl = g->gl;
+    igr = gl_step(&g->gr, v.gr, GL_PAN), vgr = g->gr;
+    igld = gl_step(&g->gld, v.gld, GL_PAN), vgld = g->gld;
+    igrd = gl_step(&g->grd, v.grd, GL_PAN), vgrd = g->grd;
+    ic = gl_step(&g->c, v.c, GL_SEND), vc = g->c;
+    id = gl_step(&g->d, v.d, GL_SEND), vd = g->d;
+    ir = gl_step(&g->r, v.r, GL_SEND), vr = g->r;
     for (i = 0; i < n; i++) {
+        int32_t lvl = (vl += il) >> GL_SH, c = (vc += ic) >> GL_SH, dl = (vd += id) >> GL_SH, r = (vr += ir) >> GL_SH;
         int32_t x = ((b[i] >> 2) * lvl) >> 10, a = x < 0 ? -x : x, y = ((d[i] >> 2) * lvl) >> 10;
         int32_t xs = clamp(x, -xmax, xmax);
         if (a > pk)
@@ -1126,20 +1614,22 @@ static __attribute__((noinline)) void mix_spread(track_t *t, int32_t *b, uint32_
             SM(d)[i] += mulq15(xs, dl);
         if (r)
             SM(v)[i] += mulq15(xs, r);
-        SM(l)[i] += ((x * glm) >> 12) + ((y * gld) >> 12);
-        SM(r)[i] += ((x * grm) >> 12) + ((y * grd) >> 12);
+        SM(l)[i] += ((x * ((vgl += igl) >> GL_SH)) >> 12) + ((y * ((vgld += igld) >> GL_SH)) >> 12);
+        SM(r)[i] += ((x * ((vgr += igr) >> GL_SH)) >> 12) + ((y * ((vgrd += igrd) >> GL_SH)) >> 12);
     }
+    g->lvl = vl, g->gl = vgl, g->gr = vgr, g->gld = vgld, g->grd = vgrd, g->c = vc, g->d = vd, g->r = vr;
+    g->dlvl = il;
     t->peak = pk;
 }
 
-/* a part's cost for the second core's split (mix_split, after Felucca 1.6.1 / Jangada): its voices rendered x its
- * engine's cost a voice (ENG_VCOST: the host's instructions a sample, tests/cpu_baseline.txt at 8 notes held less the
- * idle mix, over 8 voices; the engines it lacks scaled from the host's time a voice, ~9 instructions a ns; the FPU
- * engines by the unit's measure, a WSHAPE voice ~6.3 % of the audio's time, about three ANALOG voices), and the DRIVE,
- * EQ and sends while it sounds or its tail runs. ENGINES[] order, a retired number 0. An estimate: it only steers the
- * split, the sound does not depend on it (plan step 4 may measure the parts' time on the unit instead) */
+/* a part's cost a voice for the second core's split where nothing was measured yet (part_ticks, after Felucca 1.6.1 /
+ * Jangada; the audio plan's 2.8a: the split goes by the parts' measured ticks, aprof.c, and this is its fallback):
+ * ENG_VCOST is the host's instructions a sample, tests/cpu_baseline.txt at 8 notes held less the idle mix, over 8
+ * voices; the engines it lacks scaled from the host's time a voice, ~9 instructions a ns; the FPU engines by the unit's
+ * first measure, a WSHAPE voice ~6.3 % of the audio's time, about three ANALOG voices. ENGINES[] order, a retired number
+ * 0. An estimate (the device run of 2026-12-12 read a HRMNC voice at three times a WSHAPE voice, not 1.3): it only
+ * steers the split for a block, the sound does not depend on it */
 #if FELUCCA_CPU2
-static uint16_t part_cost[NPART];                       /* the last block's, per part */
 static const uint16_t ENG_VCOST[NENGINES] = {
     147,                /* 0 ANALOG */
     0, 0,               /* 1 DIGITAL, 2 PHASE (retired) */
@@ -1165,17 +1655,37 @@ static const uint16_t ENG_VCOST[NENGINES] = {
 };
 #endif
 
+/* a part's prelude: what runs once a block before its voices, on this core (the matrix's per-block values into t->p,
+ * mod.c; SPREAD this block; voice.c track_render_begin). mix_part's, unless the part's voices go to both cores: then
+ * before the job is handed over (mix_parts2: the second core reads what it wrote) */
+static void mix_part_begin(track_t *t)
+{
+    mod_begin(t);
+    T_SPREAD(t) = t->p[P_SPRD] > 0 && (trk_vmode(t) == V_POLY || trk_vmode(t) == V_UNISON);   /* (SPREAD, mix_spread) */
+    track_render_begin(t);
+}
+#if FELUCCA_CPU2
+static uint32_t c1_voices_join(track_t *t, int32_t *b, uint32_t n, uint32_t vm);   /* (below) */
+#endif
 /* one synth part into the dry mix and the sends of sm (mx[0]; mx[1] on the second core); a part with no voice sounding
- * costs the LFO tick and a cleared buffer only (after the DRIVE tail has run out) */
-static void mix_part(track_t *t, uint32_t n SM_DECL)
+ * costs the LFO tick and a cleared buffer only (after the DRIVE tail has run out). vx: the part's voices the second
+ * core renders meanwhile (c1_voices): this core renders the others, adds its buffer in, and the part goes on as one */
+static void mix_part(track_t *t, uint32_t n SM_DECL VX_DECL)
 {
     int32_t *b = SM(b);
-    uint32_t i, k = (uint32_t)(t - trk), nr;
-    mod_begin(t);                                       /* the matrix's per-block values into t->p (mod.c) */
-    T_SPREAD(t) = t->p[P_SPRD] > 0 && (trk_vmode(t) == V_POLY || trk_vmode(t) == V_UNISON);   /* (SPREAD, mix_spread) */
-    nr = track_render(t, b, n);
+    uint32_t i, k = trk_index(t), nr;
+    mixg_t *g = &mixg[k % NTRK];
 #if FELUCCA_CPU2
-    part_cost[k % NPART] = (uint16_t)(nr * ENG_VCOST[eng_idx(t->engine)] + (nr || t->tail ? 60u : 0u));
+    if (!(vx & 0x100u))
+        mix_part_begin(t);
+    nr = track_render_voices(t, b, n, ~vx & 0xFFu, (uint32_t)(sm - mx));
+    if (vx & 0xFFu)
+        nr += c1_voices_join(t, b, n, vx & 0xFFu);
+    nr = track_render_end(t, b, n, nr);
+    t->nr = (uint8_t)nr;                                /* (the split's fallback, part_ticks) */
+#else
+    mix_part_begin(t);
+    nr = track_render_end(t, b, n, track_render_voices(t, b, n, 0xFFu, 0));
 #endif
     if (nr)
         t->tail = 16;                                   /* blocks of DRIVE / EQ state to run out after the last voice */
@@ -1187,8 +1697,12 @@ static void mix_part(track_t *t, uint32_t n SM_DECL)
             ins_rest(t);                                /* TYPE OFF while silent: no fade-out left for the next note */
         if (MOD(t).on)
             mod_end(t);
+        g->set = 0;                                     /* (the mix's gains snap to the values at the next note) */
         return;
     }
+    if (!g->set)
+        mixg_snap(t, g);                                /* from silence: the gains at their values, no ramp */
+    SM(used) = 1;                                       /* (the sums get this part: mix_block clears them next block) */
     if (T_SPREAD(t))
         mix_spread(t, b, n SM_ARG(sm));
     else {
@@ -1200,14 +1714,22 @@ static void mix_part(track_t *t, uint32_t n SM_DECL)
         if ((pf.mute >> k) & 1u)
             perf_mute(k, b, n);                         /* perform.c: a black key in the FX layer */
     }
-    if (!T_SPREAD(t)) {                                 /* (the mix's values read after the calls: none is held over
-                                                         * them, no spill in the loop: the ISR's cost as before 1.5) */
-        int32_t lvl = LEVEL_Q12[t->p[P_LEVEL] & 127], pan = t->p[P_PAN];
-        int32_t gl = 4096 - (pan > 0 ? pan * 64 : 0), gr = 4096 + (pan < 0 ? pan * 64 : 0);
-        int32_t c = t->p[P_CHOR] * 258, d = t->p[P_DLY] * 258, r = t->p[P_REV] * 258, pk = t->peak;
-        int32_t xmax = c > d ? c : d;
-        xmax = 0x7FFFFFFF / ((xmax > r ? xmax : r) | 1);   /* sends: loud chords at a high LEVEL */
+    if (!T_SPREAD(t)) {                                 /* (the ramps' values read after the calls: none is held over
+                                                         * them; the loop 53 -> 68 instructions a sample with the six
+                                                         * gains gliding, target_budget.py mix_part) */
+        mixv_t v;
+        int32_t il, igl, igr, ic, id, ir, vl, vgl, vgr, vc, vd, vr, xmax, pk = t->peak;
+        mix_values(t, &v);                              /* the gains glide to the values (mixg_t: GL_LVL, GL_PAN, GL_SEND) */
+        xmax = mix_xmax(g, &v);                         /* sends: loud chords at a high LEVEL */
+        il = gl_step(&g->lvl, v.lvl, GL_LVL), vl = g->lvl;
+        igl = gl_step(&g->gl, v.gl, GL_PAN), vgl = g->gl;
+        igr = gl_step(&g->gr, v.gr, GL_PAN), vgr = g->gr;
+        ic = gl_step(&g->c, v.c, GL_SEND), vc = g->c;
+        id = gl_step(&g->d, v.d, GL_SEND), vd = g->d;
+        ir = gl_step(&g->r, v.r, GL_SEND), vr = g->r;
+        g->gld = g->grd = 0;                            /* (no SPREAD: its side pair from 0 when it comes) */
         for (i = 0; i < n; i++) {
+            int32_t lvl = (vl += il) >> GL_SH, c = (vc += ic) >> GL_SH, d = (vd += id) >> GL_SH, r = (vr += ir) >> GL_SH;
             int32_t x = ((b[i] >> 2) * lvl) >> 10, a = x < 0 ? -x : x;   /* pre-shift: 8 loud voices */
             int32_t xs = clamp(x, -xmax, xmax);         /* sends: mulq15 would overflow */
             if (a > pk)
@@ -1218,12 +1740,14 @@ static void mix_part(track_t *t, uint32_t n SM_DECL)
                 SM(d)[i] += mulq15(xs, d);
             if (r)
                 SM(v)[i] += mulq15(xs, r);
-            SM(l)[i] += (x * gl) >> 12;
-            SM(r)[i] += (x * gr) >> 12;
+            SM(l)[i] += (x * ((vgl += igl) >> GL_SH)) >> 12;
+            SM(r)[i] += (x * ((vgr += igr) >> GL_SH)) >> 12;
         }
+        g->lvl = vl, g->gl = vgl, g->gr = vgr, g->c = vc, g->d = vd, g->r = vr;
+        g->dlvl = il;
         t->peak = pk;
     }
-    if (t->p[P_SHIM])
+    if (t->p[P_SHIM] | g->sh)                           /* (the send glides down to 0 before it stops) */
         shimmer_send(t, b, n SM_ARG(sm));
     if (pf.thr)
         perf_throw(t, b, SM(d), SM(v), n);              /* perform.c: REV / ECHO THROW (1.5.1), the sends towards full */
@@ -1289,15 +1813,57 @@ static __attribute__((noinline)) void perf_master(int32_t *out, uint32_t n)
 #endif
 static uint32_t c1_blocks;                              /* blocks the second core took parts of (console, INFO) */
 
-static void c1_parts(uint32_t arg)                      /* arg: the parts (bit k = part k) | n << 8 */
+/* ---- a part's voices on both cores (the audio plan's 2.8b, docs/DUALCORE_PLAN.md step 7): a single part with eight
+ * expensive voices is the case the split by parts cannot help (the run of 2026-12-12: 8 HRMNC AIR PAD voices 156 % of
+ * a half, the second core at 0 %). So a block's job may carry, besides whole parts, the voices of a mask of one part:
+ * the second core renders them into its b (c1_voices, after its whole parts, which use b as scratch), this core renders
+ * the part's other voices into its own b, waits, adds the two (integer sums: the same bits as one core's, whatever the
+ * order) and goes on with the part once (SPREAD's sum, the engine's post, DRIVE, EQ, the sends: mix_part). What the
+ * two halves share is read only: the part's terms of the block (voice.c vblk, written by the prelude on this core
+ * before the job is handed over, protocol step 1 of hal/fm1_cpu1.h), its values (mod_begin before the job, mod_end
+ * after), the tables; each voice writes its own state and the core's scratch (vmod_t.sc: plaits_voice.c PLV). Only
+ * engines whose voices touch nothing of the part's may split (engine_t.vsplit: WSHAPE, HRMNC), never a SPREAD part
+ * (its left voices share a buffer), and only with the second core's FPU right (C1_FPU). The job's argument: the parts'
+ * mask (bits 0..3), n (8..13), the split part (14..15), its voices for the second core (16..23) and the hall kernels
+ * it has (24..25: hall_job, after its parts); the mailbox's protocol is as it was, one job a block */
+#define C1_ARG(m, n, k, vm) ((m) | (n) << 8 | (k) << 14 | (vm) << 16)
+static void c1_voices(uint32_t k, uint32_t vm, uint32_t n)   /* on the second core: the voices vm of part k into mx[1].b */
 {
-    uint32_t i, n = arg >> 8;
+    mx[1].vnr = (uint8_t)track_render_voices(&trk[k], mx[1].b, n, vm, 1);
+}
+static void c1_parts(uint32_t arg)                      /* arg: C1_ARG */
+{
+    uint32_t i, n = arg >> 8 & 63u, vm = arg >> 16 & 255u;
     mixsum_t *sm = &mx[1];
     for (i = 0; i < n; i++)
         sm->l[i] = sm->r[i] = sm->c[i] = sm->d[i] = sm->v[i] = sm->sh[i] = 0;
     for (i = 0; i < NPART; i++)
         if (arg >> i & 1u)
-            mix_part(&trk[i], n, sm);
+            AP_PART(ap_part_c1[i], mix_part(&trk[i], n, sm, 0));
+    if (vm)
+        AP_PART(ap_part_c1[arg >> 14 & 3u], c1_voices(arg >> 14 & 3u, vm, n));
+    if (arg >> 24)
+        hall_job(arg >> 24, n);                         /* (its ticks: ap_hall) */
+}
+/* this core, the split part's own voices rendered into b: the second core's added in (its ticks waited for go to the
+ * wait, not the part: ap_vwait, mix_parts2); returns the voices it rendered. It stopped answering: its voices here */
+static uint32_t ap_vwait;
+static __attribute__((noinline)) uint32_t c1_voices_join(track_t *t, int32_t *b, uint32_t n, uint32_t vm)
+{
+    uint32_t i, t0 = AP_TICKS();
+    if (C1_WAIT())
+        c1_voices(trk_index(t) % NPART, vm, n);
+    ap_vwait = AP_TICKS() - t0;
+    for (i = 0; i < n; i++)
+        b[i] += mx[1].b[i];
+    return mx[1].vnr;
+}
+/* whether part k's voices may go to both cores this block (the engine, SPREAD, the FPU) */
+static uint32_t mix_vsplit_ok(uint32_t k)
+{
+    const track_t *t = &trk[k];
+    return ENGINES[t->engine]->vsplit && C1_FPU() &&
+           !(t->p[P_SPRD] > 0 && (trk_vmode(t) == V_POLY || trk_vmode(t) == V_UNISON));
 }
 
 /* the parts that compute on the FPU: the Plaits engines and ACID (ENGINES[] 17..22, core.h FM1_FPU) and a part whose
@@ -1311,26 +1877,91 @@ static __attribute__((noinline)) uint32_t mix_fpu_parts(void)
             m |= 1u << i;
     return m;
 }
-/* which parts go to the second core: the split of the last block's costs that leaves the busier core the least; none
- * when that saves less than handing them over costs (C1_HAND) */
-#define C1_HAND 40u
+/* a part's cost for the split, in TIMER4 ticks (24 a us; a block is 17 415): the ticks its render took last block on
+ * whichever core had it (aprof.c ap_part_last), or, where that measured nothing of what it will cost now (nothing
+ * yet: the host, the first block; a part silent last block whose voices started this block, so the measure is a
+ * cleared buffer and the LFO tick), the estimate: its voices now x ENG_VCOST, 5/2 ticks a unit (a WSHAPE voice 450 =
+ * 1 125 ticks, 6.5 % of a block, the first run's 6.3 %), and 150 for the DRIVE, EQ and sends while it sounds or its
+ * tail runs. The voices are counted after events_block (the chord struck this block is in the count) */
+static uint32_t part_ticks(uint32_t k, uint32_t *nv)   /* *nv: its voices sounding */
+{
+    const track_t *t = &trk[k];
+    uint32_t c = ap_part_last(k), n = 0, i;
+    for (i = 0; i < NVOICE; i++)
+        n += t->v[i].active;
+    *nv = n;
+    if (c && (t->nr || !n))
+        return c;
+    return n * ENG_VCOST[eng_idx(t->engine)] * 5u / 2u + (n || t->tail ? 150u : 0u);
+}
+/* Which parts go to the second core: minimize the longer of the two concurrent renders. Events run before the job,
+ * and FX, master and out after its join. Their time is the same for every split. A split must save more than its
+ * hand-over (C1_HAND: mailbox and join, ~4 us), so subtract that cost once from the local-only render's time. Then
+ * try moving voices of the dearest splittable part at its cost per voice, against every mask of the other parts.
+ * The second core's hall kernels (c1_fix: each one's ticks the last time it ran, on either core: hall_job; 0 on the
+ * host, which has no timer) are its load before any part; with them handed over a split need not save the hand-over.
+ * Returns C1_ARG without n (the parts' mask, the split part, and its first v sounding voices for the second core). */
+#define C1_HAND 100u
+static uint32_t c1_fix;
 static uint32_t mix_split(void)
 {
-    uint32_t m, i, best = 0, all = 0, lo, keep = C1_FPU() ? 0u : mix_fpu_parts();
-    for (i = 0; i < NPART; i++)
-        all += part_cost[i];
-    lo = all;
-    for (m = 1; m < (1u << NPART) - 1u; m++) {
-        uint32_t a = 0, w;
+    uint32_t m, i, best = 0, all, lo, keep = C1_FPU() ? 0u : mix_fpu_parts();
+    uint32_t nv[NPART], k = NPART, ck = 0, bv = 0, vm = 0;
+    uint32_t a[1u << NPART];                            /* every set's cost: a[m] = a[m less its top part] + that part's
+                                                         * (15 adds; before, the four parts tested and summed for each of
+                                                         * the 14 masks a block) */
+    a[0] = 0;
+    for (i = 0; i < NPART; i++) {
+        uint32_t c = part_ticks(i, &nv[i]);
+        for (m = 0; m < 1u << i; m++)
+            a[m | 1u << i] = a[m] + c;
+        if (c > ck && nv[i] >= 2u && !(keep >> i & 1u) && mix_vsplit_ok(i)) {
+            ck = c;
+            k = i;
+        }
+    }
+    all = a[(1u << NPART) - 1u];
+    if (!c1_fix && all <= C1_HAND)
+        return 0;
+    lo = !c1_fix ? all - C1_HAND : all > c1_fix ? all : c1_fix;   /* (kernels handed over: the hand-over is paid) */
+    for (m = 1; m < 1u << NPART; m++) {
+        uint32_t w0, w;
         if (m & keep)
             continue;
-        for (i = 0; i < NPART; i++)
-            if (m >> i & 1u)
-                a += part_cost[i];
-        w = (a > all - a ? a : all - a) + C1_HAND;
+        w0 = all - a[m];
+        w = a[m] + c1_fix;
+        w = w0 > w ? w0 : w;                            /* the longer of the two renders */
         if (w < lo) {
             lo = w;
             best = m;
+        }
+    }
+    if (k < NPART) {
+        uint32_t cv = ck / nv[k], v;                    /* a voice's ticks (the one divide a block) */
+        for (m = 0; m < 1u << NPART; m++) {
+            uint32_t c0, c1;
+            if ((m & keep) || (m >> k & 1u))
+                continue;
+            c0 = all - a[m];                            /* this core with the split part whole .. */
+            c1 = a[m] + c1_fix;
+            for (v = 1; v < nv[k]; v++) {               /* .. v of its voices moved over, while the busier core falls */
+                uint32_t w0 = c0 - v * cv, w1 = c1 + v * cv, w = w0 > w1 ? w0 : w1;
+                if (w >= lo && w1 >= w0)
+                    break;
+                if (w < lo) {
+                    lo = w;
+                    best = m;
+                    bv = v;
+                }
+            }
+        }
+        if (bv) {
+            for (i = 0; i < NVOICE && bv; i++)
+                if (trk[k].v[i].active) {
+                    vm |= 1u << i;
+                    bv--;
+                }
+            return best | k << 14 | vm << 16;
         }
     }
     return best;
@@ -1341,6 +1972,7 @@ static __attribute__((noinline)) void c1_add(uint32_t n)
 {
     const mixsum_t *sm = &mx[1];
     uint32_t i;
+    mix_used = 1;
     for (i = 0; i < n; i++) {
         mix_l[i] += sm->l[i];
         mix_r[i] += sm->r[i];
@@ -1351,21 +1983,58 @@ static __attribute__((noinline)) void c1_add(uint32_t n)
     }
 }
 
-/* the parts of a block: those of the split (mix_split) on the second core, the others here, then its sums added */
+/* the parts of a block: those of the split (mix_split) on the second core, the others here, then its sums added; a
+ * split part's voices on both (c1_voices): its prelude before the job, the part itself last here, its join inside
+ * mix_part (the second core's whole parts are done by then too: one job) */
 static __attribute__((noinline)) void mix_parts2(uint32_t n)
 {
-    uint32_t i, m = C1_SPLIT() & ((1u << NPART) - 1u);
-    if (m && !C1_RUN(c1_parts, m | n << 8))
-        m = 0;
-    c1_blocks += m != 0;
+    uint32_t i, hf = C1_FPU() ? hj_c1 : 0u, d, m, k, vm, vx = 0;
+    c1_fix = 0;
+    for (i = 0; i < 2u; i++)
+        if (hf >> i & 1u)
+            c1_fix += ap_hall[i];
+    d = C1_SPLIT(), m = d & ((1u << NPART) - 1u), k = d >> 14 & 3u, vm = d >> 16 & 255u;
+    if (vm && !(m >> k & 1u) && mix_vsplit_ok(k)) {
+        mix_part_begin(&trk[k]);                        /* (protocol step 1: the job reads what it wrote) */
+        vx = 0x100u;
+    } else
+        vm = 0;
+    if ((m | vm | hf) && !C1_RUN(c1_parts, C1_ARG(m, n, k, vm) | hf << 24))
+        m = vm = hf = 0;
+    c1_blocks += (m | vm | hf) != 0;
+    vx |= vm;
     for (i = 0; i < NPART; i++)
-        if (!(m >> i & 1u))
-            mix_part(&trk[i], n, &mx[0]);
-    if (m) {
-        if (C1_WAIT())                                  /* it stopped answering (held from now on): its parts here */
-            c1_parts(m | n << 8);
-        c1_add(n);
+        if (!(m >> i & 1u) && !(vx && i == k))
+            AP_PART(ap_part_c0[i], mix_part(&trk[i], n, &mx[0], 0));
+    if (vx) {                                           /* the split part last (its join waits for the whole job) */
+        ap_vwait = 0;
+        AP_PART(ap_part_c0[k], mix_part(&trk[k], n, &mx[0], vx));
+        ap_part_c0[k] -= ap_vwait;
+        ap.half[AP_WAIT] += ap_vwait;
+        ap.t += ap_vwait;                               /* (not the parts' stage) */
+        if (vm) {                                       /* the part's ticks: both cores' (the next split's measure of
+                                                         * the whole part); the second core's share into its load */
+            ap_part_c0[k] += ap_part_c1[k];
+            ap.c1_half += ap_part_c1[k];
+        }
     }
+    if (m | hf) {
+        AP_MARK(AP_PARTS);
+        if (C1_WAIT()) {                                /* it stopped answering (held from now on): its parts here, and
+                                                         * its kernels (again, if it was in them: one block's sound) */
+            AP_MARK(AP_WAIT);
+            c1_parts(C1_ARG(m, n, 0u, 0u) | hf << 24);
+        } else
+            AP_MARK(AP_WAIT);
+        if (m)
+            c1_add(n);
+        if (hf) {
+            hj_done = (uint8_t)hf;
+            ap.c1_half += c1_fix;                       /* (its load: INFO's CPU row, cpu2_pct; voice.c voice_c1_q4) */
+            ap.hall_half += c1_fix;
+        }
+    }
+    ap_parts_done(m);
 }
 
 /* after the parts, on this core: what they share (the LFOs' S&H from the shared generator, part by part as one core
@@ -1382,38 +2051,62 @@ static __attribute__((noinline)) void mix_parts_end(void)
 }
 #endif
 
+/* M-Vave-OP1: the sums are cleared at a block's start only when the block before wrote them (mix_dirty: a part took
+ * its mixing path on either core (mixsum_t.used, c1_add), the FX layer was at work, the CHORUS gave something, the
+ * SHIMMER was live, HALL or the CLOUD had a side), else they are the zeros they were left: 224 stores a silent block.
+ * 0 at boot: the pool's and .bss's zeros */
+static __attribute__((noinline)) void cho_stage(uint32_t n)   /* mix_block: the CHORUS on the sends, or its sleep (cho_sleep) */
+{
+    if (idl.cho_nz || idl_any32(send_c, n))
+        cho_bus(send_c, n);
+    else
+        cho_sleep(n);
+}
+static uint8_t mix_dirty;
+static __attribute__((noinline)) void mix_clear(uint32_t n)
+{
+    uint32_t i;
+    if (!mix_dirty)
+        return;
+    for (i = 0; i < n; i++)
+        send_c[i] = send_d[i] = send_r[i] = send_sh[i] = shim_wet[i] = mix_l[i] = mix_r[i] = 0;
+}
 static void mix_block(int32_t *out, uint32_t n)
 {
     uint32_t i;
     int perf;
-    for (i = 0; i < n; i++)
-        send_c[i] = send_d[i] = send_r[i] = send_sh[i] = shim_wet[i] = mix_l[i] = mix_r[i] = 0;
+    AP_BEGIN();
+    mix_clear(n);
     events_block(n);
     perf = perf_begin(n);                               /* the FX hold layer at work (perform.c) */
+    AP_MARK(AP_EV);
+    hall_due();
 #if FELUCCA_CPU2
     if (C1_ON())
         mix_parts2(n);
     else
 #endif
+    {
         for (i = 0; i < NPART; i++) {
-            mix_part(&trk[i], n SM_ARG(&mx[0]));
+            AP_PART(ap_part_c0[i], mix_part(&trk[i], n SM_ARG(&mx[0]) VX_ARG(0)));
 #ifdef FX_PART_TAP
             FX_PART_TAP(i, n);                          /* (M-Vave-OP1, web/bounce: each part's share of mix_l / mix_r;
                                                          * one core) */
 #endif
         }
+        ap_parts_done(0);
+    }
+    AP_MARK(AP_PARTS);
 #if FELUCCA_CPU2
     mix_parts_end();
 #endif
     if (perf)
         perf_pre(mix_l, mix_r, send_d, send_r, n);
-    cho_bus(send_c, n);                                 /* the chain: CHORUS -> SHIMMER -> DELAY -> REVERB */
-    if (cho_on && chain_g(1))
-        chain_shimmer_in(n);
-    shimmer_bus(shim_wet, n);
-    if (cho_on | shim_live)
-        chain_delay_in(n);
+    cho_stage(n);                                       /* the buses: CHORUS, SHIMMER, DELAY, then the REVERB (it takes
+                                                         * MIX 2's feeds of the three) */
+    shimmer_bus(n);
     fx_buses(send_d, send_r, wet, n);
+    hj_due = 0;                                         /* (a test calling a bus alone: the kernels in place) */
     if (cho_on)
         cho_side_mix(n);                                /* CHORUS: stereo */
     if (hl.side)
@@ -1421,16 +2114,21 @@ static void mix_block(int32_t *out, uint32_t n)
     if (shim_live) shimmer_return(n);
     if (scope_mix)
         scope_take_mix(n);
+    mix_dirty = (uint8_t)(mix_used | (perf != 0) | cho_on | shim_live | hl.side);
+    mix_used = 0;
+    AP_MARK(AP_FX);
     if (perf) {
         perf_master(out, n);
 #ifdef FX_MIX_TAP
         FX_MIX_TAP(out, n, 1);                          /* (web/bounce: the master as USB audio has it; mix_l / mix_r
                                                          * what went into master_out, the buses and the layer in it) */
 #endif
+        AP_MARK(AP_MASTER);
         return;
     }
     master_block(out, n, ~3);
 #ifdef FX_MIX_TAP
     FX_MIX_TAP(out, n, 0);                              /* (mix_l / mix_r the parts', the HALL's side; wet the buses') */
 #endif
+    AP_MARK(AP_MASTER);
 }

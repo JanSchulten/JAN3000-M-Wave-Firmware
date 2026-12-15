@@ -24,9 +24,16 @@ typedef struct {
     float out[CTL], aux[CTL];                  /* the model's outputs of a block */
     int32_t o[CTL];                            /* .. blended, Q15 */
 } plv_buf_t;
-/* a part's (C1_PI: two cores render parts at once, docs/DUALCORE_PLAN.md; one for all without the second core) */
-static plv_buf_t plv_w[C1_NP] __attribute__((section(".pool")));
-#define PLV(t) (&plv_w[C1_PI(t)])
+/* a core's (vmod_t.sc: two cores render parts, or a part's voices, at once, docs/DUALCORE_PLAN.md; one for all without
+ * the second core; was a part's until the audio plan's 2.8b: a core renders one voice at a time, so one a core is
+ * enough, 768 bytes of the pool back). C1_SC: tests/dualcore_test.c DUALCORE_BREAK puts both cores on one */
+#ifndef C1_SC
+#define C1_SC(sc) (sc)
+#endif
+#define PLV_N (FELUCCA_CPU2 ? 2 : 1)
+static plv_buf_t plv_w[PLV_N] __attribute__((section(".pool")));
+#define PLV_SC(sc) (&plv_w[C1_SC(sc)])                /* a core's (the tests read core 0's after a render) */
+#define PLV(m) PLV_SC((m)->sc)
 
 static void plv_note_on(track_t *t, voice_t *v)
 {
@@ -92,7 +99,7 @@ FM1_FPU static inline void plv_blend(const plv_par_t *q, voice_t *v, uint32_t n,
  * amplitude; integer, as every engine */
 static void plv_post(const track_t *t, voice_t *v, int32_t *out, uint32_t n, const vmod_t *m)
 {
-    const int32_t *plv_o = PLV(t)->o;
+    const int32_t *plv_o = PLV(m)->o;
     const int16_t *p = t->p;
     int32_t cut = (p[P_E4] << 8) + m->cutoff + (p[P_E7] * (v->pitch16 - 60 * 16) >> 4);
     int32_t drive = 32768 + p[P_E6] * 512, drv = p[P_E6];
@@ -104,10 +111,10 @@ static void plv_post(const track_t *t, voice_t *v, int32_t *out, uint32_t n, con
         int32_t s = plv_o[i];
         if (drv)
             s = softclip(((s >> 2) * (drive >> 2)) >> 11);   /* (ANALOG's: up to 3x, no overflow) */
-        s = soft_knee(tsvf_lp(&flt, s >> 1, &ic1, &ic2), 16000) << 1;
-        dc += ((s << 8) - dc) >> 9;                   /* the mean (about 14 Hz), Q8: the bump shapes, the skewed */
+        s = soft_knee(tsvf_lp(&flt, s >> 1, &ic1, &ic2), 16000) * 2;
+        dc += (s * 256 - dc) >> 9;                   /* the mean (about 14 Hz), Q8: the bump shapes, the skewed */
         s -= dc >> 8;                                 /* slopes, their clipped tops and a saturated resonance */
-        out[i] += voice_amp(s, m, i) << 1;
+        out[i] += voice_amp(s, m, i) * 2;
     }
     v->s[0] = ic1;
     v->s[1] = ic2;

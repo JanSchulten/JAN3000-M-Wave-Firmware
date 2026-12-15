@@ -10,7 +10,8 @@
  * [15][26]: MENU > DISPLAY > HOME (1.3; 0 = SCOPE, 1 TRACKS, 2 LEVELS (1.5), ui.c ui_home_view; M-Vave-OP1: 0 TRACKS, 3 SCOPE);
  * [15][24]: MENU's 1.2 flags SCOPE MIX, STEP PREVIEW ON, CHORD ENTRY ADD (bits 0-2, ui.c ui_prefs2; 0 = the defaults;
  *   1.5: HELP bit 3; M-Vave-OP1: SYNC OUT bits 4-5, 0 OFF, 1 PO, 3 PO INV, SCENE CHANGE bit 6, CLOCK OUT OFF bit 7);
- * [15][25] (M-Vave-OP1): MENU's fourth flag byte (ui.c ui_prefs3): bit 0 2ND CORE ON (0 = OFF, the default);
+ * [15][25] (M-Vave-OP1): MENU's fourth flag byte (ui.c ui_prefs3): bit 1 2ND CORE OFF (0 = ON, the default; a record
+ *   from before the bit comes up ON, whatever its bit 0: the first builds' ON while OFF was the default, read by none now);
  * [15][10]: MENU > ANIM IDLE (1.2, Discussion #135, ui.c ui_idle: bit 0; 0 = off, ANIM as its bit in MENU's flags says);
  * [15][11]: PRESETS > LIST's category (1.2, Discussion #90, ui.c ui_lcat: 0 none = ALL / FAV as favorites.filter says);
  * [15][14..23]: the FX layer's key map (1.2, ui_layer.c fx_keys: 16 white keys x 5 bits, perform.c perf_map_of; 0 = the

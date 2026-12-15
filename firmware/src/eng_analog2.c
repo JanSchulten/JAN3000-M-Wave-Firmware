@@ -103,7 +103,7 @@ static void analog2_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, con
     tsvf_t f1, f2;
     uint32_t ph0 = v->ph[0], ph1 = v->ph[1], i;       /* state in locals: out[] may alias v->s[] */
     int32_t a1 = v->s[0], a2 = v->s[1], b1 = v->s[4], b2 = v->s[5], nst = v->s[6];
-    uint32_t pw = 0x80000000u + (uint32_t)((m->shape - (64 << 8)) << 15);
+    uint32_t pw = 0x80000000u + (uint32_t)((m->shape - (64 << 8)) * 32768);
     uint32_t inc1 = a2_hz(m->inc, p[P_E1]), inc2 = a2_hz(m->inc, p[P_E3]);
     n = n < CTL ? n : CTL;
     tsvf_coef(&f1, a2_cut(p, v, m, 0), p[P_E5]);
@@ -111,7 +111,7 @@ static void analog2_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, con
     a2_osc((uint32_t)p[P_E0], acc, n, 0, &ph0, inc1, pw, &nst, &f1, &a1, &a2);
     a2_osc((uint32_t)p[P_E2], acc, n, 1, &ph1, inc2, pw, &nst, &f2, &b1, &b2);
     for (i = 0; i < n; i++)                           /* linear up to half scale, then a soft knee (ANALOG's) */
-        out[i] += voice_amp(soft_knee(acc[i], 16000) << 1, m, i) << 1;
+        out[i] += voice_amp(soft_knee(acc[i], 16000) * 2, m, i) * 2;
     v->ph[0] = ph0;
     v->ph[1] = ph1;
     v->s[0] = a1;
@@ -138,12 +138,13 @@ static const uint8_t A2_OSC2_PRESET[NELEM(ANALOG2_PRESETS)][4] = {
     {100, 0, 0, 60}, {90, 80, 30, 90}, {80, 40, 60, 72}, {70, 110, 50, 33},
 };
 
-/* preset pi's WAVE 2 values into the track (ui.c apply_preset_to, after the rest of the preset), ANALOG2 only */
-static void a2_preset(track_t *t, uint32_t pi)
+/* preset pi's WAVE 2 values into p, the sound a load builds (ui.c preset_load_to: the track takes it whole, with the
+ * rest of the preset), ANALOG2 only */
+static void a2_preset(int16_t *p, uint32_t pi)
 {
     uint32_t k;
     for (k = 0; k < 4u; k++)
-        t->p[P_A2_CUT2 + k] = A2_OSC2_PRESET[pi % NELEM(ANALOG2_PRESETS)][k];
+        p[P_A2_CUT2 + k] = A2_OSC2_PRESET[pi % NELEM(ANALOG2_PRESETS)][k];
 }
 
 static const engine_t ENG_ANALOG2 = {

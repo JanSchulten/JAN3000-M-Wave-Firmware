@@ -234,14 +234,39 @@ static void con_status(void)
     con_kv("flash", flash_ok);
 #endif
 #if FELUCCA_CPU2 && defined(C1_HW)
-    con_kv("cpu2_set", (ui_prefs3 & (PREF_CPU2_ON >> 24)) != 0u);   /* MENU > 2ND CORE: 1 ON (from power-on), 0 OFF */
+    con_kv("cpu2_set", (ui_prefs3 & (PREF_CPU2_OFF >> 24)) == 0u);   /* MENU > 2ND CORE: 1 ON (the default, from
+                                                         * power-on), 0 OFF (cpu2.c c1_set, included after this) */
     con_kv("cpu2", fm1_cpu1_on);                        /* the second core renders parts (hal/fm1_cpu1.h) */
     con_kv("cpu2_gave_up", fm1_cpu1_gave_up);           /* why it is off (hal/fm1_cpu1.h FM1_CPU1_*), 0 = it is not */
     con_kv("cpu2_bad", (int32_t)fm1_cpu1_mb.rejected);
     con_kv("cpu2_fpu", c1_fpu_ok);                      /* its FPU gave the probe's results at its start (cpu2.c) */
     con_kv("cpu2_blocks", (int32_t)c1_blocks);          /* blocks it took parts of (fx.c mix_block) */
     con_kv("cpu2_stack", (int32_t)fm1_cpu1_stack_used());
+    con_kv("cpu2_pct", (int32_t)(c1_cpu_q8 * 100u / 256u));   /* its parts' share of a half (aprof.c, audio.c) */
 #endif
+}
+
+/* M-Vave-OP1: where the audio ISR's time goes (fx.c aprof.c): a line a stage, the average half and the worst half in
+ * us and the worst as a share of a half (2.9 ms); then a fresh count. `prof` twice, a scene between, measures it */
+static void con_prof(void)
+{
+    static const char *const NAMES[AP_N] = {"ev", "parts", "wait", "fx", "master", "out", "p1", "p2", "p3", "p4"};
+    uint32_t i, halves = ap.halves;
+    con_kv("prof_halves", (int32_t)halves);
+    con_kv("prof_half_us", (int32_t)(HALF_FRAMES * 1000000u / FS));
+    con_puts("stage avg_us max_us max_pct\r\n");
+    for (i = 0; i < AP_N; i++) {
+        uint32_t avg = halves ? (uint32_t)(ap.sum[i] / halves) / FM1_TICKS_PER_US : 0u, top = ap.max[i];
+        con_puts(NAMES[i]);
+        con_putc(' ');
+        con_dec((int32_t)avg);
+        con_putc(' ');
+        con_dec((int32_t)(top / FM1_TICKS_PER_US));
+        con_putc(' ');
+        con_dec((int32_t)(top / (HALF_TICKS / 100u)));
+        con_puts("\r\n");
+    }
+    ap.reset = 1;
 }
 
 static void con_dbg(void)
@@ -350,12 +375,34 @@ static void con_params(void)
     }
 }
 
+/* M-Vave-OP1: the FPU probe (fpu_probe.c, INFO's OCT+) from the console, its numbers as `name value` lines: the state
+ * (1 OK, 2 the waveshaper differs, 3 wrong), the chains in ns x 10, the waveshaper voice in per mille of the audio's
+ * time, the subnormal chain (ns x 10) and what became of its operand (0 kept: IEEE, 1 flushed to zero, 2 other) */
+static void con_fpu(void)
+{
+    if (bootguard.pending) {
+        con_puts("fpu: after the boot guard's 30 s\r\n");
+        return;
+    }
+    fpu_probe();
+    con_kv("fpu_state", fpb.state);
+    con_kv("fpu_fmac_ns10", fpb.f_ns10);
+    con_kv("fpu_imac_ns10", fpb.i_ns10);
+    con_kv("fpu_fdiv_ns10", fpb.d_ns10);
+    con_kv("fpu_ws_pm", fpb.ws_pm);
+    con_kv("fpu_den_ns10", fpb.den_ns10);
+    con_kv("fpu_den", fpb.den);
+    con_kv("fpu_runs", (int32_t)fpb.runs);
+}
+
 static void con_exec(const char *p)
 {
     if (con_word(&p, "help") || con_word(&p, "?"))
-        con_puts("status  dbg  inp  crash  params  memr ADDR [LEN]  flr OFF [LEN]  uboot yes\r\n");
+        con_puts("status  prof  dbg  inp  crash  params  fpu  memr ADDR [LEN]  flr OFF [LEN]  uboot yes\r\n");
     else if (con_word(&p, "status"))
         con_status();
+    else if (con_word(&p, "prof"))
+        con_prof();
     else if (con_word(&p, "dbg"))
         con_dbg();
     else if (con_word(&p, "crash"))
@@ -364,6 +411,8 @@ static void con_exec(const char *p)
         con_inp();
     else if (con_word(&p, "params"))
         con_params();
+    else if (con_word(&p, "fpu"))
+        con_fpu();
     else if (con_word(&p, "memr"))
         con_memr(p);
 #if FELUCCA_FLASH

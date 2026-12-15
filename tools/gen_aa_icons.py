@@ -105,25 +105,28 @@ EXTRA = {
 FIT_TO = {"system_battery_0": "system_battery_4"}
 
 # new icons that are also needed at 12 px (list rows, menu values)
-SMALL_EXTRA = ["x_star", "x_lock", "x_cog", "x_usb", "x_warn", "x_folder", "x_left", "x_right",
+SMALL_EXTRA = ["x_star", "x_lock", "x_cog", "x_warn", "x_folder", "x_left", "x_right",
                "x_mixer", "x_pattern", "x_song", "x_motion", "x_motion_rec", "x_motion_del",
-               "x_hpf", "x_repeat", "x_reverse", "x_tstop", "x_freeze"]
+               "x_repeat"]
 # legacy names no screen draws (1.1): kept in the enum (assets/icons.json's order), not rasterised (no cell).
-# (M-Vave-OP1: "tape" is drawn again, the TAPE pages' icon)
-NOT_DRAWN = []
+# (M-Vave-OP1: "tape" was the TAPE pages' icon until M6 dropped them; "mouth" and "trio" went with PHASE and TRIO.
+# The same for the new names: "x_usb", "x_hpf", "x_reverse", "x_tstop", "x_freeze" were the FX map's effect cells
+# until 1.2 and the header's USB plug; no ICON_* of theirs is named anywhere in src/ (docs/FLASH_AUDIT.md), so
+# they are in no list below: the enum keeps them, the atlas does not)
+NOT_DRAWN = ["tape", "mouth", "trio"]
 
 # the 24 px set: the header battery (Fukiai's battery is a wide, short glyph: at 16 px its body was 12 x 6)
 # (up to 1.1.5 also the FX map's effect cells; 1.2's map names the 16 keys' effects instead, ui_layer.c layer_fx)
-HUGE_DEFAULT = ["x_bat0", "x_bat1", "x_bat3", "x_bat4", "x_bat_chg", "x_usb",   # (+ the USB-C plug: as flat)
+HUGE_DEFAULT = ["x_bat0", "x_bat1", "x_bat3", "x_bat4", "x_bat_chg",
                 # M-Vave-OP1 (the Alt 2 design): a WAVE card draws the wave picked, large (ui_cards.c)
                 "w_sin", "w_tri", "w_saw", "w_sqr", "w_pls", "w_pwm", "w_sh", "noise", "w_dsin", "w_spls", "w_rsaw",
                 "w_rtri", "w_rtrp"]
 
 # the 16 px set: header, footer, dialogs and menu rows (everything else only exists at 12 px)
 # (1.0.5: the MENU rows lost their icons, the tabs carry them)
-BIG_DEFAULT = ["x_play", "x_stop", "x_rec", "x_rec_o", "x_usb", "x_star",
+BIG_DEFAULT = ["x_play", "x_stop", "x_rec", "x_rec_o", "x_star",
                "x_cog", "x_warn", "x_speaker", "x_info", "x_eye", "midi",
-               "wave", "algorithm", "phase", "bits", "sample", "mouth", "trio", "drawbar", "slice", "grain",
+               "wave", "algorithm", "phase", "bits", "sample", "drawbar", "slice", "grain",
                "phys", "drum", "noise", "mod", "tempo",
                "x_song", "x_motion", "x_motion_del", "x_doctor", "x_knob", "rate", "x_bat0", "x_bat1", "x_bat3", "x_bat4", "x_bat_chg",
                "x_nofile"]

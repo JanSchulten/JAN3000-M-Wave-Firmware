@@ -70,7 +70,10 @@ static void page_test(const char *dir)
     bootguard.pending = 0;
     press(B_OCTUP);
     frame();
-    ck("after it: one run, the verdict OK", fpb.runs == 1u && fpb.state == FPB_OK && msg_is("FPU OK"));
+    ck("after it: one run, the verdict OK, the message says what became of the subnormal (kept on this host)",
+       fpb.runs == 1u && fpb.state == FPB_OK && fpb.den == FPB_DEN_IEEE && !strncmp(ui.msg, "FPU OK DEN x", 12));
+    printf("fpu probe: the subnormal chain %u.%u ns a link against %u.%u normal (this host's FPU, not the unit's)\n",
+           fpb.den_ns10 / 10u, fpb.den_ns10 % 10u, fpb.f_ns10 / 10u, fpb.f_ns10 % 10u);
     ck("the rows redraw with it (INFO's signature)", info_sig() != sig);
     if (dir)
         screen_save(dir, "info_fpu");

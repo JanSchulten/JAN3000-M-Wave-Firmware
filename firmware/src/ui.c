@@ -32,7 +32,6 @@ static void up_ui_named(uint32_t op, uint32_t k, const char *name, uint32_t cat)
 static uint32_t up_cat(uint32_t k);
 static int project_save_as(uint32_t slot, const char *name);
 static int project_name(uint32_t slot, char *b);
-static int project_info(uint32_t slot, char *b, uint16_t *len48, uint32_t *den, uint8_t *n);
 static int project_rename(uint32_t slot, const char *name);
 static int project_erase(uint32_t slot);
 static void project_cur_name(char *b);
@@ -96,13 +95,17 @@ _Static_assert(NELEM(ANALOG2_PRESETS) <= 128u && NELEM(VDRUM_PRESETS) <= 128u &&
                                                 * bar (0: AT END, at the end of the scene playing) */
 #define PREF_CLKOUT_OFF (0x80u << 16)          /* M-Vave-OP1: bit 7, no MIDI clock out (0: ON, the default) */
 /* M-Vave-OP1: a fourth byte of MENU flags (ui_prefs2 is full), no engine uses it, saved with the settings; 0 in older
- * settings = the default: bit 0 SYSTEM > 2ND CORE ON (BETA): the second core from the next power-on (cpu2.c); clear =
- * OFF, one core. A byte no build wrote before, so no older setting turns it on (the second core's first builds kept it
- * in ui_prefs2's bit 7, which is CLOCK OUT OFF now: such a unit comes up with one core and MIDI clock off). It turns
- * itself OFF when core 1 misreads or a start with it fails (cpu2.c c1_tell) */
+ * settings = the default (append-only, as ui_prefs): bit 1 SYSTEM > 2ND CORE OFF: one core; clear = ON, the default
+ * since the second core ran stable on a unit: the second core from power-on (cpu2.c). Bit 0 was the first builds'
+ * 2ND CORE ON (BETA) while OFF was the default: read by nothing now, kept as saved, never reused. So a record saved
+ * before this change comes up ON whether or not it has bit 0 (its owner never chose OFF: they only had the default),
+ * and only a record saved with the OFF bit (the user turned it off, or cpu2.c did) runs on one core. (Before ui_prefs3
+ * the first builds kept the bit in ui_prefs2's bit 7, which is CLOCK OUT OFF now: such a unit comes up with MIDI clock
+ * off.) It turns itself OFF when core 1 misreads or a start with it fails (cpu2.c c1_tell) */
 #define ui_prefs3 (favorites.factory[15][25])
 #define PREF_Y 0xFF000000u                     /* (menu_items.c MENU_FLAGS: a bit of ui_prefs3, << 24) */
-#define PREF_CPU2_ON (0x01u << 24)
+#define PREF_CPU2_ON (0x01u << 24)             /* retired: the first builds' ON; no panel control or behaviour */
+#define PREF_CPU2_OFF (0x02u << 24)            /* MENU > SYSTEM > 2ND CORE OFF (cpu2.c c1_set) */
 /* 1.3 (Discussions #112, #134): MENU > DISPLAY > HOME, what the HOME page shows under its four cards: 0 SCOPE (the
  * oscilloscope, as before), 1 TRACKS (the four tracks as rows: ui_graph.c draw_home_tracks), 2 LEVELS (1.5, #134: the
  * rows of TRACKS, and KNOB 1..4 the LEVEL of T1..T4 in place of the engine's four: home_param). A byte of its own no
@@ -206,12 +209,9 @@ static struct {
     uint8_t confirm_trk;         /* the track it clears, the slot it overwrites */
     uint8_t uslot;               /* SAVE > USER: the selected user preset slot */
     uint8_t ppick;               /* SAVE > PHRASES: the pattern picked (pat_count list index) */
-    uint8_t song_row;            /* SONG: the section selected, count selects + ADD */
     uint8_t ssg_row;             /* M-Vave-OP1, SEQ held > SONG: the cell selected, ssong.count selects + ADD */
     uint8_t seq_lv;              /* .. SEQ held: 0 SCENES, 1 SONG (SELECT turns them; kept between holds) */
-    uint8_t song_trk;            /* SONG: the lane (track) selected, 0..NTRK-1 */
     uint8_t fxt_sel, fxt_cur;    /* FX TRACKS (M-Vave-OP1, fxtrack.c): the lane selected (FX1, FX2), its step KNOB 3 sets */
-    uint8_t song_rec, song_new;  /* SONG (M-Vave-OP1): REC types a chain with A..D (on); the next key starts a new one */
     uint16_t ev_row;             /* SEQ > AUTOMATION (ui_events.c ev_*): the row selected (0 PLAY / CLEAR, 1 QUANTIZE, the
                                   * last + ADD; 1.2: up to EV_ROWS, past 255) */
     uint8_t ev_step, ev_id;      /* .. + ADD: the step and the parameter (or EV_CHANCE, EV_RATCH, EV_NUDGE, EV_VEL) it
@@ -250,7 +250,7 @@ static struct {
 } ui;
 
 enum { CF_NONE, CF_CLEAR_SEQ, CF_CLEAR_TRK, CF_OVR_PROJ, CF_OVR_USER, CF_LOAD_PAT,
-       CF_DEL_ROW, CF_CLEAR_SONG, CF_INIT_SOUND, CF_CLEAR_MOTION, CF_ERASE_USER,
+       CF_INIT_SOUND, CF_CLEAR_MOTION, CF_ERASE_USER,
        CF_FXT_LANE, CF_FXT_ALL, CF_NEW_PROJ, CF_LOAD_PROJ, CF_ERASE_PROJ, CF_LOAD_USER,
        CF_CLEAR_SSONG };   /* ui.confirm: TOOLS' clears;
                                    * SAVE over a used slot; a pattern over the user's steps;
@@ -392,7 +392,7 @@ static const page_t *cur_page(void) { return page_over ? page_over : &PAGES[ui.p
  *            in M or S when L is too wide or lacks a glyph, the unit under it, the gauge), the panel a strip: HOME's
  *            scope, ENV's ADSR, LFO's wave, MIXER's four tracks (name, state, meter) small; the
  *            page's title and number in L on the others (their charts cannot be read that small);
- *   LK_LABEL the list and graph pages (PRESETS, USER, PROJECT, PHRASES, SONG, the piano roll and the drum grid,
+ *   LK_LABEL the list and graph pages (PRESETS, USER, PROJECT, PHRASES, PATTERN, the piano roll and the drum grid,
  *            AUTOMATION), HOME with MENU > HOME TRACKS (1.3) and the quick layers' maps: the layout as it
  *            is, the card labels in M;
  *   LK_OFF   LARGE off; the menu (its own LARGE: ui_menu.c), the dialogs and NAME keep their own layout in every case. */
@@ -516,32 +516,6 @@ static int transport_busy(void)
     fm1_irq_on();
     return busy;
 }
-/* M-Vave-OP1: the song playing takes chain_config as edited (CHN_EDIT) or as a new chain (CHN_NEW) where its section ends
- * (song_chain.c chain_next_row); stopped there is nothing to hand over (PLAY copies it). A new chain waiting stays one */
-static void chain_live(uint32_t kind)
-{
-    if (!chain_busy() || !chain_valid(&chain_config))
-        return;
-    fm1_irq_off();                               /* (the ISR never sees half a chain) */
-    if (chain.req > kind)
-        kind = chain.req;
-    chain_next = chain_config;
-    chain.req = (uint8_t)kind;
-    fm1_irq_on();
-}
-static void chain_play_ui(void)
-{
-    uint32_t rc = chain_prepare();
-    if (!rc) {
-        ui.force = 1;
-    } else if (rc >= 3u) {
-        char b[8] = "A EMPTY";
-        b[0] = (char)('A' + rc - 3u);
-        ui_say("PATTERN ", b);
-    } else {
-        ui_message(rc == 1u ? "ADD A SECTION" : "STOP FIRST");
-    }
-}
 
 
 /* parameter locks: a page whose KNOB 1..4 can lock (a track's sound: one of its parameters can be motion; not MOD's
@@ -575,11 +549,12 @@ static void page_entered(void)
         page_ops(pg)->enter();
     if (!ui.home && lock_page_ok(ui.page))
         ui.plk_src = (uint8_t)(ui.page + 1u);
-    song.seq_mode = !ui.home && pg->fam == FAM_SEQ;
+    song.seq_mode = !ui.home && pg->fam == FAM_SEQ && !(page_ops(pg)->flags & PG_PAT_KEYS);   /* (M-Vave-OP1: SEQ >
+                                                  * PATTERN has no step cursor: the footer's step markers show the
+                                                  * playhead there) */
     ui.entry_open = 0;
     ui.hot_t = 0;                                /* clear the previous page's emphasis */
     ui.act = 0u;     /* the save screen is ready for OCT+ */
-    ui.song_rec = 0;                             /* (SONG's chain typing ends with the page) */
     help_start();
     ui.force = 1;
 }
@@ -642,11 +617,11 @@ static int detail_on(void)
 {
     return !ui.home && !ui.menu && !ui.confirm && cur_page()->scope == SC_STEP && str_eq(cur_page()->title, "DETAIL");
 }
-/* GLO > SONG (1.2): the white keys A B C D (A3 B3 C4 D4, white places 2..5: seq.c song_key) set the selected cell's slot;
- * they do not sound there, the other keys play as anywhere (seq.c keyboard_block: song.grid 3) */
-static int song_keys_on(void)
+/* M-Vave-OP1, SEQ > PATTERN shown: the white keys pick the selected track's pattern (ui_pages.c pat_keys), no key sounds
+ * (seq.c keyboard_block: song.grid 3) */
+static int pat_keys_on(void)
 {
-    return !ui.home && !ui.menu && !ui.confirm && !ui.layer && (page_ops(cur_page())->flags & PG_CHAIN_KEYS);   /* (SONG) */
+    return !ui.home && !ui.menu && !ui.confirm && !ui.layer && (page_ops(cur_page())->flags & PG_PAT_KEYS);   /* (PATTERN) */
 }
 /* M-Vave-OP1, GLO > KEY shown: the keys are roots (key.c), silent (seq.c keyboard_block: song.grid 4) */
 static int key_keys_on(void)
@@ -823,7 +798,6 @@ static void go_home(void)
     ui.entry_open = 0;
     ui.hot_t = 0;
     song.seq_mode = 0;
-    ui.song_rec = 0;
     ui.force = 1;
     help_start();
 }
@@ -939,15 +913,14 @@ static struct {
     uint32_t sig[10];
     uint8_t open, dirty, wrote;
 } undo_group __attribute__((section(".pool")));
-/* One recording can arm several instrument tracks, KEY, FX lanes or the song. Keep those domains together;
+/* One recording can arm several instrument tracks, KEY and FX lanes. Keep those domains together;
  * the shared motion pool is rebuilt before swapping anything, so a capacity refusal cannot partly undo a take. */
 static struct {
     step_t step[NTRK][NSTEP];
     motion_store_t mo[NTRK];
     fxt_lane_t fx[FXT_N];
     uint8_t key[sizeof keyt], own;
-    chain_config_t chain;
-    uint8_t tracks, lanes, keys, song, active, last;
+    uint8_t tracks, lanes, keys, active, last;
     uint32_t sig;
 } rec_undo __attribute__((section(".pool")));
 static int param_kept(uint32_t i);
@@ -964,18 +937,17 @@ static uint32_t record_sig(void)
     for (k = 0; k < FXT_N; k++)
         if ((rec_undo.lanes >> k) & 1u) h = fnv(h, &fxt_lane[k], sizeof fxt_lane[k]);
     if (rec_undo.keys) h = fnv(h, (const void *)&keyt, sizeof keyt) ^ key_own;
-    if (rec_undo.song) h = fnv(h, &chain_config, sizeof chain_config);
     return h;
 }
 static void record_mark_edit(void)
 {
     if (rec_undo.active) { rec_undo.last = 0; rec_undo.sig = record_sig(); }
 }
-static void record_begin(uint32_t tracks, uint32_t lanes, uint32_t keys, uint32_t chainrec)
+static void record_begin(uint32_t tracks, uint32_t lanes, uint32_t keys)
 {
     uint32_t k;
     if (!rec_undo.active) {
-        rec_undo.tracks = rec_undo.lanes = rec_undo.keys = rec_undo.song = 0;
+        rec_undo.tracks = rec_undo.lanes = rec_undo.keys = 0;
         rec_undo.active = 1;
     }
     fm1_irq_off();
@@ -990,10 +962,9 @@ static void record_begin(uint32_t tracks, uint32_t lanes, uint32_t keys, uint32_
         memcpy(rec_undo.key, (const void *)&keyt, sizeof keyt);
         rec_undo.own = key_own;
     }
-    if (chainrec && !rec_undo.song) rec_undo.chain = chain_config;
     fm1_irq_on();
     rec_undo.tracks |= (uint8_t)tracks; rec_undo.lanes |= (uint8_t)lanes;
-    rec_undo.keys |= (uint8_t)keys; rec_undo.song |= (uint8_t)chainrec;
+    rec_undo.keys |= (uint8_t)keys;
     rec_undo.sig = record_sig(); rec_undo.last = 1;
     undo.trk = (uint8_t)(song.sel + 1u); undo.what = UNDO_RECORD; undo.keep = undo.undone = 0;
     if (undo_group.open) undo_group.prior = undo;
@@ -1009,7 +980,7 @@ static void record_finish(uint32_t stop)
 {
     if (!rec_undo.active) return;
     record_poll();
-    if (stop) { song.rec = 0; fxt.arm = 0; key_arm = 0; ui.song_rec = 0; }
+    if (stop) { song.rec = 0; fxt.arm = 0; key_arm = 0; }
     if (rec_undo.last) {
         undo.trk = (uint8_t)(song.sel + 1u); undo.what = UNDO_RECORD; undo.keep = undo.undone = 0;
     }
@@ -1017,7 +988,7 @@ static void record_finish(uint32_t stop)
 }
 static int record_swap(void)
 {
-    motion_store_t next = {0}, old;
+    motion_store_t next = {.count = 0}, old;
     uint32_t k, j, mask = rec_undo.tracks, guard = motion_guard();
     old = motion; motion_unguard(guard);
     next.on = old.on & (uint8_t)~mask;
@@ -1050,11 +1021,6 @@ static int record_swap(void)
     }
     fm1_irq_on();
     for (k = 0; k < NTRK; k++) if ((mask >> k) & 1u) motion_rebase(&trk[k]);
-    if (rec_undo.song) {
-        undo_bytes(&chain_config, &rec_undo.chain, sizeof chain_config);
-        if (ui.song_row > chain_config.count) ui.song_row = chain_config.count;
-        chain_live(CHN_EDIT);
-    }
     undo.undone ^= 1u; undo.keep = 0; ui.force = 1;
     ui_message("UNDO/REDO RECORDING");
     return 1;
@@ -1400,13 +1366,13 @@ static void undo_swap(void)
         memcpy(vd_own[tr], undo.vdk, VK_SIZE);
         memcpy(undo.vdk, kv, VK_SIZE);
         vd_kgen[tr]++;
-        uint8_t v[FP_SIZE + 1u], sl = fm6_slot[tr];
+        uint8_t v[FP_SIZE + 1u], slot = fm6_slot[tr];
         memcpy(v, fm6_patch[tr], FP_SIZE);
         fm6_set_patch(tr, undo.fm6);
         fm6_slot[tr] = undo.fm6_slot;             /* (fm6_poll: the patch stays) */
         fm6_own_ok &= (uint8_t)~(1u << tr);
         memcpy(undo.fm6, v, FP_SIZE);
-        undo.fm6_slot = sl;
+        undo.fm6_slot = slot;
     }
     if (undo.what & UNDO_PREF) rp_apply();
     if (undo.what & (UNDO_PREF | UNDO_FAV | UNDO_FXMAP)) settings_save();
@@ -1607,11 +1573,17 @@ static int preset_fx(uint32_t i) { return (i >= P_DIST && i <= P_REV) || i == P_
 /* preset pi of the engine the track asked for: the sound only (not the steps, not param_kept); sends: also the
  * preset's sends (or 0 0 28 36; CHO 24 before the serial chain) and the DRIVE OFF, as every load set them before M-Vave-OP1. The preset's old DIST
  * (retired, fx.c track_insert) becomes a SOFT DRIVE of about its gain (DIST d: 1 + d^2 / 2048, DRIVE a: 1 + 3 a^2 /
- * 4096, so a = 0.82 d), at the drives' default TONE and LEVEL */
+ * 4096, so a = 0.82 d), at the drives' default TONE and LEVEL.
+ * The sound is built in a copy and the track takes it in one piece with the interrupts off (a copy of P_COUNT values,
+ * as fm4_apply's; the release of what sounds, panic_req, goes with it): the audio ISR renders every block with the old
+ * sound or the new one, never a block with the old engine values under the new filter and envelope (a click, a burst:
+ * tests/torn_test.c). The main loop reads the track's values at once (the undo copy, motion_rebase, the cards), which a
+ * request the ISR takes at a block's start would make a block stale */
 static void preset_load_to(track_t *t, uint32_t pi, uint32_t sends)
 {
     const engine_t *e = ENGINES[t->eng_req % NENGINES];
-    uint32_t i;
+    int16_t p[P_COUNT];
+    uint32_t i, f;
 #if !FELUCCA_FM4
     if (t->eng_req % NENGINES == ENGI_DIGITAL) {
         fm4_load_preset(t, pi);
@@ -1625,51 +1597,60 @@ static void preset_load_to(track_t *t, uint32_t pi, uint32_t sends)
         return;
     }
     load_begin(t, UNDO_SOUND);
-    panic_req |= (uint8_t)(1u << trk_index(t));       /* MONO/POLY may change: release what sounds */
     t->user = 0;
     if (t == TSEL)
         sync_reload = 1;
     if (!e->npresets) {
+        panic_req |= (uint8_t)(1u << trk_index(t));   /* MONO/POLY may change: release what sounds */
         load_end(t);
         return;
     }
     pi = preset_orig(e, pi % e->npresets);
-    t->preset = (uint8_t)pi;
+    memcpy(p, t->p, sizeof p);
     for (i = 0; i < P_E0; i++)                        /* the rest of the sound to its defaults: a preset */
         if (!param_kept(i) && (sends || !preset_fx(i)))   /* sounds the same after any edit */
-            t->p[i] = TP[i].def;
+            p[i] = TP[i].def;
+    ISR_HOOK();                                       /* (a host test: a block here sees the old sound whole) */
     for (i = 0; i < 8u; i++)
-        t->p[P_E0 + i] = (int16_t)e->presets[pi].e[i];
-    t->p[P_ATK] = e->presets[pi].env[0];
-    t->p[P_DEC] = e->presets[pi].env[1];
-    t->p[P_SUS] = e->presets[pi].env[2];
-    t->p[P_REL] = e->presets[pi].env[3];
-    t->p[P_ED_FLT] = e->presets[pi].fenv;
-    t->p[P_VOICE] = e->presets[pi].mono ? V_LEGATO : V_POLY;   /* mono presets keep the legato feel */
+        p[P_E0 + i] = (int16_t)e->presets[pi].e[i];
+    p[P_ATK] = e->presets[pi].env[0];
+    p[P_DEC] = e->presets[pi].env[1];
+    p[P_SUS] = e->presets[pi].env[2];
+    p[P_REL] = e->presets[pi].env[3];
+    p[P_ED_FLT] = e->presets[pi].fenv;
+    p[P_VOICE] = e->presets[pi].mono ? V_LEGATO : V_POLY;   /* mono presets keep the legato feel */
     if (sends) {   /* the power-on sounds' sends */
         static const uint8_t FX_DEF[4] = {0, 0, 28, 36};   /* (CHO 24 before the serial chain: a SHIMMER on all) */
         const preset_t *pr = &e->presets[pi];
         for (i = 0; i < 4u; i++)
-            t->p[P_DIST + i] = (int16_t)(pr->fx[i] ? pr->fx[i] - 1 : FX_DEF[i]);
-        if (t->p[P_DIST]) {
-            t->p[P_ITYPE] = IT_SOFT;
-            t->p[P_IA] = (int16_t)(t->p[P_DIST] * 13 / 16);
-            t->p[P_DIST] = 0;
+            p[P_DIST + i] = (int16_t)(pr->fx[i] ? pr->fx[i] - 1 : FX_DEF[i]);
+        if (p[P_DIST]) {
+            p[P_ITYPE] = IT_SOFT;
+            p[P_IA] = (int16_t)(p[P_DIST] * 13 / 16);
+            p[P_DIST] = 0;
         }
     }
-    fm6_track_loaded(t);                              /* FM6: the preset's patch (its SLOT) */
-    if (e == &ENG_ANALOG2)                            /* .. ANALOG2: WAVE 2's values (eng_analog2.c) */
-        a2_preset(t, pi);
+    if (e == &ENG_ANALOG2)                            /* ANALOG2: WAVE 2's values (eng_analog2.c) */
+        a2_preset(p, pi);
+    f = motion_guard();                               /* the audio ISR sees the old sound or the new one */
+    memcpy(t->p, p, sizeof p);
+    t->preset = (uint8_t)pi;
+    panic_req |= (uint8_t)(1u << trk_index(t));       /* MONO/POLY may change: release what sounds */
+    motion_unguard(f);
+    fm6_track_loaded(t);                              /* FM6: the preset's patch (its SLOT; fm6_set_patch hands it
+                                                       * over by a generation of its own) */
     load_end(t);
 }
 static void apply_preset_to(track_t *t, uint32_t pi) { preset_load_to(t, pi, 0); }
 
-/* the engine's defaults and its first preset. With the audio IRQ off: the ISR sees the old engine with
- * its values or the new one with its own (voice.c engine_block), never one with the other's */
+/* the engine's defaults and its first preset. The engine asked for and its own values go to the track in one piece
+ * with the interrupts off (eight values): the ISR sees the old engine with its values or the new one with its own
+ * (voice.c engine_block), never one with the other's, which index its tables; the preset comes after it, whole as
+ * well (preset_load_to). Until M-Vave-OP1 the interrupts were off around the whole load, undo and motion included */
 static void set_engine_of(track_t *t, uint32_t ei)
 {
     const engine_t *e;
-    uint32_t i;
+    uint32_t i, f;
     ei = eng_successor(ei % NENGINES);               /* (M-Vave-OP1: a retired engine asked for: its successor) */
     e = ENGINES[ei];
 #if !FELUCCA_FM4
@@ -1679,12 +1660,14 @@ static void set_engine_of(track_t *t, uint32_t ei)
     }
 #endif
     load_begin(t, UNDO_SOUND);
-    fm1_irq_off();
+    f = motion_guard();                              /* (the nestable mask: fm1_irq.h; the preset's own swap below is
+                                                      * guarded too, preset_load_to, so this section holds only the
+                                                      * engine and its eight defaults) */
     t->eng_req = (uint8_t)(ei % NENGINES);
     for (i = 0; i < 8u; i++)
         t->p[P_E0 + i] = e->edit[i].def;
+    motion_unguard(f);
     apply_preset_to(t, 0);
-    fm1_irq_on();
     load_end(t);
 }
 

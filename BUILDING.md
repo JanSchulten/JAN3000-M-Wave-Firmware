@@ -41,7 +41,13 @@ On Linux x86-64 the toolchain runs natively and Docker is not needed.
 ```
 
 `JIELI_TOOLCHAIN` and `AC79_SDK` override the default locations
-(`~/.jieli/toolchain`, `~/fw-AC79_AIoT_SDK`).
+(`~/.jieli/toolchain`, `~/fw-AC79_AIoT_SDK`). In a fresh Linux container
+`sh .claude/skills/fm1-firmware/scripts/setup_env.sh` fetches both and the Python dependencies.
+
+The target compiles with `-Wall -Wextra -Wshadow -Werror` (`tools/build.py`, the app and the loader; M-Vave-OP1): a
+warning fails the build. `FELUCCA_WARN=1` lists the warnings a build counts. The build also refuses an image over the
+XIP region, RAM or pool with less than 4 KB spare, a register access outside `firmware/hal/`, and a call out of the
+RAM-resident code.
 
 `./build.sh --release 1.0` makes a release build. M-Vave-OP1: it sets JAN3000's version string to `v1.0`
 (`JAN_VERSION`, shown on the splash and in ABOUT); the package identity stays `FM-1_953` (JAN3000's own since v0.2,
@@ -110,9 +116,11 @@ their floating-point originals; without it that test is skipped.
 
 The regression suite (`tests/regress.c`) renders every engine and preset and compares a
 hash of each render with `tests/golden.txt`; it also checks levels, voices and the CPU
-cost (`tests/cpu_baseline.txt`, `tests/target_budget.txt`). After an intended change of
+cost (`tests/cpu_baseline_<os>_<arch>.txt`, one per host kind, and `tests/target_budget.txt`,
+the static cost on the target's own code). After an intended change of
 the sound, `GOLDEN_UPDATE=1 sh tests/run_tests.sh` rewrites the hashes; `BUDGET_UPDATE=1`
-does the same for the cost files.
+does the same for the cost files. The whole suite takes about 25 minutes on four cores
+(M-Vave-OP1: the second core under ThreadSanitizer is 8 of them, `TSAN=0` leaves it out).
 
 ## Install
 

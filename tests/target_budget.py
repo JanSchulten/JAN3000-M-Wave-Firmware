@@ -14,9 +14,9 @@ import os
 import re
 import sys
 
-FUNCS = ["analog_render", "analog2_render", "a2_osc", "digital_render", "digital_render_legacy", "digital_render_custom", "lofi_render", "sample_render",
+FUNCS = ["analog_render", "analog_loop", "analog2_render", "a2_osc", "digital_render", "digital_render_legacy", "digital_render_custom", "lofi_render", "lofi_loop", "sample_render",
          "wheel_render", "wheel_block",
-         "grain_render", "grain_block", "phys_render", "drum_render", "noise_render", "fm6_render", "fm6_op_run", "fm6_op_fb", "px_modal_block", "px_modal_run", "px_memb_block",
+         "grain_render", "grain_block", "phys_render", "drum_render", "noise_render", "noise_loop", "fm6_render", "fm6_op_run", "fm6_op_fb", "px_modal_block", "px_modal_run", "px_memb_block",
          "px_string_excite", "px_string_run", "px_symp_run",
          "dv_metal_run", "dv_kick_run", "dv_snare_run", "dv_clap_run", "dv_hat_run", "dv_tom_run",   # drum_voice.c
          "dv_rim_run", "dv_bell_run", "dv_cym_run", "dv_out", "dv_metal_mix",
@@ -37,15 +37,23 @@ FUNCS = ["analog_render", "analog2_render", "a2_osc", "digital_render", "digital
          "mod_begin", "mod_voice", "mod_end",                 # the modulation matrix (mod.c), called when active
          "perf_begin", "perf_mute", "perf_pre", "perf_block", "perf_master",   # the FX layer (perform.c), when busy
          "master_dyn",                                     # M-Vave-OP1: HOME > MASTER's compressor (dyn.c), when on
+         "idl_mix_any", "out_fill", "sb_busy",             # .. the master's sleep (the audio plan 2.5, the third round; dyn.c,
+                                                            # fx.c): the mix's scan, the sleeping block's fill, BASS+'s fixed point
          "perf_flanger", "perf_phaser",                     # .. FLANGER, PHASER (1.2), while held or fading
          "perf_throw",                                      # .. REV / ECHO THROW (1.5.1): per part, while held or gliding
          "perf_duck", "perf_stereo",                        # .. DUCK, STEREO (M-Vave-OP1 E2), while held or fading
          "rev_room", "rev_spring", "hall_block", "hall_down", "hall_up", "rev_side_mix",   # the reverb bus (fx.c): REVERB TYPE ROOM / SPRING / HALL (and its stereo)
          "dly_glide",                                       # .. M-Vave-OP1: the delay's taps crossfading after a TIME change
+         "dly_block", "mix_clear",                          # .. M-Vave-OP1 (the audio plan 2.5): the DELAY's own loop with its
+                                                            # sleep, the sums' clear (out of mix_block, each a line of its own)
          "aud_fade_half",                                   # .. M-Vave-OP1 (audio.c): the DAC faded around a flash erase
-         "shimmer_pitch", "shimmer_send", "shimmer_bus", "chain_shimmer_in", "chain_delay_in", "chain_reverb", "shimmer_return",
-         "cho_bus", "cho_side_mix", "chain_scale",          # .. M-Vave-OP1: the CHORUS, the chain's first stage (stereo); a level
+         "shimmer_pitch", "shimmer_send", "shimmer_bus", "chain_feed", "chain_reverb", "shimmer_return", "hall_job", "rev_hall_lag",
+         "cho_bus", "cho_side_mix",          # .. M-Vave-OP1: the CHORUS, the chain's first stage (stereo); a level
          "track_insert", "ins_drive",                       # the per-track DRIVE (fx.c; the INSERT of 1.5), while a TYPE plays
+         "mix_part", "mix_spread",                          # M-Vave-OP1: a part's render and its mix (fx.c; out of line since the
+                                                            # second core's structure: LEVEL / PAN / the sends gliding)
+         "track_render_voices",                             # .. the voices' loop (voice.c; its own since the audio plan's 2.8b:
+                                                            # a part's voices on both cores)
          "mix_parts_end",                                   # the second core's structure (fx.c): after the parts, every block
          "cloud_render", "cl_spawn", "fx1_block", "cloud_side"]   # M-Vave-OP1: FX1's CLOUD (fx1.c), while it is the TYPE
 # built only with FELUCCA_FM4=1 (DIGITAL, src/eng_digital.c; not in the default build, so not in BUDGET): absent,

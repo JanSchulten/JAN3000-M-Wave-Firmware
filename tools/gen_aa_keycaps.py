@@ -40,10 +40,11 @@ KC_BASE = 10                     # baseline row: the caps on rows 3 .. 9
 # (C name, label): the controls the hints name (panel.c B_NAME / E_NAME, short), then the state badges
 LABELS = [("PRESETS", "PRESETS"), ("SELECT", "SELECT"), ("ALGO", "ALGO"), ("OCTDN", "OCT-"), ("OCTUP", "OCT+"),
           ("PLAY", "PLAY"), ("REC", "REC"), ("SAVE", "SAVE"), ("EDIT", "EDIT"), ("SEQ", "SEQ"), ("GLO", "GLO"),
-          ("HOME", "HOME"), ("ARP", "ARP"), ("KEYS", "KEYS"), ("K1", "K1"), ("K2", "K2"), ("K3", "K3"), ("K4", "K4"),
-          ("MUTE", "MUTE"), ("ARM", "ARM"), ("HOLD", "HOLD"), ("ON", "ON"), ("OFF", "OFF"),
+          ("HOME", "HOME"), ("KEYS", "KEYS"), ("K1", "K1"), ("K2", "K2"), ("K3", "K3"), ("K4", "K4"),
+          ("MUTE", "MUTE"), ("ARM", "ARM"),
           ("FX", "FX"), ("K14", "K1-4"), ("SCL", "SCL"), ("OCTPM", "OCT-/+"),
-          ("LFO", "LFO"), ("ENV", "ENV")]   # (1.5: HELP's hints, src/ui_help.c)
+          ("LFO", "LFO")]   # (1.5: HELP's hints, src/ui_help.c. A pill is drawn by its KC_* id or by "[LABEL]" in a hint
+                            # (gfx.c cv_free_hint): ARP, HOLD, ON, OFF and ENV had neither, docs/FLASH_AUDIT.md)
 
 KNOBS = [("BIG", 17), ("SMALL", 10)]   # outer radius; the ring is 2 px
 

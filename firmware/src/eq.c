@@ -106,6 +106,12 @@ static void eq_poll(void)
         eqx.req[k] = 1;
     }
 }
+/* the bands track k's EQ plays (eqa.run: not flat, or gliding back to flat): voice.c part_pm counts their cost */
+static uint32_t eq_bands(uint32_t k)
+{
+    uint32_t r = eqa.run[k];
+    return (r & 1u) + (r >> 1 & 1u) + (r >> 2 & 1u) + (r >> 3 & 1u);
+}
 /* as at power-on (the host tests' ui_power_on; the target starts so): every track flat, nothing handed over */
 static void eq_power_on(void)
 {
@@ -176,7 +182,7 @@ FM1_FPU static void eq_run(uint32_t k, uint32_t ch, int32_t *x, uint32_t n)
 /* fx.c, a sounding part's block after its INSERT: b its mono sum, d a SPREAD part's side (0: none) */
 static __attribute__((noinline)) void track_eq(const track_t *t, int32_t *b, int32_t *d, uint32_t n)
 {
-    uint32_t k = (uint32_t)(t - trk);
+    uint32_t k = trk_index(t);
     eq_glide(k);
     if (!eqa.run[k])
         return;
@@ -188,7 +194,7 @@ static __attribute__((noinline)) void track_eq(const track_t *t, int32_t *b, int
 /* fx.c, a part fallen silent (its tail run out): the state dropped, the coefficients where they were going */
 static __attribute__((noinline)) void eq_rest(const track_t *t)
 {
-    uint32_t k = (uint32_t)(t - trk);
+    uint32_t k = trk_index(t);
     if (eqx.req[k]) {
         memcpy(&eqa.tgt[k], (const void *)&eqx.next[k], sizeof eqa.tgt[k]);
         eqx.req[k] = 0;

@@ -35,10 +35,10 @@
 #define FELUCCA_ID "FM-1_953"    /* package identity (build.py PRODUCT: the .fwsc marker string; M-Vave-OP1 v0.1: FM-1_900) */
 #endif
 #ifndef FELUCCA_CPU2
-#define FELUCCA_CPU2 1           /* 1: the second core is built in and renders some of the parts when MENU > SYSTEM >
-                                  * 2ND CORE is ON (BETA; OFF by default: one core, as before; hal/fm1_cpu1.h, fx.c
-                                  * mix_block, cpu2.c). 0 (FELUCCA_CPU2=0 build.py): none of it (no core 1 stack, waiting
-                                  * loop, sums or menu row). (The same default: core.h) */
+#define FELUCCA_CPU2 1           /* 1: the second core is built in and renders some of the parts unless MENU > SYSTEM >
+                                  * 2ND CORE is OFF (ON by default; hal/fm1_cpu1.h, fx.c mix_block, cpu2.c: a failed
+                                  * start or a misread falls back to one core). 0 (FELUCCA_CPU2=0 build.py): none of it
+                                  * (no core 1 stack, waiting loop, sums or menu row). (The same default: core.h) */
 #endif
 #define FM1_CPU1 FELUCCA_CPU2      /* hal/fm1_cpu1.h: the second core is built in (fm1_irq.h hands its faults to it);
                                     * defined, 0 or 1, every reset holds it first (hal/fm1_sys.h) */

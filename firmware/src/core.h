@@ -32,7 +32,7 @@
                                             * the second core (mod.c's matrix, voice.c's SPREAD buffer): one each with
                                             * two cores, one for all with one */
 #ifndef C1_PI
-#define C1_PI(t) ((uint32_t)((t) - trk) % C1_NP)   /* a part's copy (tests/dualcore_test.c DUALCORE_BREAK: one for all) */
+#define C1_PI(t) (trk_index(t) % C1_NP)   /* a part's copy (tests/dualcore_test.c DUALCORE_BREAK: one for all; trk_index: below) */
 #endif
 #define NENGINES 23u             /* .. SLICE 13, ANALOG2 14, VDRUM 15, DBOX 16, WSHAPE 17, HRMNC 18, PRTCL 19, WTABLE 20,
                                   * SWARM 21, ACID 22 (M-Vave-OP1): appended, the others keep
@@ -213,6 +213,9 @@ typedef struct {                 /* per-voice control-rate modulation, computed 
     int32_t shape;               /* 0..127 << 8 */
     int32_t envq15;              /* env value (for engines that use it as a mod source) */
     int32_t fine;                /* the residual below 1/16 semitone in inc: unison detune, TUNE, bend (1/4096) */
+    uint32_t sc;                 /* the scratch the render may use (plaits_voice.c PLV): the core's, 0 or 1, as a part's
+                                  * voices render on both at once (fx.c c1_voices, the audio plan's 2.8b). A word: a byte
+                                  * may alias the models' float stores, and the compiler reloads it in their loops */
 } vmod_t;
 
 typedef struct {
@@ -243,6 +246,10 @@ typedef struct {                 /* an engine (engines.c ENGINES[]; the eng_*.c 
                                   * no phases over a retrigger, spreads none for UNISON, renders at SUS 0 */
     uint8_t keep;                /* bit k: s[k] is kept when a sounding voice is retriggered (filters) */
     uint8_t oneshot;             /* 1 = hits (DRUM): always POLY, no glide; amp ends its voices (eng_drum.c) */
+    uint8_t vsplit;              /* 1 = its voices may render on both cores at once (fx.c mix_split, c1_voices): a
+                                  * render touches its voice's state and the core's scratch (vmod_t.sc) only, nothing of
+                                  * the part's (WSHAPE, HRMNC; not PRTCL and SWARM, which draw a part's random numbers
+                                  * a voice, nor WTABLE, whose voices fill the part's wave cache) */
     void (*note_on)(struct track *t, voice_t *v);
     void (*render)(struct track *t, voice_t *v, int32_t *out, uint32_t n, const vmod_t *m);
     /* optional (0 = none): the voice amplitude instead of the ADSR curve, once per control tick;
@@ -468,7 +475,8 @@ typedef struct track {
     uint8_t lfo_wrap;            /* the LFO's phase wrapped this block: its S&H is drawn after the parts (voice.c) */
     uint8_t spread_on;           /* SPREAD this block (fx.c mix_part, voice.c track_render) */
     uint32_t esync_k[3];         /* ATK's step, DEC's and REL's coefficient (Q16) this block (voice.c esync_coef) */
-    uint8_t rsv_sz[7];           /* (sizeof(track_t) a multiple of 16: below; the block ends where it did without T OUT) */
+    uint8_t nr;                  /* voices rendered last block (fx.c mix_part; the split's fallback, part_ticks) */
+    uint8_t rsv_sz[6];           /* (sizeof(track_t) a multiple of 16: below; the block ends where it did without T OUT) */
 #else
     uint8_t rsv_sz[8];           /* (sizeof(track_t) a multiple of 16: below) */
 #endif
@@ -505,6 +513,26 @@ typedef struct {
 } song_t;
 
 static track_t trk[NTRK];        /* the instrument: four parts */
+/* M-Vave-OP1 (the audio plan, Phase 2.2): a track's index from its pointer (t - trk), a voice's from its (v - t->v),
+ * without the divide. The target's compiler keeps a pointer difference as a hardware divide by the element's size
+ * (track_t 1 840, voice_t 84 bytes; tests/target_budget.py weighs one as nine instructions), and the audio ISR took one
+ * in every per-part function of a block (mix_part, mix_spread, shimmer_send, the DRIVE, the EQ, the matrix, an engine's
+ * memory) and one a voice in the engines that index their voice state. A size 2^s x o with o odd: the byte difference
+ * >> s is a multiple of o, and a multiple of o times o's inverse mod 2^32 is the exact quotient (x o o' = x mod 2^32,
+ * o o' = 1). The inverse at compile time by Newton's iteration (o is its own inverse mod 8, each step doubles the
+ * bits: five steps pass 32); the asserts below hold the shift and the inverse to the sizes as they are */
+#define CTZ8(x) ((x) & 1u ? 0 : (x) & 2u ? 1 : (x) & 4u ? 2 : (x) & 8u ? 3 : (x) & 16u ? 4 : (x) & 32u ? 5 : (x) & 64u ? 6 : 7)
+#define ODD_INV_STEP(o, i) ((uint32_t)(i) * (2u - (uint32_t)(o) * (uint32_t)(i)))
+#define ODD_INV(o) ODD_INV_STEP(o, ODD_INV_STEP(o, ODD_INV_STEP(o, ODD_INV_STEP(o, ODD_INV_STEP(o, o)))))
+#define IDX_SH(T) CTZ8(sizeof(T))
+#define IDX_ODD(T) ((uint32_t)(sizeof(T) >> IDX_SH(T)))
+#define IDX_OF(p, base, T) (((uint32_t)((uintptr_t)(p) - (uintptr_t)(base)) >> IDX_SH(T)) * ODD_INV(IDX_ODD(T)))
+_Static_assert((uint32_t)(IDX_ODD(track_t) * ODD_INV(IDX_ODD(track_t))) == 1u, "trk_index: the inverse of track_t's odd part");
+_Static_assert((uint32_t)(IDX_ODD(voice_t) * ODD_INV(IDX_ODD(voice_t))) == 1u, "voice_index: the inverse of voice_t's odd part");
+_Static_assert((sizeof(track_t) >> IDX_SH(track_t)) % 2u == 1u && (sizeof(voice_t) >> IDX_SH(voice_t)) % 2u == 1u,
+               "trk_index / voice_index: the sizes as 2^s x odd (CTZ8 reads up to 7 low zero bits)");
+static inline uint32_t trk_index(const track_t *t) { return IDX_OF(t, trk, track_t); }
+static inline uint32_t voice_index(const track_t *t, const voice_t *v) { return IDX_OF(v, t->v, voice_t); }
 /* M-Vave-OP1: MENU > MIDI > T1..T4 OUT, where each track's notes go: BOTH the FM-1's sound and MIDI OUT (USB), MIDI
  * OUT only (LOCAL OFF: the FM-1 plays an outside instrument with this track, its own voices silent: voice.c
  * trk_note_on), or the FM-1 only (nothing of the track's sent: notes, CCs; midi_out.c). Kept with the project (opstore.c
@@ -530,15 +558,39 @@ static inline int16_t swing_fold(int32_t own, int32_t global)
     int32_t sw = (own < 0 ? 0 : own) + (global < 0 ? 0 : global);
     return (int16_t)(sw > SWING_MAX ? SWING_MAX : sw);
 }
-/* the length of step idx of a straight length `base`, swung: even steps longer, odd ones shorter */
-static inline uint32_t swing_step_len(const track_t *t, uint32_t base, uint32_t idx)
+/* x / 250 without the divide (M-Vave-OP1, the audio plan, Phase 2.2: the target's compiler keeps a divide by a constant
+ * as a hardware divide, and swing_step_len runs it a track a block in the audio ISR, SWG 0 or not): x / 250 =
+ * (x / 2) / 125, and n / 125 = (n x 0x10624DD3) >> 35 for every 32-bit n (Hacker's Delight 10-9: 0x10624DD3 =
+ * ceil(2^35 / 125), off by 0.056 / 2^35 a unit, so n x that is under 0.0071, and n / 125's fraction is at most 124 / 125:
+ * the floor never moves; tests/divcache_test.c runs the identity over the range and random words) */
+static inline uint32_t div250(uint32_t x) { return (uint32_t)(((uint64_t)(x >> 1) * 0x10624DD3u) >> 35); }
+/* the length of step idx of a straight length `base`, swung: even steps longer, odd ones shorter (out of line since
+ * Phase 2.2: the multiply's constant is longer than the divide's, and a dozen places time steps with it) */
+static __attribute__((noinline)) uint32_t swing_step_len(const track_t *t, uint32_t base, uint32_t idx)
 {
-    int32_t sw = track_swing(t) * (int32_t)base / 250;
+    int32_t sw = (int32_t)div250((uint32_t)(track_swing(t) * (int32_t)base));   /* (0 .. 100 x base: never negative) */
     return base + (uint32_t)((idx & 1u) ? -sw : sw);
+}
+/* the step after idx in a pattern of len steps: (idx + 1) % len (seq.c seq_tick, its NUDGE and ratchet paths, key.c's
+ * bar clock). idx is below len unless LEN was just shortened under it (the main loop writes P_SLEN as a knob turns; a
+ * scene or a song's row swaps the steps), so the wrap is a compare, and the modulo's divide (M-Vave-OP1, the audio
+ * plan, Phase 2.2: on the target a hardware one, once a step) only when LEN shrank to less than half of where the track
+ * was. Out of line (the divide off the ISR's loop budget, the compare smaller than the modulo at its six places). Every
+ * input gives (idx + 1) % len */
+static __attribute__((noinline)) uint32_t seq_next(uint32_t idx, uint32_t len)
+{
+    uint32_t nx = idx + 1u;
+    return nx < len ? nx : nx - len < len ? nx - len : nx % len;
 }
 
 /* ----------------------------------------------------------- system --- */
 #define RING_PUBLISH() __asm__ volatile("" ::: "memory")   /* slot store before the index update */
+/* M-Vave-OP1: a host test's seam between two of the main loop's writes that make one set the audio ISR reads (a
+ * preset's parameters, the MASTER's terms, FX1's and the CHORUS's settings from a store): tests/torn_test.c runs a
+ * block there to show that the ISR takes the set whole, never half of it. Nothing on the target */
+#ifndef ISR_HOOK
+#define ISR_HOOK() ((void)0)
+#endif
 /* M-Vave-OP1: the chip's FPU (JieLi's SDK builds WL82 with -mfprev1; this build does not, its code is integer only). A
  * function marked FM1_FPU computes its floats with it; every float helper it calls needs the mark too, else that helper
  * is not inlined and runs as soft float (docs/PLAITS_PLAN.md). Host and browser builds: plain float */

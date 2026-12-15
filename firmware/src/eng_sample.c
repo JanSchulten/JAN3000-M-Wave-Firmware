@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments */
 /* SAMPLE: IMA ADPCM sample sets. */
-static const char *const N_ONOFF_E[] = {"OFF", "ON"};
+static const char *const N_ONOFF[] = {"OFF", "ON"};   /* (LOOP's; params.c's HOLD SNAP MUTE share it) */
 /* IMA ADPCM sample sets (tools/gen_samples.py), native rates, zones across
  * the keyboard, loops with the ADPCM state stored at the loop start.
  * SET is P_E0 (EDIT 1, KNOB 1). SET 4 was PERC, the GM drum kit: retired, an alias of PIANO; its sounds
@@ -94,8 +94,13 @@ static void smp_user_scan(uint32_t k)
             z->off += base;
         }
     }
+    /* ({0} under a pragma: the one spelling the target's clang lowers as it did; every field spelled, a designator
+     * or {} give smp_user_scan another frame, and the image stays byte for byte, audio plan 3.2) */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
     for (i = 0; i < 16u; i++)
         usr_zone[k][i] = i < nz ? zt[i] : (smp_zone_t){0};
+#pragma GCC diagnostic pop
     if (!nz)
         return;
     usr_nz[k] = (uint8_t)nz;
@@ -226,13 +231,15 @@ static void sample_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, cons
             v->s[3] = sample_next(z, v, p[P_E3]);
         }
         s = v->s[2] + (((v->s[3] - v->s[2]) * (int32_t)(frac >> 1)) >> 15);
-        if (sh)                                       /* BITS: 0 = clean, up to 12 bits removed; to the nearest */
-            s = ((s + (1 << (sh - 1))) >> sh) << sh;  /* step (floored, the steps' mean was a DC that followed
-                                                       * the envelope: a thump at note on and off) */
+        if (sh)                                       /* BITS: 0 = clean, up to 12 bits removed; to the nearest
+                                                       * step (floored, the steps' mean was a DC that followed
+                                                       * the envelope: a thump at note on and off); * not <<:
+                                                       * s is signed, a negative one shifted left is undefined */
+            s = ((s + (1 << (sh - 1))) >> sh) * (1 << sh);
         if (drv)
             s = softclip(s + (((s >> 2) * (drv * 150)) >> 11));   /* = s * drv * 600 / 32768, no overflow */
         v->s[7] += mulq15(s - v->s[7], lp);           /* gentle tone control (CUT) */
-        out[i] += voice_amp(v->s[7], m, i) << 1;
+        out[i] += voice_amp(v->s[7], m, i) * 2;
         if (v->s[6])
             break;
     }
@@ -246,7 +253,7 @@ static const engine_t ENG_SAMPLE = {
         {"SET", F_ENUM, 0, SMP_NALL - 1, 0, SMP_ALL_NAMES, 0},
         {"TUNE", F_SEMI, -24, 24, 0, 0, 0},
         {"BITS", F_INT, 0, 127, 0, 0, 0},
-        {"LOOP", F_ENUM, 0, 1, 1, N_ONOFF_E, 0},
+        {"LOOP", F_ENUM, 0, 1, 1, N_ONOFF, 0},
         {"CUT", F_INT, 0, 127, 127, 0, 0},
         {"-", F_INT, 0, 0, 0, 0, 0},
         {"DRV", F_PCT, 0, 127, 0, 0, 0},

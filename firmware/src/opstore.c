@@ -62,9 +62,12 @@ typedef struct {
     uint8_t eq[NTRK][EQ_NB][4];                  /* (XTRA_V9) HOME > EQ (params.c eq_set): each band's FREQ, GAIN + 24,
                                                   * TYPE, RESO */
     uint8_t dyn[DYN_N];                          /* (XTRA_V10) HOME > MASTER (params.c dyn_set): COMP RELEASE LIMIT GAIN */
-    uint8_t lvl[4];                              /* (XTRA_V11) FX > MIX 2: 0x80 | the chain's levels (params.c fx_lvl; [2]
-                                                  * the DELAY's is G_DMIX, written 0x80 | 0, not read) */
+    uint8_t lvl[4];                              /* (XTRA_V11) FX > MIX 2 while the buses were one serial chain: 0x80 | a
+                                                  * stage's level ([0] CHORUS, [1] SHIMMER, [3] REVERB; [2] 0x80 | 0, not
+                                                  * read). [3] is the REVERB's level still; [0] [1] are written full */
     uint8_t tout[NTRK];                          /* (XTRA_V12) MENU > MIDI > T1..T4 OUT: 0x80 | core.h trk_out (TOUT_*) */
+    uint8_t feed[4];                             /* (XTRA_V13) FX > MIX 2, the buses side by side: 0x80 | the REVERB's feed of
+                                                  * the CHORUS, the SHIMMER, the DELAY (params.c fx_lvl[0..2]); [3] 0 */
 } xtra_hi_t;
 #define XTRA_V1 (12u + FXT_N * (uint32_t)sizeof(fxt_lane64_t))   /* the first extras: the FX TRACKS only */
 #define XTRA_V2 (XTRA_V1 + 8u)                   /* .. and FX1's (E1) */
@@ -79,11 +82,12 @@ typedef struct {
 #define XTRA_V10 (XTRA_V9 + DYN_N)               /* .. the MASTER's dynamics */
 #define XTRA_V11 (XTRA_V10 + 4u)                 /* .. the chain's levels (FX > MIX 2) */
 #define XTRA_V12 (XTRA_V11 + NTRK)               /* .. T1..T4 OUT (M-Vave-OP1, MIDI OUT) */
-_Static_assert(XTRA_V6 == 224u && sizeof(proj_xtra_t) == XTRA_V6 && sizeof(xtra_hi_t) == XTRA_V12 - XTRA_V6 &&
-               XTRA_V12 <= PROJ_STORE_SIZE && KEY_BARS == 16u && DYN_N == 4u &&
+#define XTRA_V13 (XTRA_V12 + 4u)                 /* .. the REVERB's feeds (FX > MIX 2) */
+_Static_assert(XTRA_V6 == 224u && sizeof(proj_xtra_t) == XTRA_V6 && sizeof(xtra_hi_t) == XTRA_V13 - XTRA_V6 &&
+               XTRA_V13 <= PROJ_STORE_SIZE && KEY_BARS == 16u && DYN_N == 4u &&
                NSTEP % 8u == 0u && NSTEP >= NSTEP_FMT, "project extras layout (stored, append-only)");
 static proj_xtra_t xtra_slot[4] __attribute__((section(".pool")));   /* each project slot's (magic 0: none) */
-static uint8_t xtra_buf[XTRA_V12] __attribute__((aligned(4), section(".pool")));   /* an object as written (main loop) */
+static uint8_t xtra_buf[XTRA_V13] __attribute__((aligned(4), section(".pool")));   /* an object as written (main loop) */
 #if !FELUCCA_FLASH
 static xtra_hi_t xtra_hi_ram[4] __attribute__((section(".pool")));   /* (host builds without the flash: each slot's
                                                   * steps 65..128, as the flash would hold them) */
@@ -115,7 +119,7 @@ static void xtra_capture(proj_xtra_t *x, xtra_hi_t *h, uint32_t proj)
     memset(x, 0, sizeof *x);
     memset(h, 0, sizeof *h);
     x->magic = XTRA_MAGIC;
-    x->size = XTRA_V12;
+    x->size = XTRA_V13;
     x->ver = 1;
     x->proj = proj;
     for (l = 0; l < FXT_N; l++) {                   /* (steps 1..64 and a LEN of at most 64 where firmware of 64 steps */
@@ -125,8 +129,11 @@ static void xtra_capture(proj_xtra_t *x, xtra_hi_t *h, uint32_t proj)
         h->fx_len[l] = fxt_lane[l].len;
     }
     h->np = P_COUNT;
-    for (k = 0; k < 4u; k++)                        /* MIX 2's levels (XTRA_V11; [2] the DELAY's MIX: G_DMIX, not read) */
-        h->lvl[k] = (uint8_t)(0x80u | (k == 2u ? 0u : (uint32_t)clamp(fx_lvl[k], 0, 127)));
+    for (k = 0; k < 4u; k++) {                      /* MIX 2: the REVERB's level and, for firmware of the serial chain, its
+                                                     * stages full (XTRA_V11); the feeds (XTRA_V13) */
+        h->lvl[k] = (uint8_t)(0x80u | (k == 3u ? (uint32_t)clamp(fx_lvl[3], 0, 127) : k == 2u ? 0u : FX_LVL_DEF));
+        h->feed[k] = (uint8_t)(k == 3u ? 0u : 0x80u | (uint32_t)clamp(fx_lvl[k], 0, 127));
+    }
     for (k = 0; k < NTRK; k++)                      /* T1..T4 OUT (XTRA_V12) */
         h->tout[k] = (uint8_t)(0x80u | trk_out[k] % TOUT_N);
     x->fx1[0] = fx1s.type;
@@ -229,47 +236,85 @@ static void xtra_lanes(fxt_lane_t *dst, const proj_xtra_t *x, uint32_t proj, con
     }
 }
 /* FX1's settings x holds (fx1s); x of another project, an older one without them, or none: Felucca's DELAY, the CLOUD's
- * defaults */
+ * defaults. Built in a copy and swapped in whole with the interrupts off (two words): the audio ISR reads the eight a
+ * block at a time (fx1.c) and a knob writes one of them, but a project brings all eight, and a block that took a new
+ * TYPE and SIZE with the old PITCH and MIX played a cloud of neither project (tests/torn_test.c) */
 static void xtra_fx1(const proj_xtra_t *x, uint32_t proj)
 {
     static const uint8_t DEF[8] = {FX1_DELAY, 50, 50, 30, 0, 10, 0, 80};
     const uint8_t *v = xtra_ok(x, proj) && x->size >= XTRA_V2 ? x->fx1 : DEF;
-    fx1s.type = v[0] < FX1_NTYPE ? v[0] : FX1_DELAY;
-    fx1s.size = v[1] > 100u ? 100u : v[1];
-    fx1s.dens = v[2] > 100u ? 100u : v[2];
-    fx1s.spread = v[3] > 100u ? 100u : v[3];
-    fx1s.pitch = (int8_t)clamp((int8_t)v[4], -24, 24);
-    fx1s.rnd = v[5] > 100u ? 100u : v[5];
-    fx1s.fdbk = v[6] > 100u ? 100u : v[6];
-    fx1s.mix = v[7] > 100u ? 100u : v[7];
+    fx1s_t n;
+    uint32_t f;
+    n.type = v[0] < FX1_NTYPE ? v[0] : FX1_DELAY;
+    n.size = v[1] > 100u ? 100u : v[1];
+    n.dens = v[2] > 100u ? 100u : v[2];
+    n.spread = v[3] > 100u ? 100u : v[3];
+    ISR_HOOK();                                     /* (a host test: a block here plays the settings before, whole) */
+    n.pitch = (int8_t)clamp((int8_t)v[4], -24, 24);
+    n.rnd = v[5] > 100u ? 100u : v[5];
+    n.fdbk = v[6] > 100u ? 100u : v[6];
+    n.mix = v[7] > 100u ? 100u : v[7];
+    f = motion_guard();
+    memcpy((void *)&fx1s, &n, sizeof n);
+    motion_unguard(f);
 }
-/* SCL > CSET's ON, SET and VOICE before it of each track (cset.c), the CHORUS's TYPE and FDBK (fx.c) and GLO > KEY's
- * run (key.c) x holds; x of another project, an older one, or none: off (set 1), Felucca's chorus, no KEY. An older
- * one's ORCHID (gone): nothing */
+/* SCL > CSET's ON, SET and VOICE before it of each track (cset.c), the CHORUS's TYPE and FDBK (fx.c), the SHIMMER's
+ * four (params.c shim_p) and GLO > KEY's run (key.c) x holds; x of another project, an older one, or none: off (set
+ * 1), Felucca's chorus, the SHIMMER's defaults, no KEY. An older one's ORCHID (gone): nothing.
+ * Each of the four is a set the audio ISR reads a block at a time (a key's chord in key_on, the two buses, the KEY's
+ * roots at a step and at a bar); a knob writes one word of it, a project brings all of it, and a block between two of
+ * its writes played neither project's (a chord of the set before on a track just switched ON, a FLANGER with the
+ * CHORUS's FDBK of before, the new SIZE at the old DAMP, KEY ON with no root yet). So each is built in a copy and
+ * swapped in whole with the interrupts off, a few words each, as xtra_fx1 (tests/torn_test.c). This only matters when
+ * a project loads while the transport runs; the guards cost nothing to speak of */
 static void xtra_misc(const proj_xtra_t *x, uint32_t proj)
 {
-    uint32_t k, ok = xtra_ok(x, proj) && x->size >= XTRA_V3, ok4 = ok && x->size >= XTRA_V4, ok6 = ok && x->size >= XTRA_V6, sh;
-    cset_en = ok6 ? (uint8_t)(x->cset_en & ((1u << NTRK) - 1u)) : 0u;
+    uint32_t k, ok = xtra_ok(x, proj) && x->size >= XTRA_V3, ok4 = ok && x->size >= XTRA_V4, ok6 = ok && x->size >= XTRA_V6, sh, f;
+    struct { uint8_t en, set[NTRK], voice[NTRK]; } cs;
+    chos_t c;
+    int16_t sp[4];
+    keyt_t kt;
+    uint8_t own;
+    cs.en = ok6 ? (uint8_t)(x->cset_en & ((1u << NTRK) - 1u)) : 0u;
+    ISR_HOOK();                                     /* (a host test: a block here plays the chords of before, whole) */
     for (k = 0; k < NTRK; k++) {
-        cset_set[k] = ok6 && x->cset_set[k] < CSET_N ? x->cset_set[k] : 0u;
-        cset_voice[k] = ok6 && ((cset_en >> k) & 1u) && x->cset_voice[k] <= V_UNISON ? x->cset_voice[k] : CSET_VNONE;
+        cs.set[k] = ok6 && x->cset_set[k] < CSET_N ? x->cset_set[k] : 0u;
+        cs.voice[k] = ok6 && ((cs.en >> k) & 1u) && x->cset_voice[k] <= V_UNISON ? x->cset_voice[k] : CSET_VNONE;
     }
-    chos.type = ok && x->cho[0] < CHO_NTYPE ? x->cho[0] : CHO_CHORUS;   /* (the CHORUS's: fx.c) */
-    chos.fdbk = ok && x->cho[1] <= 100u ? x->cho[1] : 0u;
+    f = motion_guard();
+    cset_en = cs.en;
+    memcpy(cset_set, cs.set, sizeof cset_set);
+    memcpy(cset_voice, cs.voice, sizeof cset_voice);
+    motion_unguard(f);
+    c.type = ok && x->cho[0] < CHO_NTYPE ? x->cho[0] : CHO_CHORUS;   /* (the CHORUS's: fx.c) */
+    ISR_HOOK();
+    c.fdbk = ok && x->cho[1] <= 100u ? x->cho[1] : 0u;
+    f = motion_guard();
+    memcpy((void *)&chos, &c, sizeof c);
+    motion_unguard(f);
     sh = ok6 && (x->fx_serial & 0x80u);             /* (the SHIMMER page's; extras of before: the defaults. The */
-    shim_p[0] = sh ? (int16_t)(x->shim_size & 0x7Fu) : 90;      /* chain is serial in every project) */
-    shim_p[1] = sh ? (int16_t)(x->shim_damp & 0x7Fu) : 60;
-    shim_p[2] = sh ? (int16_t)clamp((int32_t)(x->shim_pitch & 0x7Fu) - 12, -12, 24) : 12;
-    shim_p[3] = sh ? (int16_t)(x->shim_fdbk & 0x7Fu) : 127;
-    key_defaults();                                 /* GLO > KEY's run (key.c); an older one: none */
+    sp[0] = sh ? (int16_t)(x->shim_size & 0x7Fu) : 90;      /* chain is serial in every project) */
+    ISR_HOOK();
+    sp[1] = sh ? (int16_t)(x->shim_damp & 0x7Fu) : 60;
+    sp[2] = sh ? (int16_t)clamp((int32_t)(x->shim_pitch & 0x7Fu) - 12, -12, 24) : 12;
+    sp[3] = sh ? (int16_t)(x->shim_fdbk & 0x7Fu) : 127;
+    f = motion_guard();
+    memcpy(shim_p, sp, sizeof shim_p);
+    motion_unguard(f);
+    key_defaults_to(&kt);                           /* GLO > KEY's run (key.c); an older one: none */
     if (ok4) {
-        keyt.on = x->key_on & 1u;
-        keyt.len = x->key_len >= 1u && x->key_len <= KEY_BARS ? x->key_len : 4u;
+        kt.on = x->key_on & 1u;
+        kt.len = x->key_len >= 1u && x->key_len <= KEY_BARS ? x->key_len : 4u;
+        ISR_HOOK();
         for (k = 0; k < KEY_BARS; k++)
-            keyt.root[k] = x->key_root[k] < 12u ? x->key_root[k] : KEY_NONE;
+            kt.root[k] = x->key_root[k] < 12u ? x->key_root[k] : KEY_NONE;
     }
-    key_own = ok4 && (x->key_own & 0x80u) ? x->key_own & 1u   /* (M-Vave-OP1: the scene in the project's own KEY, */
-                                           : !key_is_default();   /* as saved; extras of before: one in use is) */
+    own = (uint8_t)(ok4 && (x->key_own & 0x80u) ? x->key_own & 1u   /* (M-Vave-OP1: the scene in the project's own KEY, */
+                                                 : !key_is_default_of(&kt));   /* as saved; extras of before: one in use is) */
+    f = motion_guard();                             /* (the run and whose it is together: scene.c packs both) */
+    memcpy((void *)&keyt, &kt, sizeof kt);
+    key_own = own;
+    motion_unguard(f);
 }
 /* hi's steps 65..128 of track k onto s (hi 0: none, they stay as loaded: empty) and its LEN onto *len when the
  * project's is 64 (what a longer one holds there); its LEGATO bits come after (xtra_leg) */
@@ -314,13 +359,18 @@ static void xtra_leg(step_t *s, uint32_t k, const proj_xtra_t *x, uint32_t proj,
         s[i].probability = (uint8_t)((s[i].probability & ~STEP_LEG) | (on ? STEP_LEG : 0u));
     }
 }
-/* MIX 2's levels (params.c fx_lvl) from v (XTRA_V11's, each 0x80 | the level); v 0 (extras of before, or none) or a
- * byte without its mark: full, as the chain played before there were levels */
-static void xtra_lvl(const uint8_t *v)
+/* MIX 2 (params.c fx_lvl) from v (XTRA_V11's, each 0x80 | a level) and f (XTRA_V13's feeds, each 0x80 | the feed);
+ * either 0: extras of before, or none. The REVERB's level is v's. A feed is f's; without f the project is of the
+ * serial chain, which gave the REVERB all of the DELAY and of the CHORUS and the SHIMMER what their levels let through:
+ * v's, full without v or its mark */
+static void xtra_lvl(const uint8_t *v, const uint8_t *f)
 {
     uint32_t k;
-    for (k = 0; k < 4u; k++)
-        fx_lvl[k] = v && (v[k] & 0x80u) ? (int16_t)(v[k] & 0x7Fu) : FX_LVL_DEF;
+    for (k = 0; k < 4u; k++) {
+        fx_lvl[k] = v && (v[k] & 0x80u) && k != 2u ? (int16_t)(v[k] & 0x7Fu) : FX_LVL_DEF;
+        if (f && k < 3u && (f[k] & 0x80u))
+            fx_lvl[k] = (int16_t)(f[k] & 0x7Fu);
+    }
 }
 /* T1..T4 OUT (core.h trk_out) from v (XTRA_V12's, each 0x80 | the value); v 0 (extras of before, or none), a byte
  * without its mark or a value this firmware does not know: BOTH, as every track played and sent before */
@@ -364,7 +414,8 @@ static void xtra_apply(const proj_xtra_t *x, uint32_t proj, const xtra_hi_t *hi)
         for (f = 0; f < DYN_N; f++)
             if (hi->dyn[f] >= DYN_DESC[f].min && hi->dyn[f] <= DYN_DESC[f].max)
                 dyn_set[f] = hi->dyn[f];
-    xtra_lvl(hi && x->size >= XTRA_V11 ? hi->lvl : 0);   /* (XTRA_V11: MIX 2's levels; before: full) */
+    xtra_lvl(hi && x->size >= XTRA_V11 ? hi->lvl : 0,    /* (XTRA_V11: MIX 2's levels; before: full. XTRA_V13: the */
+             hi && x->size >= XTRA_V13 ? hi->feed : 0);  /* REVERB's feeds; before: the serial chain's) */
     xtra_tout(hi && x->size >= XTRA_V12 ? hi->tout : 0);   /* (XTRA_V12: T1..T4 OUT; before: BOTH) */
 }
 /* persist_boot: every slot's extras from flash */
@@ -384,7 +435,7 @@ static int xtra_saved(uint32_t s, uint32_t id)
     xtra_capture((proj_xtra_t *)xtra_buf, h, id);
     memcpy(x, xtra_buf, sizeof *x);
 #if FELUCCA_FLASH
-    if (flash_ok && st_save(OBJ_XPROJ0 + (s & 3u), xtra_buf, XTRA_V12))
+    if (flash_ok && st_save(OBJ_XPROJ0 + (s & 3u), xtra_buf, XTRA_V13))
         return 1;
 #else
     xtra_hi_ram[s & 3u] = *h;
@@ -420,7 +471,7 @@ static int xtra_autosaved(uint32_t id)
 {
 #if FELUCCA_FLASH
     xtra_capture((proj_xtra_t *)xtra_buf, (xtra_hi_t *)(xtra_buf + XTRA_V6), id);
-    return st_save(OBJ_XAUTO, xtra_buf, XTRA_V12);
+    return st_save(OBJ_XAUTO, xtra_buf, XTRA_V13);
 #else
     (void)id;
     return 0;
@@ -459,14 +510,25 @@ typedef struct {
     uint16_t len[SCN_N];
     uint16_t used, rsv2;
 } scb_hdr_t;
+/* M-Vave-OP1, SEQ > PATTERN: version 2 (size 84) goes on with the table of the patterns the scenes play (scene.c
+ * scb.off), a nibble each, scene s's track k at s * NTRK + k, the low nibble first: (pattern - s) % 16, 0 its own.
+ * Written only while a scene plays a pattern not its own (else version 1, byte for byte as before), its bytes then
+ * SCN_CAP2 at most; firmware before refuses it (its version), as it refuses a bank it cannot read */
+typedef struct {
+    scb_hdr_t h;
+    uint8_t map[SCN_MAPB];
+} scb_hdr2_t;
 _Static_assert(sizeof(scb_hdr_t) == 52u && sizeof(scb_hdr_t) + SCN_CAP <= SCB_ROOM && SCB_BASE(SCB_SETS, 0) <= 0xC8000u,
                "scene bank layout: five sets of two 8 KiB copies in USR2");
+_Static_assert(sizeof(scb_hdr2_t) == 84u && sizeof(scb_hdr2_t) + SCN_CAP2 <= SCB_ROOM, "scene bank layout, version 2");
 #if FELUCCA_FLASH
 _Static_assert(SCB_ROOM == 2u * ST_SECTOR - ST_PAYLOAD_OFF, "a scene bank's copy: two sectors, the commit page first");
 #endif
-static void scb_hdr_make(scb_hdr_t *h, uint32_t proj)
+static void scb_hdr_make(scb_hdr2_t *x, uint32_t proj)   /* (its bytes: x->h.size) */
 {
-    memset(h, 0, sizeof *h);
+    scb_hdr_t *h = &x->h;
+    uint32_t i;
+    memset(x, 0, sizeof *x);
     h->magic = SCB_MAGIC;
     h->size = sizeof *h;
     h->ver = 1;
@@ -474,24 +536,35 @@ static void scb_hdr_make(scb_hdr_t *h, uint32_t proj)
     h->cur = scn.cur;
     memcpy(h->len, scb.len, sizeof h->len);
     h->used = scb.used;
+    if (!scn_refs())
+        return;
+    h->size = sizeof *x;
+    h->ver = 2;
+    for (i = 0; i < SCN_MAPB; i++)
+        x->map[i] = (uint8_t)((((const uint8_t *)scb.off)[2u * i] & 15u) | (((const uint8_t *)scb.off)[2u * i + 1u] & 15u) << 4);
 }
-/* a header read back: the bank it describes is one scene.c can take (scene_bank_check looks at the bytes) */
+/* a header read back (version 2: its table too, the caller read size bytes): the bank it describes is one scene.c can
+ * take (scene_bank_check looks at the bytes) */
 static int scb_hdr_ok(const scb_hdr_t *h, uint32_t proj)
 {
     uint32_t k, sum = 0;
-    if (h->magic != SCB_MAGIC || h->size != sizeof *h || h->ver != 1u || h->proj != proj || !proj || h->cur >= SCN_N ||
-        h->used > SCN_CAP)
+    if (h->magic != SCB_MAGIC || h->size != (h->ver == 2u ? sizeof(scb_hdr2_t) : sizeof *h) || (h->ver != 1u &&
+        h->ver != 2u) || h->proj != proj || !proj || h->cur >= SCN_N || h->used > (h->ver == 2u ? SCN_CAP2 : SCN_CAP))
         return 0;
     for (k = 0; k < SCN_N; k++)
         sum += h->len[k];
     return sum == h->used;
 }
-/* the bank read back from h's bytes (src: the bytes after the header); 0 not taken (the bank emptied) */
-static int scb_take(const scb_hdr_t *h)
+/* the bank read back from x's bytes (src: the bytes after the header); 0 not taken (the bank emptied) */
+static int scb_take(const scb_hdr2_t *x)
 {
+    const scb_hdr_t *h = &x->h;
+    uint32_t i;
     memcpy(scb.len, h->len, sizeof scb.len);
     scb.used = h->used;
     scb.gen++;
+    for (i = 0; i < SCN_N * NTRK; i++)          /* (version 1: each scene on its own patterns) */
+        ((uint8_t *)scb.off)[i] = h->ver == 2u ? (uint8_t)((x->map[i / 2u] >> (i % 2u * 4u)) & 15u) : 0u;
     if (!scene_bank_check(h->cur)) {
         scene_reset();
         return 0;
@@ -542,11 +615,11 @@ static int scb_newest(uint32_t s, st_hdr_t *out, uint32_t *seq)
 }
 /* the payload (n bytes of the header h, then from) into copy c of set s, page by page from RAM, and its commit record
  * last (rsv[0]: proj). 0 written and read back */
-static int scb_prog(uint32_t s, uint32_t c, uint32_t seq, const scb_hdr_t *hd, const uint8_t *from, uint32_t n,
+static int scb_prog(uint32_t s, uint32_t c, uint32_t seq, const scb_hdr2_t *hd, const uint8_t *from, uint32_t n,
                     uint32_t proj)
 {
     uint8_t pg[256];
-    uint32_t base = SCB_BASE(s, c), len = (uint32_t)sizeof *hd + n, off, i, crc = 0xFFFFFFFFu;
+    uint32_t base = SCB_BASE(s, c), hs = hd->h.size, len = hs + n, off, i, crc = 0xFFFFFFFFu;
     st_hdr_t h, chk;
     int rc = st_erase(base);
     if (!rc)
@@ -554,7 +627,7 @@ static int scb_prog(uint32_t s, uint32_t c, uint32_t seq, const scb_hdr_t *hd, c
     for (off = 0; off < len && !rc; off += sizeof pg) {
         uint32_t m = len - off < sizeof pg ? len - off : sizeof pg;
         for (i = 0; i < m; i++)
-            pg[i] = off + i < sizeof *hd ? ((const uint8_t *)hd)[off + i] : from[off + i - sizeof *hd];
+            pg[i] = off + i < hs ? ((const uint8_t *)hd)[off + i] : from[off + i - hs];
         crc = st_crc32_add(crc, pg, m);
         rc = st_prog(base + ST_PAYLOAD_OFF + off, pg, m);
     }
@@ -578,7 +651,7 @@ static int scb_prog(uint32_t s, uint32_t c, uint32_t seq, const scb_hdr_t *hd, c
 static int scb_write(uint32_t s, uint32_t proj)
 {
     st_hdr_t h;
-    scb_hdr_t hd;
+    scb_hdr2_t hd;
     uint32_t seq;
     int c;
     if (!flash_ok)
@@ -591,16 +664,18 @@ static int scb_write(uint32_t s, uint32_t proj)
 static int scb_load(uint32_t s, uint32_t proj)
 {
     st_hdr_t h;
-    scb_hdr_t hd;
+    scb_hdr2_t hd;
     uint32_t seq;
     int c = scb_newest(s, &h, &seq);
     scene_reset();
-    if (c < 0 || h.rsv[0] != proj || h.len < sizeof hd)
+    if (c < 0 || h.rsv[0] != proj || h.len < sizeof hd.h)
         return 0;
-    st_read(SCB_BASE(s, (uint32_t)c) + ST_PAYLOAD_OFF, &hd, sizeof hd);
-    if (!scb_hdr_ok(&hd, proj) || h.len != sizeof hd + hd.used)
+    st_read(SCB_BASE(s, (uint32_t)c) + ST_PAYLOAD_OFF, &hd.h, sizeof hd.h);
+    if (!scb_hdr_ok(&hd.h, proj) || h.len != hd.h.size + hd.h.used)
         return 0;
-    st_read(SCB_BASE(s, (uint32_t)c) + ST_PAYLOAD_OFF + sizeof hd, scb.data, hd.used);
+    if (hd.h.size > sizeof hd.h)                 /* (version 2: the table) */
+        st_read(SCB_BASE(s, (uint32_t)c) + ST_PAYLOAD_OFF + sizeof hd.h, hd.map, sizeof hd.map);
+    st_read(SCB_BASE(s, (uint32_t)c) + ST_PAYLOAD_OFF + hd.h.size, scb.data, hd.h.used);
     return scb_take(&hd);
 }
 /* set s's newest copy, if it is project was's, copied to the other copy as project id's (a rename: the bank in RAM may
@@ -640,7 +715,7 @@ static int scb_retag(uint32_t s, uint32_t was, uint32_t id)
 }
 #else
 static struct {                                  /* (host builds without the flash: the sets in RAM) */
-    scb_hdr_t h;
+    scb_hdr2_t h;
     uint8_t data[SCN_CAP];
 } scb_ram[SCB_SETS];
 static int scb_write(uint32_t s, uint32_t proj)
@@ -652,15 +727,15 @@ static int scb_write(uint32_t s, uint32_t proj)
 static int scb_load(uint32_t s, uint32_t proj)
 {
     scene_reset();
-    if (!scb_hdr_ok(&scb_ram[s].h, proj))
+    if (!scb_hdr_ok(&scb_ram[s].h.h, proj))
         return 0;
-    memcpy(scb.data, scb_ram[s].data, scb_ram[s].h.used);
+    memcpy(scb.data, scb_ram[s].data, scb_ram[s].h.h.used);
     return scb_take(&scb_ram[s].h);
 }
 static int scb_retag(uint32_t s, uint32_t was, uint32_t id)
 {
-    if (scb_ram[s].h.magic == SCB_MAGIC && scb_ram[s].h.proj == was && id)
-        scb_ram[s].h.proj = id;
+    if (scb_ram[s].h.h.magic == SCB_MAGIC && scb_ram[s].h.h.proj == was && id)
+        scb_ram[s].h.h.proj = id;
     return 0;
 }
 #endif

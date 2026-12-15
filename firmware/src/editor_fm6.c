@@ -102,16 +102,16 @@ static int ed_fm6_handle(uint32_t cmd, const uint8_t *a, uint32_t n)
     case ED_FM6B_LIST: {                                   /* -> voices (32), bank (0 none / 1), its name, per voice:
                                                             * used, name */
         const fvb_info_t *in;
-        char nm[11];
+        char name[11];
         if (n)
             return 0;
         in = fvb_info();
         for (i = 0; i < 10u; i++)
-            nm[i] = in ? in->name[i] : 0;
-        for (nm[10] = 0, i = 10; i && (nm[i - 1] == ' ' || !nm[i - 1]); i--)
-            nm[i - 1] = 0;
+            name[i] = in ? in->name[i] : 0;
+        for (name[10] = 0, i = 10; i && (name[i - 1] == ' ' || !name[i - 1]); i--)
+            name[i - 1] = 0;
         ed_b(FM6_NBANK); ed_b(in != 0);
-        ed_str(nm, 10);
+        ed_str(name, 10);
         for (i = 0; i < FM6_NBANK; i++) {
             uint32_t u = fm6_bank_read && !fm6_bank_read(i, pk);
             ed_b(u);

@@ -230,8 +230,19 @@ static void fl_plain_window_init(void)
     __asm__ volatile("csync\n\tsti" ::: "memory");
 }
 
+/* The mask around a RAM entry point (XIP side: these run from the flash, the driver they call from RAM). In the
+ * application the HAL's nestable pair (fm1_irq.h fm1_irq_save / _restore): a flash read inside a section that already
+ * masked (a preset load's FM6 bank voice, ui.c set_engine) keeps the interrupts off until that section ends; with the
+ * old cli / sti pair the read's end enabled them inside it. On the flash path itself nothing changes: the mask is
+ * read and masked before the RAM call and written back after it, and nothing in between touches it. The update loader
+ * (firmware/loader, without fm1_irq.h) keeps the plain pair it was built with */
+#ifdef FM1_IRQ_TARGET
+static inline uint32_t irq_save(void) { return fm1_irq_save(); }
+static inline void irq_restore(uint32_t f) { fm1_irq_restore(f); }
+#else
 static inline uint32_t irq_save(void) { __asm__ volatile("cli" ::: "memory"); return 0; }
 static inline void irq_restore(uint32_t f) { (void)f; __asm__ volatile("csync\n\tsti" ::: "memory"); }
+#endif
 
 static int fl_erase4k(uint32_t off, uint32_t *took_us)
 {
@@ -255,14 +266,5 @@ static int fl_write(uint32_t off, const uint8_t *src_ram, uint32_t n)
         if (rc) return rc;
         off += chunk; src_ram += chunk; n -= chunk;
     }
-    return 0;
-}
-
-/* Read back through XIP (needs fl_plain_window_init) and compare. */
-static int fl_verify_xip(uint32_t off, const uint8_t *ref, uint32_t n)
-{
-    const volatile uint8_t *p = (const volatile uint8_t *)FL_XIP(off);
-    uint32_t i;
-    for (i = 0; i < n; i++) if (p[i] != ref[i]) return -(int)(i + 1);
     return 0;
 }

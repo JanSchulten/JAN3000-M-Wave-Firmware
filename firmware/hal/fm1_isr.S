@@ -2,7 +2,9 @@
  * Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments */
 /* IRQ entry wrappers: save what a C call may
  * clobber, call the plain C body, restore, csync, rti. Our clang never emits
- * the csync stock ISRs have before rti, so ISRs are not written in C directly. */
+ * the csync stock ISRs have before rti, so ISRs are not written in C directly.
+ * The set saved here is what the compiler treats as caller-saved: tools/reg_lint.py
+ * checks every function of the image against it (tests/run_tests.sh). */
 	.macro FM1_ISR name, body
 	.section .text.\name,"ax",@progbits
 	.globl \name

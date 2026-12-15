@@ -114,9 +114,12 @@ kann nur das echte Gerät zeigen.
       Takt 1.
 - [ ] Projekt mit mehreren Szenen speichern und neu laden: Jede Szene hat wieder ihre KEY.
 
-## I. SONG und SCENES
+## I. PATTERN und SCENES
 
-- [ ] Pattern-Ketten in SONG anlegen und abspielen.
+- [ ] SEQ, dann SELECT bis PATTERN (nach STEP, DETAIL, AUTOMATION): KNOB 1–4 und die weißen Tasten setzen die Patterns
+      von T1–T4 (die Tasten ohne Ton, die LED zeigt das Pattern); beim Spielen sofort, die Spur läuft ab ihrem Step weiter.
+- [ ] Szene 2, T1 auf Pattern 3: eine Änderung dort ist in Szene 3 zu hören; Projekt speichern und laden, alles wie vorher.
+- [ ] GLO öffnet nur noch KEY; SELECT bleibt auf KEY.
 - [ ] SEQ halten: Szenen wechseln am Pattern-Ende.
 - [ ] SEQ halten + OCT+ lange halten (0,7 s) während es läuft: COPIED TO SCENE 2, die Musik läuft ohne Sprung oder
       Knacken weiter; beim Loslassen kein Szenenwechsel. Etwas ändern, dann SEQ + OCT−: Szene 1 ist unverändert,

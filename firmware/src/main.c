@@ -178,8 +178,8 @@ static void fm1_main(void)
     master_boot();
     kb_boot_hold = 1;                         /* #137: no notes from the keys before the UI (seq.c keyboard_block) */
 #if FELUCCA_CPU2 && defined(C1_HW)
-    c1_boot();                                /* MENU > 2ND CORE ON: the second core, before the audio and the timers
-                                               * (cpu2.c; OFF, the default: one core, nothing started) */
+    c1_boot();                                /* MENU > 2ND CORE ON (the default): the second core, before the audio
+                                               * and the timers (cpu2.c; OFF: one core, nothing started) */
 #endif
     audio_init();
     usb_start();

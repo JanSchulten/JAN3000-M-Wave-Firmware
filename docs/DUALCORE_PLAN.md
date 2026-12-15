@@ -5,10 +5,11 @@ Hauptschleife, alles nacheinander). Andere FM-1-Firmwares nutzen CPU1 schon auf 
 wir das übernehmen: was es bringt, was dafür im Code geändert werden muss, in welcher Reihenfolge und mit welchen Risiken.
 
 **Fortschritt:** Schritt 1 bis 4 (Abschnitt 5) sind im Code: die Parts teilen beim Rendern nichts mehr (Schritt 2), die
-Hardware-Schicht für CPU1 ist eingebaut (Schritt 3) und MENU > SYSTEM > 2ND CORE startet sie beim Einschalten (Schritt 4,
-Standard OFF). **Auf einem Gerät ist noch nichts davon gelaufen:** Schritt 5 (Gerätetest) steht aus. Was genau geändert
-wurde: 3.3 (Spalte „Umgesetzt“), Tests: 3.4, Zahlen: Abschnitt 4, Schritt 3 und 4: Abschnitt 9, die Entscheidungen:
-Abschnitt 8.
+Hardware-Schicht für CPU1 ist eingebaut (Schritt 3) und MENU > SYSTEM > 2ND CORE startet sie beim Einschalten (Schritt 4).
+Der erste Gerätetest (Abschnitt 9) ist gelaufen und der zweite Kern läuft auf dem Gerät stabil; **seit Phase 1 des
+Audio-Plans (2026-12) ist 2ND CORE ab Werk ON** (OFF im Menü schaltet ihn ab; der Fallback auf einen Kern bei einem
+gescheiterten Start oder Lesefehler ist unverändert). Was genau geändert wurde: 3.3 (Spalte „Umgesetzt“), Tests: 3.4,
+Zahlen: Abschnitt 4, Schritt 3 und 4 und der Gerätetest: Abschnitt 9, die Entscheidungen: Abschnitt 8.
 
 ## 1. Was es schon gibt
 
@@ -85,7 +86,7 @@ geteilter Zustand, der pro Part oder pro Kern werden muss:
 | `eng_phys.c` | `phys_reset(..., rng())` beim Modellwechsel unter klingender Note | Seed aus einem Generator pro Part (`PHYS_RSEED`, wie upstream); der Note-on zieht weiter `rng()` |
 | `eng_part.c` | `static float io[CTL]` (PRTCL-Diffusor) | auf dem Stack |
 | `fm6_core.c` | `fm6_bus[2][FM6_N]` (FM6) | auf dem Stack (wie upstream) |
-| `plaits_voice.c` | **`plv_out`, `plv_aux`, `plv_o`** (alle Plaits-Engines; fehlte in der Durchsicht) | `plv_buf_t plv_w[C1_NP]` (Pool), `PLV(t)` |
+| `plaits_voice.c` | **`plv_out`, `plv_aux`, `plv_o`** (alle Plaits-Engines; fehlte in der Durchsicht) | `plv_buf_t plv_w[C1_NP]` (Pool), `PLV(t)`; seit Schritt 7 je Kern: `plv_w[2]`, `PLV(m)` über `vmod_t.sc` |
 | `eng_acid.c` | **`acid_osc`, `acid_o`** (ACID; fehlte in der Durchsicht) | auf dem Stack von `acid_render` |
 | `perform.c` | `perf_mute`, `perf_throw` | geprüft: schreiben nur `pf.mg[k]` (pro Track) und die übergebenen Summen; `pf` sonst nur gelesen (`perf_begin` vorher) |
 | `voice.c` | `voice_kills`, `vage` | geprüft: nur bei Note-on/Stealing (`events_block`) und in audio.c, nicht beim Rendern |
@@ -118,9 +119,12 @@ Ursprüngliche Planung:
 ### 3.5 Aufteilung und Kosten (`fx.c`)
 
 - Kosten pro Part messen: `fm1_ticks()` um jedes `mix_part` (billig, misst die echten Kosten, auch die
-  Plaits-Engines), daraus die Aufteilung für den nächsten Block (`mix_split`, `C1_HAND`). **Stand:** `mix_split` ist da,
-  mit einer Schätzung wie upstream (`ENG_VCOST`: Stimmen × Kosten pro Stimme; die FPU-Engines nach der Messung am Gerät
-  geschätzt). In Schritt 4 durch die gemessenen Ticks ersetzen.
+  Plaits-Engines), daraus die Aufteilung für den nächsten Block (`mix_split`, `C1_HAND`). **Stand:** erledigt (Audio-Plan
+  2.8a, 2026-12): `mix_split` teilt nach den Ticks des letzten Blocks je Part (`aprof.c` `ap_part_c0/c1`, von dem Kern,
+  der ihn hatte) und wiegt mit, was CPU0 allein trägt (`ap.fixb`: Events, Kette, Master, Out des letzten Halbpuffers,
+  ein Viertel je Block); die Schätzung (`ENG_VCOST`: Stimmen × Kosten pro Stimme) bleibt der Rückfall, wo nichts gemessen
+  ist (erster Block, ein Akkord auf einem bis eben stillen Part, der Host). Alle vier Parts dürfen hinüber, wenn die
+  Grundlast überwiegt; mit Grundlast 0 (Host) ist die Teilung symmetrisch wie zuvor.
 - `c1_wait` und der Abschaltpfad außer Linie (`noinline`), damit `fm1_alnk0_irq` im Budget von
   `tests/target_budget.py` bleibt.
 
@@ -136,7 +140,7 @@ Unsere Plaits-Engines rechnen mit der FPU (`FM1_FPU`). Ob die FPU auf CPU1 genau
 ### 3.7 Menü, Anzeige, Speicher
 
 - MENU > SYSTEM > 2ND CORE: OFF (Standard) / ON (BETA), wirkt ab dem nächsten Einschalten. Neues, nie benutztes Bit in
-  den Settings (append-only).
+  den Settings (append-only). *Seit 2026-12 ON ab Werk, Abschnitt 9.*
 - INFO: Status (an / aus / warum aus), Last von CPU1, Stack-Tiefe; dieselben Werte in der Konsole (`cpu2*`).
 - Stellt sich CPU1 wegen Lesefehlern ab: einmal eine Meldung, Option auf OFF gespeichert.
 - Alles neu Angezeigte in `graph_signature()`.
@@ -173,18 +177,44 @@ Ursprüngliche Schätzung (Zahlen vom 2026-10-27):
 2. **Parts unabhängig machen** (3.3) mit dem Host-Test (3.4), **ohne** CPU1: die Firmware rendert noch mit einem Kern,
    nur die Struktur ist zweikernfähig. Bitgleich, Suite grün. Kann allein ausgeliefert werden. *Erledigt (2026-11-02).*
 3. **HAL und Build** (3.1), noch ohne Start: baut, Budgets passen, `.c1_text` geprüft.
-4. **Start, Halten, Aufteilung** (3.2, 3.5), Menü und INFO (3.7), FPU-Maske (3.6). Standard OFF.
+4. **Start, Halten, Aufteilung** (3.2, 3.5), Menü und INFO (3.7), FPU-Maske (3.6). Standard OFF bis zum Gerätetest,
+   seit 2026-12 Standard ON (Abschnitt 9).
 5. **Gerätetest** nur mit Zustimmung, möglichst mit Wiederherstellungshardware (XIAO RP2040, Flash-Backup):
    Einschalten mit OFF (darf sich nichts ändern), dann ON; Lastszenen messen; 10 Minuten Volllast; Projekt speichern,
    Settings, USB DISK, Update mit CPU1 an; alle Reset-Wege. Ergebnisse in `CHECKLISTE.md`.
 6. **FPU-Probe auf CPU1**, danach die Maske aufheben.
-7. **Später, eigener Schritt:** Aufteilung pro Stimme statt pro Part, falls ein einzelner Part mit 8 teuren Stimmen
-   der Engpass ist (die Teilung pro Part hilft dann nicht).
+7. **Aufteilung pro Stimme** (Audio-Plan 2.8b, `claude/audio-split`, 2026-12): ein einzelner Part mit 8 teuren Stimmen
+   war der Engpass (Messlauf 1: 8 HRMNC-AIR-PAD-Stimmen 156 % eines Halbpuffers, CPU1 bei 0 %). *Erledigt:* der
+   Auftrag eines Blocks trägt neben ganzen Parts die Stimmen einer Maske **eines** Parts (`fx.c C1_ARG`: Parts-Maske,
+   n, der geteilte Part, seine Stimmen für CPU1; Mailbox-Protokoll unverändert, ein Auftrag je Block). CPU1 rendert sie
+   nach seinen ganzen Parts in sein `mx[1].b` (`c1_voices`), CPU0 die übrigen Stimmen in sein `b`, wartet, addiert
+   (Ganzzahlsummen: bitgleich mit einem Kern, egal in welcher Reihenfolge) und führt den Part dann einmal zu Ende
+   (`track_render_end`: SPREAD-Summe, `post` der Engine, dann DRIVE, EQ, Sends in `mix_part`). `track_render` ist
+   dafür dreigeteilt (`voice.c`: `track_render_begin` einmal je Block auf CPU0 vor der Übergabe (Protokollschritt 1;
+   die Terme des Blocks in `vblk[]`), `track_render_voices` für eine Stimmenmaske auf beiden Kernen,
+   `track_render_end`). Nur Engines, deren Stimme nichts vom Part schreibt, dürfen teilen (`engine_t.vsplit`: WSHAPE,
+   HRMNC; PRTCL und SWARM ziehen je Stimme Zufallszahlen des Parts, WTABLE füllt je Stimme den Wave-Cache des Parts),
+   nie ein SPREAD-Part, nie mit ungeprüfter FPU. Der Plaits-Scratch ist jetzt je Kern statt je Part (`vmod_t.sc`,
+   `PLV(m)`, 768 B Pool frei). Die Entscheidung je Block (`mix_split`): der teuerste teilbare Part zu seinen Kosten je
+   Stimme (gemessene Ticks durch Stimmen) gegen jede Maske der anderen Parts, v Stimmen hinüber, wo der vollere Kern
+   niedriger wird als mit ganzen Parts; `C1_HAND` einmal je Auftrag. Die Wartezeit im Join zählt zu `wait`, nicht
+   zum Part; die Ticks des Parts sind die beider Kerne. Die Stimmenaufnahme (2.8c) rechnet dann mit beiden Kernen
+   (`voice.c voice_two`, von `cpu2.c` gesetzt, wenn CPU1 mit richtiger FPU läuft: 140 % gesamt, ein unteilbarer Part
+   höchstens 65 %): **8 AIR-PAD-Töne klingen als 7** (136,5 %: 4 Stimmen auf CPU1 = 78 %, 3 auf CPU0 = 58,5 % + 15 %
+   Grundlast = 73,5 %; die achte wären 78 und 93 %), GLASS BELL (ohne AUX) alle 8 (68 + 83 %). Host-Tests:
+   `dualcore_test` (jede Szene zusätzlich mit festen Stimmenmasken, die Rotation mit Stimmenteilungen, eine Szene mit
+   8 AIR-PAD-Tönen; `mix_split`-Fälle), `voice_budget_test` (die Zeilen mit zwei Kernen). Seit 2.11 (MESSLAUF_1.md)
+   gilt die Grenze nicht mehr für die Summe, sondern für den volleren Kern bei der besten Teilung (`VOICE_CORE2`,
+   68 %, seit 2026-12-14 mit gemessenen Mitteln und den eigenen Kosten der Parts 62 %, abzüglich der gemessenen
+   Kettenlast über 15 %): **8 AIR-PAD-Töne klingen als 6** (3 je Kern; die siebte nahm das Gerät in Lauf 2 und 3
+   wieder weg), GLASS BELL weiter alle 8. CPU1-Stack: dieselbe Kette
+   wie ein ganzer Part (`pad_render` mit seinen 288 B), 676 von 2 816 B gemessen.
 
 ## 6. Was es bringt
 
 - Weniger Last bei mehreren aktiven Parts; laut upstream etwa 30–45 % weniger.
-- **Mehr Stimmen:** `voice_space` (PLAITS_PLAN Abschnitt 15) lässt Stimmen über 8 hinaus zu, solange die Last unter 75 %
+- **Mehr Stimmen:** `voice_space` (PLAITS_PLAN Abschnitt 15; seit dem Audio-Plan 2.8c zuerst das Kostenmodell je
+  Stimme, `VOICE_PM`, 65 % eines Halbpuffers, MESSLAUF_1.md) lässt Stimmen über 8 hinaus zu, solange die Last unter 75 %
   liegt. Mit CPU1 sinkt die gemessene Last, also kommen automatisch mehr Stimmen dazu, ohne weitere Änderung.
 - Kein Gewinn bei einem einzelnen Part (siehe Schritt 7) und solange FPU-Parts auf CPU0 bleiben.
 
@@ -192,7 +222,8 @@ Ursprüngliche Schätzung (Zahlen vom 2026-10-27):
 
 - **Geräte mit Lesefehlern auf CPU1:** abgefangen (Prüfwort, Abschalten, Option OFF), aber auf solchen Geräten bringt
   es nichts.
-- **Boot-Pfad:** ein Fehler beim Start kann das Gerät unbrauchbar machen. Abgesichert durch Standard OFF, Start erst
+- **Boot-Pfad:** ein Fehler beim Start kann das Gerät unbrauchbar machen. Abgesichert durch Standard OFF (bis zum
+  Gerätetest; seit 2026-12 ON, und ein Start nach einem gescheiterten läuft mit einem Kern und stellt OFF), Start erst
   nach dem Boot-Guard-Fenster, Fallback statt Neustart, Halten vor jedem Reset; trotzdem nur mit Wiederherstellung.
 - **Flash:** ein Auftrag läuft aus dem XIP. CPU0 darf den Flash nur abschalten, wenn kein Auftrag offen ist; das ist
   gegeben, solange der Render auf seinen Auftrag wartet, bevor die ISR zurückkehrt. Beim Gerätetest gezielt prüfen.
@@ -232,12 +263,20 @@ CPU1-Fehler mit einem Kern weiter; (3) Wiederherstellungshardware ist vorhanden.
   müsste sonst gespeichert werden, und der Boot-Guard fängt den schlimmsten Fall ab (siehe Start). Konsole: `cpu2_fpu`.
 - **Fehler im Betrieb:** Lesefehler, Fault, verspäteter Auftrag oder keine Antwort: CPU1 wird gehalten, CPU0 rendert
   allein weiter, bis zum Ausschalten gesperrt; `c1_poll` stellt die Option auf OFF und meldet „2ND CORE MISREAD: OFF“.
-- **Menü:** MENU > SYSTEM > 2ND CORE, OFF / ON (BETA), Bit 0 von `ui_prefs3` (`[15][25]`; die ersten Builds nahmen Bit 7
-  von `ui_prefs2`, das ist seit MIDI OUT CLOCK OUT OFF), Editor-Id 33 (nach MIDI OUTs 27..32); wirkt ab dem nächsten
+- **Menü:** MENU > SYSTEM > 2ND CORE, ON / OFF als Schalter wie die anderen Zeilen, **ON ab Werk** (seit 2026-12,
+  Phase 1 des Audio-Plans; davor OFF / ON (BETA) als Text). Gespeichert als Bit 1 von `ui_prefs3` (`[15][25]`,
+  gesetzt = OFF, `PREF_CPU2_OFF`); Bit 0 war das ON der ersten Builds (gesetzt = ON, solange OFF Standard war) und wird
+  nicht mehr gelesen, bleibt aber gespeichert und wird nie neu belegt (append-only, wie alle Setting-Bits: 0 = Standard).
+  Migration: keine Umrechnung nötig. Ein Gerät ohne gespeicherte Settings, eines mit einem Datensatz von vor dieser
+  Änderung mit Bit 0 und eines ohne Bit 0 starten alle mit zwei Kernen (wer Bit 0 nicht gesetzt hatte, hatte nur den
+  alten Standard, nie OFF gewählt); nur ein Datensatz mit Bit 1 (OFF im Menü gewählt, oder `cpu2.c` hat abgeschaltet)
+  läuft mit einem Kern. (Die allerersten Builds nahmen Bit 7 von `ui_prefs2`, das ist seit MIDI OUT CLOCK OUT OFF.)
+  Editor-Id 33 (nach MIDI OUTs 27..32), Wert 0 ON, 1 OFF; wirkt ab dem nächsten
   Einschalten. INFO: die CPU-Zeile heißt „CPU 1+2“, solange CPU1 mitrendert. Konsole: `cpu2_set`, `cpu2`,
   `cpu2_gave_up`, `cpu2_bad`, `cpu2_fpu`, `cpu2_blocks`, `cpu2_stack`. (Last von CPU1 und Stack-Tiefe stehen nur in der
   Konsole, nicht in INFO.)
-- **Aufteilung:** weiter aus der Kostenschätzung (`ENG_VCOST`), nicht aus gemessenen Ticks (3.5 offen).
+- **Aufteilung:** seit dem Audio-Plan 2.8a aus den gemessenen Ticks des letzten Blocks und der Grundlast von CPU0 (3.5);
+  die Kostenschätzung (`ENG_VCOST`) nur noch als Rückfall.
 - **Budgets** (Toolchain 20260730), vor → nach Schritt 3 und 4: Image 549 664 → 553 244 B, RAM 42 992 → 43 120 B von
   51 200, Pool 377 536 → 380 608 B von 391 168 (Reserve 10 560, Pflicht 8 192). `track_t` ist mit `FELUCCA_CPU2` 16 Byte
   größer (die J-6-Einstellungen hatten 6 Byte des Pads belegt).
@@ -265,4 +304,39 @@ CPU1-Fehler mit einem Kern weiter; (3) Wiederherstellungshardware ist vorhanden.
   bis 75 % Last weitere Stimmen zu); nicht nachgemessen, ob mit ON mehr Stimmen klingen.
 - Noch offen aus der Liste oben: Dauerlauf unter Volllast, Speichern und Laden mit ON, die Reset-Wege, der
   Klangvergleich, die Konsolenwerte (`cpu2_fpu`, `cpu2_bad`, `cpu2_stack`).
+
+### Standard ON (2026-12, Phase 1 des Audio-Plans, Branch `claude/audio-correct-cpu2`)
+
+Der zweite Kern lief auf dem Gerät stabil, darum ist 2ND CORE jetzt ab Werk ON (Menü-Details und Migration: oben
+unter „Menü“). Unverändert: der Start nur mit ON und nie nach einem gescheiterten Start (dann ein Kern, Option OFF,
+„2ND CORE OFF: BAD START“), die FPU-Probe auf CPU1 beim Start (bis sie stimmt, bleiben die FPU-Parts auf CPU0), Lesefehler
+oder Fault im Betrieb (Fallback, Option OFF, „2ND CORE MISREAD: OFF“). Neu dadurch: ein Absturz in den ersten 30 s aus
+**irgendeinem** Grund stellt beim nächsten Start 2ND CORE auf OFF (gespeichert); im Menü wieder ON versucht es beim
+übernächsten Start erneut. Host-Tests: `ui_test` (Standard, Zeile, Speichern: kein Datensatz / alter mit und ohne Bit 0
+= ON, Bit 1 = OFF, Round-Trip), `settings_test` (das Byte bleibt wie gespeichert), `editor_test` (Id 33: ON / OFF, 0 ON).
+Die Golden-Hashes (`tests/golden.txt`) sind unverändert: der Host-Harness entscheidet die Aufteilung selbst.
+
+### Die Hall-Kerne auf CPU1 (2026-12-14)
+
+Die Stufenmessung (`MESSLAUF_1.md`) zeigte: Ein Hall-Kern kostet am Gerät rund 310 µs je Halbpuffer, REVERB (HALL) und
+SHIMMER zusammen 21 %, und beide liefen auf CPU0 nach den Parts, während CPU1 zu zwei Dritteln frei war. Jetzt rechnet
+jeder der beiden Kerne die Eingabe des vorigen Blocks (0,73 ms später; die erste Reflexion kommt nach 21 ms) und
+braucht deshalb nichts aus dem laufenden Block. So reitet er im Auftrag des Blocks an CPU1 mit, nach dessen Parts
+(`fx.c hall_job`, `hall_due`, `C1_ARG` Bits 24 bis 25). Ohne zweiten Kern, bei falscher FPU oder schlafendem REVERB
+rechnet CPU0 dieselben Kerne an derselben Stelle: gleiche Eingabe, gleiche Bits. `mix_split` zählt ihre Zeit als
+Grundlast von CPU1, das Stimmenmodell ebenso (`voice_c1_q4`). Host-Tests: `chain_test` LAG (bitgleich mit dem Kern an
+Ort und Stelle einen Block später, über Akkord, Ausklang, Schlaf und Aufwachen; rot ohne den Zwischenspeicher und
+rot, wenn der Kern im Schlaf ausfällt; der SHIMMER schläft nur, wenn nichts mehr in ihm steckt; der kürzeste Weg
+durch den HALL ist 948 Samples, darum braucht ein TYPE-Wechsel, der den Kern an Ort und Stelle rechnet, keinen
+Zwischenspeicher), `dualcore_test` mit vier HALL-Szenen, eine davon mit CLOUD, die nach dem Kern in dieselbe
+Stereoseite schreibt (bitgleich auf einem und zwei Kernen, auch unter ThreadSanitizer; rot, wenn CPU0 die Kerne noch
+einmal rechnet, und rot, wenn CLOUD vor dem Hall schreibt), `voice_budget_test`
+mit einer Zeile für 20 % Hall-Last auf CPU1 (AIR PAD 5 statt 6; ohne die Zählung nimmt die Notbremse 2 wieder weg).
+Die Hashes der Szenen mit HALL oder SHIMMER in `idle_golden.txt`
+(1), `idle2_golden.txt` (3) und `divcache_golden.txt` (2) sind neu geschrieben: Sie kommen aus einem alten Worktree,
+den es mit dem Versatz nicht gibt; was sie für den Hall prüften, sichert jetzt der LAG-Nachweis zusammen mit den alten
+Hashes, die der Kern an Ort und Stelle erfüllte. Die 139 Golden-Renders sind unverändert (der Host-Harness stellt ROOM
+ein). Platz: Die fünf eigenen Bildschirmdateien (`ui_cards.c`, `ui_tools.c`, `ui_help.c`, `ui_fm6op.c`, `ui_vdrum.c`)
+werden jetzt wie die übrigen UI-Dateien auf Größe übersetzt (`tools/size_fns.py`), die drei Blockpuffer liegen im Pool.
+Am Gerät noch nicht gemessen.
 

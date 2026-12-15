@@ -7,7 +7,9 @@
  * built with -DC1_HOST (run_tests.sh). Built with -fsanitize=thread, any state two parts share while they render is
  * reported as a race.
  * env C1_MASK: which parts go to the thread each block: "auto" (fx.c mix_split, the firmware's choice), "rot" (the
- * default: every split in turn, block by block), or a fixed mask (1..14) */
+ * default: every split in turn, block by block, and every other block the voices of a mask of one part as well: the
+ * audio plan's 2.8b, fx.c c1_voices; the firmware drops a voice split its engine cannot take), a fixed mask (1..14),
+ * or "v<part>:<voice mask>" (the voices of that mask of that part on the thread, the parts here) */
 #ifndef FELUCCA_CPU2
 #define FELUCCA_CPU2 1                              /* (the dual-core build: src/core.h) */
 #endif
@@ -70,18 +72,25 @@ static int c1h_wait(void)
 }
 
 static uint32_t mix_split(void);
-static uint32_t c1h_split(void)
+static uint32_t c1h_split(void)                     /* (fx.c C1_ARG without n: the parts' mask | part << 14 | voices << 16) */
 {
     static const char *e;
-    uint32_t b = c1h_blocks++;
+    uint32_t b = c1h_blocks++, m, k, vm;
     if (!b)
         e = getenv("C1_MASK");
     if (e && !strcmp(e, "auto"))
         return mix_split();
+    if (e && *e == 'v')
+        return (uint32_t)atoi(e + 1) % 4u << 14 | ((uint32_t)atoi(strchr(e, ':') ? strchr(e, ':') + 1 : "0") & 255u) << 16;
     if (e && *e && strcmp(e, "rot"))
         return (uint32_t)atoi(e) & 15u;
-    return (b * 7u + 3u) % 15u;                     /* every split in turn (0 too: one core), not in step with the
+    m = (b * 7u + 3u) % 15u;                        /* every split in turn (0 too: one core), not in step with the
                                                      * patterns */
+    if (b & 1u)
+        return m;
+    k = b >> 1 & 3u;                                /* .. and a voice split of a part not in it, its mask walking */
+    vm = (b * 37u + 11u) & 255u;
+    return (m & ~(1u << k)) | k << 14 | vm << 16;
 }
 
 #define C1_ON() (!c1h_off)

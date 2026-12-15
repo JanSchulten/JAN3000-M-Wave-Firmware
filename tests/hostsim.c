@@ -5,7 +5,8 @@
  *   tests/run_tests.sh builds it into build/host/;
  *   build/host/hostsim ENGINE PRESET MONO OUT.wav [CHORUS]
  * env: SECS=n renders n s (the 2 s note pattern repeats), CHORD[=k] holds k keys
- * (default 4, up to 8), DRUMS=1 adds GM drum hits (part 4: DRUM), BENCH=1 prints the render time,
+ * (default 4, up to 8; CHORD_HOLD=s holds them once, 0.1 s to 0.1 + s: the device test runner's scene,
+ * tools/fm1_devtest.py), DRUMS=1 adds GM drum hits (part 4: DRUM), BENCH=1 prints the render time,
  * DIST=d (a SOFT DRIVE), LEVEL=l, SENDS=c,d,r, SWEEP=1, NOTE=k, OCT=o, PSET=id:v,..., VSWEEP=1, PSWEEP=id:a:b,
  * PRESET=1 (the whole preset: sends, voice mode), STEPS=n,n,... (a pattern, 0 = rest; see below).
  * TRACKS=DIR: the 4-track test (tracks_demo below): a bass / pad / lead / drums (DRUM) pattern
@@ -22,6 +23,47 @@
 #define memset felucca_memset
 #define memcpy felucca_memcpy
 #define memcmp felucca_memcmp
+/* The HAL's nestable interrupt mask on the host (hal/fm1_irq.h fm1_irq_save / fm1_irq_restore): a count of the
+ * sections open (host_irq_depth: 0 = the interrupts on), which save returns and restore puts back, so an inner
+ * section's restore leaves the count up and the outer one's brings it to 0, as the mask on the unit. A test looks at
+ * the count (tests/irq_test.c), and at how long the outermost section stayed masked (host_irq_ns: its last length,
+ * host_irq_max_ns: the longest; the host's clock, against a half buffer's render for a relative figure). The plain
+ * fm1_irq_off / fm1_irq_on are each UI test's own stubs (they are not called here: a test that includes none of the
+ * UI has none) */
+#define HOST_IRQ_DEPTH 1
+static uint32_t host_irq_depth, host_irq_max_depth;   /* sections open now; the deepest nesting seen (a test resets it) */
+static uint64_t host_irq_ns, host_irq_max_ns, host_irq_t0;
+static uint32_t host_irq_sections;      /* outermost sections so far */
+static uint64_t host_irq_now(void)
+{
+#ifdef __EMSCRIPTEN__
+    return 0;                               /* (the browser emulator: no timing; clock_gettime would import a WASI clock
+                                             * its loaders (web/emu/worklet.js, emu_test.mjs) do not provide) */
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec;
+#endif
+}
+static uint32_t fm1_irq_save(void)
+{
+    if (!host_irq_depth)
+        host_irq_t0 = host_irq_now();
+    if (++host_irq_depth > host_irq_max_depth)
+        host_irq_max_depth = host_irq_depth;
+    return host_irq_depth - 1u;
+}
+static void fm1_irq_restore(uint32_t f)
+{
+    host_irq_depth = f;
+    if (!f) {
+        host_irq_ns = host_irq_now() - host_irq_t0;
+        if (host_irq_ns > host_irq_max_ns)
+            host_irq_max_ns = host_irq_ns;
+        host_irq_sections++;
+    }
+}
+
 #include "felucca_tables.h"
 #include "../firmware/src/libc.c"
 #undef memset
@@ -34,6 +76,9 @@ static struct { volatile uint32_t notes, buttons; } fm1_in;
 #include "../firmware/src/mod.c"
 #include "../firmware/src/voice.c"
 #include "../firmware/src/slicer.c"
+#ifndef AP_TICKS                               /* (voice_budget_test.c brings a clock of its own) */
+#define AP_TICKS() 0u                          /* no timer on the host: the ISR's profile (fx.c aprof.c) measures nothing */
+#endif
 #include "../firmware/src/fx.c"
 static void fm1_delay_ms(uint32_t ms) { (void)ms; }
 #include "../firmware/src/usb.c"
@@ -73,7 +118,8 @@ static void host_tracks_init(void)                /* as felucca_init: defaults, 
     uint32_t i, k;
     for (i = 0; i < G_COUNT; i++)
         song.g[i] = GP[i].def;
-    fx_lvl[0] = fx_lvl[1] = fx_lvl[2] = fx_lvl[3] = FX_LVL_DEF;   /* (M-Vave-OP1: the serial chain, MIX 2 full) */
+    fx_lvl[0] = fx_lvl[1] = fx_lvl[2] = fx_lvl[3] = FX_LVL_DEF;   /* (M-Vave-OP1: MIX 2's feeds full, as a project of the
+                                                                   * serial chain loads: the REVERB takes the other buses) */
     song.g[G_RTYPE] = 0;                          /* ROOM, the power-on reverb until 1.2: the renders (goldens) as
                                                    * before, ROOM bit for bit; HALL, the default since: reverb_test.c */
     for (k = 0; k < NTRK; k++) {
@@ -82,6 +128,8 @@ static void host_tracks_init(void)                /* as felucca_init: defaults, 
         for (i = 0; i < NSTEP; i++)
             trk[k].step[i].time = ST_REST;
     }
+    memset(mixg, 0, sizeof mixg);                 /* (M-Vave-OP1: the mix's gliding gains snap to the values first) */
+    fx.cd_set = fx.dm_set = 0;                    /* (.. the CHORUS's DEPTH and the DELAY's MIX too) */
     song.master_q12 = 4096;
 }
 
@@ -112,7 +160,7 @@ static void host_preset_values(track_t *t, uint32_t e, uint32_t pi, const preset
     }
     fm6_track_loaded(t);                          /* FM6: the preset's patch (ui.c apply_preset_to) */
     if (ENGINES[e % NENGINES] == &ENG_ANALOG2)    /* ANALOG2: WAVE 2's values (as apply_preset_to) */
-        a2_preset(t, pi);
+        a2_preset(t->p, pi);
 }
 static void host_preset_req(track_t *t, uint32_t e, uint32_t pi)
 {
@@ -465,7 +513,7 @@ static int steal_test(const char *dir)
  * part 1 as a plain sine pad (ANALOG SINE KEY, filter open, slow release, no sends: smooth, so the largest
  * sample step is set by the pitches), (a) a chord held and released, the switch to DIGITAL (its E.PIANO; without
  * FELUCCA_FM4 converted: FM6) in its release
- * tail; (b) twice a chord held, the switch to PHASE / LOFI while it is held (the preset change releases
+ * tail; (b) twice a chord held, the switch to WSHAPE / LOFI while it is held (the preset change releases
  * it); (c) a switch to SAMPLE with a note in its second block: that note must sound on the new engine. As ui.c
  * set_engine_of + apply_preset_to: eng_req, the new engine's values and panic_req at once (the main loop
  * writes them with the audio IRQ off). Compares the largest sample step in the 10 ms after (a) and (b)
@@ -491,7 +539,7 @@ static int xfade_test(const char *dir)
     /* switches: (a) in a release tail, (b) twice with a chord held, (c) with a note right after it */
     const uint32_t sw[4] = {11u * B, 23u * B, 29u * B + 7u * CTL, 33u * B};
     const uint32_t on[3] = {B, 15u * B, 25u * B}, sine[3] = {14u * B, 24u * B, 32u * B};
-    const uint8_t to[4] = {1, 2, 3, 4};
+    const uint8_t to[4] = {1, ENGI_WSHAPE, 3, 4};      /* (M-Vave-OP1: WSHAPE where PHASE was, retired: silent) */
     char path[512];
     FILE *w;
     int32_t *L = calloc(frames + CTL, sizeof *L);               /* (the last block may run past frames) */
@@ -877,14 +925,15 @@ static int tracks_test(const char *dir)
         if (eng_ok(e))
             printf(" %s %s %.1f%s", ENGINES[e]->name, ENGINES[e]->presets[heavy[e]].name, best_e[e],
                    e + 1u < NENGINES ? "," : "\n");
-    {   /* FM (DIGITAL with FELUCCA_FM4, else FM6), PHASE, VOICE (their heaviest presets) and drums on part 4 at once:
-         * 3 + 3 + 2 notes and the hits in the budget of 8 */
-        const uint8_t fm = FELUCCA_FM4 ? ENGI_DIGITAL : ENGI_FM6;
-        uint8_t parts[NPART][3] = {{fm, (uint8_t)heavy[fm], 3}, {2, (uint8_t)heavy[2], 3}, {5, (uint8_t)heavy[5], 2},
+    {   /* FM (DIGITAL with FELUCCA_FM4, else FM6), WSHAPE, WTABLE (their heaviest presets; M-Vave-OP1: PHASE's and
+         * VOICE's successors, the two retired and silent) and drums on part 4 at once: 3 + 3 + 2 notes and the hits in
+         * the budget of 8 */
+        const uint8_t fm = FELUCCA_FM4 ? ENGI_DIGITAL : ENGI_FM6, ws = ENGI_WSHAPE, wt = ENGI_WTABLE;
+        uint8_t parts[NPART][3] = {{fm, (uint8_t)heavy[fm], 3}, {ws, (uint8_t)heavy[ws], 3}, {wt, (uint8_t)heavy[wt], 2},
                                    {ENGI_DRUM, 0, DRUM_HITS}};
-        uint8_t full[NPART][3] = {{fm, (uint8_t)heavy[fm], 8}, {2, (uint8_t)heavy[2], 8}, {5, (uint8_t)heavy[5], 4},
+        uint8_t full[NPART][3] = {{fm, (uint8_t)heavy[fm], 8}, {ws, (uint8_t)heavy[ws], 8}, {wt, (uint8_t)heavy[wt], 4},
                                   {ENGI_DRUM, 0, DRUM_HITS}};
-        uint8_t vv[NPART][3] = {{5, (uint8_t)heavy[5], 4}, {5, (uint8_t)heavy[5], 4}, {0, 0, 0}, {0, 0, 0}};
+        uint8_t vv[NPART][3] = {{wt, (uint8_t)heavy[wt], 4}, {wt, (uint8_t)heavy[wt], 4}, {0, 0, 0}, {0, 0, 0}};
         uint8_t idle[NPART][3] = {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}, {ENGI_DRUM, 0, DRUM_HITS}};
         uint32_t bm2 = 0, bm3 = 0;
         double two_voice, none;
@@ -893,11 +942,11 @@ static int tracks_test(const char *dir)
         two_voice = tracks_cost(vv, &bm3);
         none = tracks_cost(idle, 0);
         printf("tracks: worst single part: %s %s %.1f ns\n", ENGINES[worst_e]->name, ENGINES[worst_e]->presets[worst_p].name, worst);
-        printf("tracks: %s + PHASE + VOICE + drums, 3 + 3 + 2 notes: %.1f ns (%.2f x the worst single part), "
+        printf("tracks: %s + WSHAPE + WTABLE + drums, 3 + 3 + 2 notes: %.1f ns (%.2f x the worst single part), "
                "%u voices\n", ENGINES[fm]->name, four, four / worst, bm);
         printf("tracks: the same, 8 + 8 + 4 notes asked for (budget keeps %u): %.1f ns (%.2f x)\n", bm2, four_full,
                four_full / worst);
-        printf("tracks: two VOICE parts, 4 + 4 voices (the heaviest 8 the budget allows): %.1f ns (%.2f x); "
+        printf("tracks: two WTABLE parts, 4 + 4 voices (the heaviest 8 the budget allows): %.1f ns (%.2f x); "
                "no notes but the drums (buses, 3 idle parts): %.1f ns\n", two_voice, two_voice / worst, none);
         if (bm > NVOICE || bm2 > NVOICE || bm3 > NVOICE)
             fail++;
@@ -912,6 +961,7 @@ int main(int argc, char **argv)
     int mono = argc > 3 ? atoi(argv[3]) : 1;
     const char *out = argc > 4 ? argv[4] : "out.wav";
     uint32_t i, frames = FS * (getenv("SWEEP") ? 4 : 2), f, nk = 0;
+    uint32_t hold = getenv("CHORD_HOLD") ? FS * (uint32_t)atoi(getenv("CHORD_HOLD")) : 0;   /* (CHORD, below) */
     clock_t c0;
     FILE *w = fopen(out, "wb");
     if (getenv("SECS"))
@@ -987,7 +1037,11 @@ int main(int argc, char **argv)
             uint32_t n = 0, k;
             for (k = 0; k < nk && k < 8u; k++)
                 n |= 1u << K[k];
-            fm1_in.notes = (fp > FS / 10 && fp < FS * 3 / 2) ? n : 0;
+            if (hold)                   /* CHORD_HOLD=s: held once, from 0.1 s for s seconds (the device test
+                                         * runner's 8-note scene, tools/fm1_devtest.py); unset: as before */
+                fm1_in.notes = (f > FS / 10 && f < FS / 10 + hold) ? n : 0;
+            else
+                fm1_in.notes = (fp > FS / 10 && fp < FS * 3 / 2) ? n : 0;
         }
         if (getenv("DRUMS") && fp % (FS / 8u) < CTL) {   /* part 4 DRUM: drum_hit on 16ths */
             if (!f)

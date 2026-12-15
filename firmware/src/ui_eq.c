@@ -69,11 +69,11 @@ FM1_FPU static void graph_eq(const track_t *t, uint16_t c)
         uint32_t n = (sel + 1u + i) % EQ_NB;
         int32_t x = eq_x(clamp(bd[n].f, 0, EQ_NF - 1)) - 7, y = eq_y(eq_db_at(&k[n], clamp(bd[n].f, 0, EQ_NF - 1))) - 7;
         uint16_t fill = n == sel ? T_THEME : T_RAISE, ink = n == sel ? T_INK : T_TEXT;
-        char nm[2] = {(char)('1' + n), 0};
+        char lbl[2] = {(char)('1' + n), 0};
         x = clamp(x, PANEL_X0 - 4, PANEL_X0 + PANEL_W - 10);
         cv_rrect(x, y, 14, 14, 7, fill, T_SURF);
         GFX_HOOK_ALIGN(x, y, x + 14, y + 14, AL_HV, "eq band point number centred");
-        cv_text_in(x, y + CAP_IN(S, 14), 14, &AF_S, nm, ink, fill);
+        cv_text_in(x, y + CAP_IN(S, 14), 14, &AF_S, lbl, ink, fill);
     }
 }
 /* .. everything graph_eq draws: the track's four bands, the one KNOB 1 picked */

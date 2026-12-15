@@ -1,0 +1,20 @@
+{
+  "name": "loop click: ACID, WSHAPE, WIND, VDRUM with the sends on",
+  "comment": "A user's four tracks that clicked at every loop's end (2026-12-13): SQUELCH, WARM PAD, WIND, ELECTRO. The patterns are a stand-in for theirs: every track starts a note on step 1, the pad holds across the loop's end. Steps: a list of notes, a note, 'tie', 'rest' or 0; {notes, time, acc, slide, vel, hit, accent} for the rest. hit / accent: the drum grid's lane masks (bit 0 KICK, 1 SNARE, 2 CLAP, 3 HAT CL, 4 HAT OP, 5 TOM, 6 RIM, 7 BELL).",
+  "bpm": 120,
+  "loop_steps": 16,
+  "seconds": 30,
+  "tracks": [
+    {"track": 0, "engine": "ACID", "preset": "SQUELCH", "params": {"VOICE": 1, "REV": 20, "DLY": 30},
+     "steps": [36, 36, {"notes": [48], "slide": true}, 0, 36, {"notes": [36], "acc": true}, 0, 43,
+               36, 36, 48, 0, 36, {"notes": [36], "acc": true}, 39, 41]},
+    {"track": 1, "engine": "WSHAPE", "preset": "WARM PAD", "params": {"VOICE": 0, "REV": 60, "CHOR": 40},
+     "steps": [[57, 60, 64, 67], "tie", "tie", "tie", "tie", "tie", "tie", "tie",
+               [55, 59, 62, 67], "tie", "tie", "tie", "tie", "tie", "tie", "tie"]},
+    {"track": 2, "engine": "NOISE", "preset": "WIND", "params": {"VOICE": 1, "REV": 70},
+     "steps": [60, "tie", "tie", "tie", "tie", "tie", "tie", "tie", "tie", "tie", "tie", "tie", "tie", "tie", "tie", "tie"]},
+    {"track": 3, "engine": "VDRUM", "preset": "ELECTRO", "params": {"REV": 10},
+     "steps": [{"hit": 9, "accent": 1}, {"hit": 8}, {"hit": 8}, {"hit": 8}, {"hit": 10, "accent": 2}, {"hit": 8}, {"hit": 8}, {"hit": 9},
+               {"hit": 9}, {"hit": 8}, {"hit": 24}, {"hit": 8}, {"hit": 10, "accent": 2}, {"hit": 8}, {"hit": 12}, {"hit": 24}]}
+  ]
+}

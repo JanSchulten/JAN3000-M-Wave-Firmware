@@ -228,7 +228,8 @@ static void perf_map_put(uint8_t *b, uint32_t p, uint32_t e)
 
 /* the loop length of a REPEAT / REVERSE (1/8) at the tempo, 44.1 kHz samples; 0 = not one */
 static const uint8_t PF_DEN[PF_REV + 1] = {2, 4, 8, 2};
-static uint32_t perf_len(uint32_t e) { return e <= PF_REV ? beat_samples() / PF_DEN[e] : 0u; }
+static const uint8_t PF_SH[PF_REV + 1] = {1, 2, 3, 1};   /* (log2 of PF_DEN: the beat shifted, not divided; Phase 2.2) */
+static uint32_t perf_len(uint32_t e) { return e <= PF_REV ? beat_samples() >> PF_SH[e] : 0u; }
 /* the effects that can run at the tempo: a REPEAT / REVERSE longer than the loop cannot; CLOUD FREEZE only with FX1's
  * CLOUD (fx1.c) */
 static uint32_t perf_avail(void)
@@ -660,8 +661,8 @@ static __attribute__((noinline)) int perf_ramp(int32_t *yl, int32_t *yr)
         p = &sl_buf[0][0] + 2u * (f & (PB_FRAMES - 1u));
         q = &sl_buf[0][0] + 2u * ((f + 1u) & (PB_FRAMES - 1u));
         env = v >= 4096u ? 32768u : v << 3;
-        *yl = mulq16((p[0] + (((q[0] - p[0]) * fr) >> 15)) << 1, env << 1);
-        *yr = mulq16((p[1] + (((q[1] - p[1]) * fr) >> 15)) << 1, env << 1);
+        *yl = mulq16((p[0] + (((q[0] - p[0]) * fr) >> 15)) * 2, env << 1);
+        *yr = mulq16((p[1] + (((q[1] - p[1]) * fr) >> 15)) * 2, env << 1);
     }
     pf.rpos += v;                                   /* (a sample: v / 2 frames, Q16) */
     return 1;
@@ -775,10 +776,10 @@ static inline void perf_buf(int32_t *pl, int32_t *pr)
             const int16_t *s = &sl_buf[0][0] + 2u * ((f + 1u) & (PB_FRAMES - 1u));
             a = p[0];
             b = s[0];
-            yl = (a + (((b - a) * fr) >> 15)) << 1;
+            yl = (a + (((b - a) * fr) >> 15)) * 2;
             a = p[1];
             b = s[1];
-            yr = (a + (((b - a) * fr) >> 15)) << 1;
+            yr = (a + (((b - a) * fr) >> 15)) * 2;
             env = pf.tv >= 8192u ? 32768 : (int32_t)(pf.tv << 2);   /* the last eighth fades to silence */
             yl = mulq16(yl, (uint32_t)env << 1);
             yr = mulq16(yr, (uint32_t)env << 1);
@@ -973,8 +974,8 @@ static __attribute__((noinline)) void perf_stereo(int32_t *bl, int32_t *br, uint
     for (i = 0; i < n; i++, gl += dl, gr += dr) {
         int32_t m = (bl[i] >> 1) + (br[i] >> 1);
         pf.sw += clamp(tw - pf.sw, -SL_SLOPE, SL_SLOPE);
-        bl[i] = pf_mix(bl[i], mulq16(m, (uint32_t)gl) << 1, pf.sw);   /* (k up to sqrt 2: mulq16 takes Q16 up to 1) */
-        br[i] = pf_mix(br[i], mulq16(m, (uint32_t)gr) << 1, pf.sw);
+        bl[i] = pf_mix(bl[i], mulq16(m, (uint32_t)gl) * 2, pf.sw);   /* (k up to sqrt 2: mulq16 takes Q16 up to 1) */
+        br[i] = pf_mix(br[i], mulq16(m, (uint32_t)gr) * 2, pf.sw);
     }
 }
 
@@ -1002,8 +1003,8 @@ static __attribute__((noinline)) void perf_block(int32_t *bl, int32_t *br, uint3
         lt = (a & PF_BIT(PF_LPF)) || perf_k[0] < 0 || pf.lc < PF_TOP ? 32768 : 0;
         pf.la += clamp(lt - pf.la, -SL_SLOPE, SL_SLOPE);
         if (pf.la) {
-            int32_t fl = pf_svf(clamp(l >> 2, -32767, 32767), &pf.lz[0], pf.lk, 0) << 2;
-            int32_t fr = pf_svf(clamp(r >> 2, -32767, 32767), &pf.lz[2], pf.lk, 0) << 2;
+            int32_t fl = pf_svf(clamp(l >> 2, -32767, 32767), &pf.lz[0], pf.lk, 0) * 4;
+            int32_t fr = pf_svf(clamp(r >> 2, -32767, 32767), &pf.lz[2], pf.lk, 0) * 4;
             l = pf_mix(l, fl, pf.la);
             r = pf_mix(r, fr, pf.la);
         } else {
@@ -1012,8 +1013,8 @@ static __attribute__((noinline)) void perf_block(int32_t *bl, int32_t *br, uint3
         ht = (a & PF_BIT(PF_HPF)) || perf_k[0] > 0 || pf.hc > 0 ? 32768 : 0;
         pf.ha += clamp(ht - pf.ha, -SL_SLOPE, SL_SLOPE);
         if (pf.ha) {
-            int32_t fl = pf_svf(clamp(l >> 2, -32767, 32767), &pf.hz[0], pf.hk, 1) << 2;
-            int32_t fr = pf_svf(clamp(r >> 2, -32767, 32767), &pf.hz[2], pf.hk, 1) << 2;
+            int32_t fl = pf_svf(clamp(l >> 2, -32767, 32767), &pf.hz[0], pf.hk, 1) * 4;
+            int32_t fr = pf_svf(clamp(r >> 2, -32767, 32767), &pf.hz[2], pf.hk, 1) * 4;
             l = pf_mix(l, fl, pf.ha);
             r = pf_mix(r, fr, pf.ha);
         } else {

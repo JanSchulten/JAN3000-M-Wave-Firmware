@@ -31,8 +31,10 @@ static void fm1_wdt_feed(void)
     fm1_ms++;
     if (host_progress && transport_req == 2u) { seq_stop(); transport_req = 0; }
 }
+#ifndef EDITOR_TEST_IRQ_STUBS                           /* (irq_test.c: its own, which count) */
 static void fm1_irq_off(void) {}
 static void fm1_irq_on(void) {}
+#endif
 static int32_t fm1_enc_take(uint32_t e) { (void)e; return 0; }
 static void lcd_sync(void) {}
 static void lcd_power(uint32_t s) { (void)s; }   /* (MENU > SCREEN OFF: lcd.c) */
@@ -943,9 +945,11 @@ static int menu_protocol(void)
         ok &= strcmp(it.name, "CALIBRATION") && strcmp(it.name, "ABOUT") && strcmp(it.name, "INFO");
     }
 #if FELUCCA_CPU2
-    menu_desc(33, &it);                                  /* M-Vave-OP1: the second core's row, OFF */
+    menu_desc(33, &it);                                  /* M-Vave-OP1: the second core's row, ON (0) by default */
     ok &= ED_MENU_N == 34u && it.id == 33 && !strcmp(it.name, "2ND CORE") && it.value == 0 && it.nnames == 2u &&
-          !strcmp(it.names[1], "ON (BETA)");
+          !strcmp(it.names[0], "ON") && !strcmp(it.names[1], "OFF") && !strcmp(it.tabname, "SYSTEM");
+    ok &= menu_set(33, 1) != 1 && (ui_prefs3 & (PREF_CPU2_OFF >> 24)) && menu_desc(33, &it) && it.value == 1;
+    ok &= menu_set(33, 0) != 1 && !(ui_prefs3 & (PREF_CPU2_OFF >> 24)) && menu_desc(33, &it) && it.value == 0;
 #else
     ok &= ED_MENU_N == 33u;
 #endif

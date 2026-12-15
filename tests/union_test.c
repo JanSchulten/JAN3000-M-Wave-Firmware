@@ -19,8 +19,16 @@
  * rendered bit for bit as before. M-Vave-OP1 rewrote all 546 for the serial FX chain (CHORUS -> SHIMMER -> DELAY ->
  * REVERB; the power-on CHO send 0): with the presets' REVERB sends alone (CHO SHIM DLY 0) every one rendered bit for bit
  * as before. M-Vave-OP1 rewrote the 330 that play DRUM (on part 1, or on part 3 alongside) when the 808 KIT preset
- * moved to TONE 94, SNAP 100: with its old 70 and 64 every one still matched the file.
+ * moved to TONE 94, SNAP 100: with its old 70 and 64 every one still matched the file. M-Vave-OP1 rewrote the 412
+ * whose switch brings a preset with another REVERB send while the part sounds when the sends began to glide (fx.c
+ * mixg_t, tests/zipper_test.c): the send ramps to the preset's over a few blocks instead of stepping at the switch;
+ * with the gains snapped to the values every block every one of the 546 still matched the file.
  * env: GOLDEN_UPDATE=1 rewrites GOLDEN_FILE (only with a reason: a switch is to sound as it did). */
+/* The cost model's limits lifted (voice.c VOICE_LIMIT): the switches are this test's, not the admission's. Since its
+ * table took the unit's means (2026-12-14) a PHYS chord of 5 alongside another part is past 62 % of a half and the
+ * model would steal; with the limits lifted every one of the 546 still matches the file. */
+#define VOICE_LIMIT 60000u
+#define VOICE_CORE2 60000u
 #define main hostsim_main
 #include "hostsim.c"
 #undef main

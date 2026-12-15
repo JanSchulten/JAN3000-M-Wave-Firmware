@@ -459,13 +459,13 @@ static void test_kept(void)
     capture(&pb);
     ok &= same_pattern(&pb, &s1);
     ck("KEPT: a project saved with its scenes loads with them, the one playing too (scene 6), scene 1 as it was", ok);
-    scb_ram[2].h.proj ^= 0x55u;                        /* (another project's bank in the slot: never applied) */
+    scb_ram[2].h.h.proj ^= 0x55u;                        /* (another project's bank in the slot: never applied) */
     seq_pick(3);
     project_load(2);
     capture(&pa);
     ok = msg_is("LOADED") && scn.cur == 0u && same_pattern(&pa, &s2) && !scene_used(1) && !scene_used(5) && !scb.used;
     ck("  a bank that is another project's: not applied (the project alone, the scene it holds as scene 1)", ok);
-    scb_ram[2].h.proj ^= 0x55u;
+    scb_ram[2].h.h.proj ^= 0x55u;
 }
 
 /* ------------------------------------------------------------ COPY --- */
@@ -1055,12 +1055,12 @@ static void test_key(void)
     scene_setup();
     key_set(AM_F_C_G, 4);
     page_title(ti);
-    ok = key_own && key_is(AM_F_C_G, 4, 1) && str_eq(ti, "KEY S1 1/2");
+    ok = key_own && key_is(AM_F_C_G, 4, 1) && str_eq(ti, "KEY S1");   /* (M-Vave-OP1: GLO's only page, no "1/2") */
     seq_pick(1);
     go_page(GR_KEY);
     frame();
     page_title(ti);
-    ok &= scn.cur == 1u && key_is(AM_F_C_G, 4, 1) && !key_own && str_eq(ti, "KEY S2 1/2");
+    ok &= scn.cur == 1u && key_is(AM_F_C_G, 4, 1) && !key_own && str_eq(ti, "KEY S2");
     ck("KEY: scene 1's set on GLO > KEY (KEY S1) is its own; an empty scene 2 takes it (KEY S2, not its own yet)", ok);
     key_set(D_G, 2);
     ok = key_own && key_is(D_G, 2, 1);

@@ -39,7 +39,11 @@ APP_SLOT = fm1pkg_make.APP_SLOT
 LOADER_LOAD = 0x01C0A800
 LOADER_NAME = b"usb_hid_ota.bin"    # the file name the SPL looks for
 DOCKER_IMAGE = os.environ.get("JIELI_DOCKER_IMAGE", "debian:bookworm-slim")
-CFLAGS = ["-Os", "-ffunction-sections", "-fno-builtin", "-Wall", "-Wno-unused-function"]
+CFLAGS = ["-Os", "-ffunction-sections", "-fno-builtin", "-Wall", "-Wno-unused-function", "-Wextra", "-Wshadow", "-Werror"]
+# -Wextra -Wshadow at 0 since the audio plan's Phase 3.2, so -Werror: a warning fails the build (the app's and the
+# loader's; the counts per kind are printed, FELUCCA_WARN=1 every line). -Wno-unused-function: the host tests' entry
+# points (eq_power_on, key_defaults, ..) and a build option's (track_lfo_tick) live in the unity build; the flash audit
+# (docs/FLASH_AUDIT.md) lists them, an unreferenced static costs no bytes
 LINE = re.compile(r"^\s*([0-9a-f]+):\s+((?:[0-9a-f]{2} )+)\s*\t(.*)$")
 
 # SDK files of AC79NN_SDK_V1.2.1_2023-12-13 (the tested version)
@@ -50,8 +54,8 @@ SDK_SHA256 = {
 }
 
 # FELUCCA_CPU2 (firmware/src/felucca.c), unset or 1, the default: the second core is built in, its entry and stack
-# (firmware/hal/fm1_cpu1.S) linked and its waiting loop (.c1_text) checked; MENU > SYSTEM > 2ND CORE starts it (OFF by
-# default: one core). FELUCCA_CPU2=0: none of it is built
+# (firmware/hal/fm1_cpu1.S) linked and its waiting loop (.c1_text) checked; MENU > SYSTEM > 2ND CORE starts it (ON by
+# default; OFF: one core). FELUCCA_CPU2=0: none of it is built
 CPU2 = os.environ.get("FELUCCA_CPU2") != "0"
 
 PRODUCT = "FM-1_953"                # package identity (M-Vave-OP1: JAN3000's own from v0.2; v0.1 and earlier
@@ -89,7 +93,15 @@ def tc(tool, *args):
         sys.stderr.write(r.stdout + r.stderr)
         raise SystemExit(f"build: {tool} failed")
     if r.stderr.strip():
-        sys.stderr.write(r.stderr)
+        warn = re.findall(r"\[(-W[\w-]+)\]", r.stderr)
+        if warn and os.environ.get("FELUCCA_WARN") != "1":
+            kinds = sorted(set(warn), key=lambda k: -warn.count(k))
+            sys.stderr.write("build: " + ", ".join(f"{warn.count(k)} {k}" for k in kinds)
+                             + " warnings (FELUCCA_WARN=1 lists them)\n")
+            if "error:" in r.stderr:                  # (a failure prints everything below)
+                sys.stderr.write(r.stderr)
+        else:
+            sys.stderr.write(r.stderr)
     return r.stdout
 
 
@@ -225,8 +237,9 @@ def build_app():
     if size:
         subprocess.run([sys.executable, SRC / "tools" / "size_fns.py", OUT / "felucca.ll", OUT / "felucca_size.ll"],
                        check=True)
-        tc("cc", *[f for f in flags if not f.startswith(("-I", "-D", "-W"))], "-c",
-           OUT / "felucca_size.ll", "-o", OUT / "felucca.o")
+        cflags = [f for f in flags if not f.startswith(("-I", "-D", "-W"))]
+        tc_all(("cc", *cflags, "-c", OUT / "felucca_size.ll", "-o", OUT / "felucca.o"),
+               ("cc", *cflags, "-S", OUT / "felucca_size.ll", "-o", OUT / "felucca.s"))   # tools/reg_lint.py
     elf = OUT / "felucca.elf"
     tc("pi32v2/bin/ld", "-T", FW / "app.ld", OUT / "crt0.o", OUT / "fm1_vec.o", OUT / "fm1_isr.o",
        *([OUT / "fm1_cpu1.o"] if CPU2 else []), OUT / "felucca.o", "-o", elf)

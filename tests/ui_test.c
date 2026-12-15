@@ -223,6 +223,8 @@ static void ui_power_on(void)
     key_own = 0;
     eq_power_on();                                /* (.. HOME > EQ: every track flat) */
     dyn_power_on();                               /* (.. HOME > MASTER: no compressor, the limiter as before) */
+    memset(mixg, 0, sizeof mixg);                 /* (.. the mix's gliding gains snap to the values first, fx.c mixg_t) */
+    fx.cd_set = fx.dm_set = 0;                    /* (.. the CHORUS's DEPTH and the DELAY's MIX too) */
     key_cur = 0;
     memset(&chain.source, 0, sizeof chain.source);
     for (i = 0; i < G_COUNT; i++)
@@ -1241,7 +1243,7 @@ static int test_grid(void)
     ok = !(leds >> key_at(0, 4) & 1u);
     t->seq_idx = 6;
     leds = grid_leds();
-    ok &= (leds >> key_at(0, 6) & 1u) && !(leds >> key_at(0, 4) & 1u) == 0u;
+    ok &= (leds >> key_at(0, 6) & 1u) && (leds >> key_at(0, 4) & 1u) != 0u;
     song.playing = 0;
     bad += check("LEDs: the step playing inverted (a hit goes dark, an empty step lights)", ok);
     tap_key(key_at(0, 4));
@@ -2404,11 +2406,16 @@ static int test_roll(void)
  * changes, the transport and REC (motion recorded and played back), LFO rates, uneven frame times, ui.frame
  * and fm1_ms wrapping. After every frame no roll is older than ROLL_FRAMES; at random quiet moments (no
  * roll, nothing hot) the cards are pixel-identical to a forced redraw (what a page change would show). */
+static uint32_t soak_rnd(uint32_t *seed, uint32_t n)
+{
+    *seed = *seed * 1103515245u + 12345u;
+    return (*seed >> 8) % n;
+}
 static int test_soak_cards(void)
 {
     uint32_t seed = 63u, f, quiet = 0, old = 0, stale = 0, cmp = 0, c;
     static uint16_t shot[240 * CARD_H];
-#define SOAK_RND(n) ((seed = seed * 1103515245u + 12345u) >> 8) % (n)
+#define SOAK_RND(n) soak_rnd(&seed, n)
     ui_power_on();
     ui.frame = 0xFFFFFF00u;
     fm1_ms = 0xFFFFFFFFu - 60000u;
@@ -2478,24 +2485,6 @@ static void screen_save(const char *dir, const char *name)
     }
     fclose(f);
 }
-static void chain_screens(const char *dir)
-{
-    uint32_t k;
-    ui_power_on();
-    go_page(GR_SONG);
-    screen_save(dir, "song-empty");
-    for (k = 0; k < 2u; k++) { my_steps(&trk[0]); project_save(k); }
-    chain_config.count = 3;
-    chain_config.row[0] = chain_row_of(0, 2);
-    chain_config.row[1] = chain_row_of(1, 4);
-    chain_config.row[2] = chain_row_of(0, 1);
-    ui.song_row = 1;
-    screen_save(dir, "song-ready");
-    chain_prepare(); events_block(32);
-    screen_save(dir, "song-playing");
-    seq_stop();
-}
-
 static int test_chain(void)
 {
     uint32_t i, k, period, last, n = 32u;
@@ -2575,171 +2564,15 @@ static int test_chain(void)
     project_load(0);
     bad += check("PROJECT load during SONG stops it before loading new timing", !chain.running && !song.playing &&
         trk[0].p[P_SLEN] == 2 && trk[0].step[0].note[0] == 60 && !chain_config.count);
-    ui_power_on();
-    fam_next(FAM_GLO);
-    for (k = 0; k < NPAGES && cur_page()->graph != GR_SONG; k++) fam_next(FAM_GLO);
-    press(B_PLAY);
-    bad += check("SONG page (GLO's, 1.2) empty PLAY explains how to start", msg_is("ADD A SECTION") && !transport_req &&
-                 cur_page()->fam == FAM_GLO);
-    turn(EN_K3, 1);
-    bad += check("SONG PAT knob (K3) on + ADD adds the first section: every track on A, one repeat",
-                 chain_config.count == 1 && !memcmp(&chain_config.row[0], &(chain_row_t){{0, 0, 0, 0}, 1}, sizeof(chain_row_t)));
-    turn(EN_K1, 1); turn(EN_K3, 1); turn(EN_K3, 1); turn(EN_K4, 2);
-    bad += check("SONG section, pat and repeat knobs build a chain (the new section a copy, T1 B)",
-                 chain_config.count == 2 && ui.song_row == 1 && !ui.song_trk &&
-                 !memcmp(&chain_config.row[1], &(chain_row_t){{1, 0, 0, 0}, 3}, sizeof(chain_row_t)));
-    turn(EN_K2, 2); turn(EN_K3, 9);
-    bad += check("SONG K2 picks the lane (T3), K3 runs A..D then - (silent)", ui.song_trk == 2 &&
-                 !memcmp(&chain_config.row[1], &(chain_row_t){{1, 0, CHAIN_SILENT, 0}, 3}, sizeof(chain_row_t)));
-    turn(EN_K2, 9); turn(EN_K3, -2);
-    bad += check("SONG K2 stays in T1..T4, K3 back from - to C", ui.song_trk == 3 && chain_config.row[1].slot[3] == 0 &&
-                 chain_config.row[1].slot[2] == CHAIN_SILENT);
-    turn(EN_K3, 2);
-    bad += check("  .. on T4: C", chain_config.row[1].slot[3] == 2);
-    ui.song_trk = 1;
-    k = key_at(0, 3);                                /* B3: the white key place 3, slot B; held over an audio block */
-    fm1_in.notes |= 1u << k; host_notes |= 1u << k; frame(); events_block(32);
-    ok = kb_note[k] == KB_SILENT && song.grid == 3u;
-    fm1_in.notes &= ~(1u << k); frame(); events_block(32);
-    bad += check("SONG white key B (B3) sets the cell's slot, silently; its LED lit", ok && chain_config.row[1].slot[1] == 1 &&
-                 (key_leds(0) >> k & 1u));
-    k = key_at(0, 1);                                /* G3: not one of A..D, it plays */
-    fm1_in.notes |= 1u << k; host_notes |= 1u << k; frame(); events_block(32);
-    ok = kb_note[k] != KB_SILENT;
-    fm1_in.notes &= ~(1u << k); frame(); events_block(32);
-    bad += check("SONG: the other keys play as anywhere", ok && chain_config.row[1].slot[1] == 1);
-    turn(EN_K1, 1); tap_key(key_at(0, 4));           /* (C4 on + ADD: a copy of section 2, its T2 on C) */
-    bad += check("SONG white key C (C4) on + ADD adds a section, a copy with the cell on C", chain_config.count == 3 &&
-                 !memcmp(&chain_config.row[2], &(chain_row_t){{1, 2, CHAIN_SILENT, 2}, 3}, sizeof(chain_row_t)));
-    chain_config.count = 2; ui.song_row = 1; ui.song_trk = 0;
-    turn(EN_K4, 30);
-    project_save(0);
-    chain_config.count = 1;
-    chain_config.row[0] = chain_row_of(0, 1);
-    fm1_in.buttons |= (1u << panel.btn[B_OCTUP]) | (1u << panel.btn[B_OCTDN]);
-    host_pressed |= fm1_in.buttons; frame();
-    fm1_in.buttons = 0; frame();
-    bad += check("SONG OCT chord does not start playback or leave the page", !transport_req && !ui.home);
-    press(B_OCTUP);
-    bad += check("SONG OCT+ on release starts, pending start blocks SAVE", chain.armed && transport_req == 1);
-    project_save(3);
-    bad += check("SONG pending start cannot write a project", msg_is("STOP TO SAVE") && !project_used(3));
-    press(B_PLAY); events_block(32);
-    bad += check("SONG PLAY cancels a pending start", !chain.running && !chain.armed && !song.playing);
-    uint32_t old_count = chain_config.count;
-    ui.song_row = 0;
-    turn(EN_K4, 30);
-    bad += check("SONG K4 on a section: its repeats (at most 16), never the count", chain_config.count == old_count &&
-                 chain_config.row[0].repeat == 16);
-    for (k = chain_config.count; k < CHAIN_ROWS; k++) { turn(EN_K1, 1); turn(EN_K3, 1); }
-    bad += check("SONG append row stays bounded at 16", chain_config.count == CHAIN_ROWS && chain_valid(&chain_config));
-    go_page(GR_SONG); tap_key(3);
-    bad += check("CLEAR SONG requires explicit confirmation", ui.confirm == CF_CLEAR_SONG && chain_config.count == CHAIN_ROWS);
-    press(B_OCTDN);
-    bad += check("cancel preserves the full song", chain_config.count == CHAIN_ROWS);
-    tap_key(3); press(B_OCTUP);
-    bad += check("confirmed CLEAR SONG keeps musical steps", !chain_config.count && !ui.song_row);
-    return bad;
-}
-
-/* SONG's timeline (ui_graph.c song_layout / song_follow / graph_song): widths by bars, the least width, + ADD's slot,
- * the view following the cursor and the playing row, the styles of a slot not saved and of + ADD */
-static int sg_seen(const song_lay_t *L, uint32_t r)  /* row r's block (r == n: + ADD's) wholly in the view */
-{
-    int32_t a = L->x[r], b = r < L->n ? L->x[r + 1u] - SG_GAP : L->x[r] + SG_ADDW;
-    return a >= sgv.off && b <= sgv.off + SG_W;
-}
-static uint16_t sg_px(int32_t x, int32_t y) { return swap16(host_screen[(uint32_t)(Y_GRAPH + y) * 240u + (uint32_t)x]); }
-static int test_song_timeline(void)
-{
-    song_lay_t L;
-    uint32_t k, r;
-    int bad = 0, ok;
-    int32_t w0, w1, w2, x;
-    ui_power_on();
-    trk[0].p[P_SDIV] = 2;                            /* 1/16 */
-    trk[0].p[P_SLEN] = 16; project_save(0);          /* A: 1 bar */
-    trk[0].p[P_SLEN] = 32; project_save(1);          /* B: 2 bars */
-    trk[0].p[P_SLEN] = 1; trk[0].p[P_SDIV] = 3; project_save(2);   /* C: one 1/32, 1/32 bar */
-    fm1_ms += 1000u;                                 /* (the slots read again) */
-    chain_config.count = 3;
-    chain_config.row[0] = chain_row_of(0, 1); chain_config.row[1] = chain_row_of(1, 2); chain_config.row[2] = chain_row_of(0, 1);
-    ui.song_row = 0;
-    go_page(GR_SONG); frame();
-    song_layout(&L);
-    w0 = L.x[1] - L.x[0]; w1 = L.x[2] - L.x[1]; w2 = L.x[3] - L.x[2];
-    bad += check("SONG timeline: 1 + 4 + 1 bars fitted, the widths by bars, + ADD's slot at the end",
-                 L.fit && L.add && L.u0[3] == 6u * SG_BARU && L.x[3] == SG_W - SG_ADDW && L.x[4] == SG_W &&
-                 6 * w1 >= 4 * (SG_W - SG_ADDW) - 6 && 6 * w1 <= 4 * (SG_W - SG_ADDW) + 6 && w0 - w2 <= 1 && w2 - w0 <= 1);
-    chain_config.row[1] = chain_row_of(2, 1);       /* the 1/32 bar between two of 1 bar x 16 */
-    chain_config.row[0].repeat = chain_config.row[2].repeat = 16;
-    song_layout(&L);
-    w0 = L.x[1] - L.x[0]; w1 = L.x[2] - L.x[1];
-    bad += check("SONG timeline: a block far shorter than the rest keeps the least width (its letter)",
-                 L.fit && w1 >= SG_MINW && w1 <= SG_MINW + 1 && L.x[3] == SG_W - SG_ADDW && w0 > 80);
-    chain_config.count = CHAIN_ROWS;                 /* 16 rows of 2 bars x 16: 512 bars, scrolled */
-    for (k = 0; k < CHAIN_ROWS; k++) chain_config.row[k] = chain_row_of(1, 16);
-    song_layout(&L);
-    bad += check("SONG timeline: a long song scrolls (6 px a bar), no + ADD at 16 rows",
-                 !L.fit && !L.add && L.x[1] - L.x[0] == 32 * SG_BAR && L.x[L.n + 1u] == L.x[L.n]);
-    ui_prefs |= PREF_ANIM_OFF;
-    ok = 1;
-    for (r = 0; r < CHAIN_ROWS; r += 3u) {
-        ui.song_row = (uint8_t)r; frame();
-        ok &= sg_seen(&L, r);
-    }
-    ui.song_row = 0; frame();
-    ok &= sgv.off == 0;
-    bad += check("SONG timeline: ANIM OFF, the cursor's block in view at once, every row", ok);
-    ui_prefs &= ~PREF_ANIM_OFF;
-    turn(EN_K1, 15);                                 /* (KNOB 1: the last row) */
-    ok = ui.song_row == 15u && !sg_seen(&L, 15) && sgv.off > 0;   /* on its way */
-    frames(800);
-    bad += check("SONG timeline: ANIM ON, the view glides to the cursor's block, then holds it",
-                 ok && sg_seen(&L, 15) && sgv.off == L.x[L.n + 1u] - SG_W);
-    chain_config.count = 12;                         /* + ADD's slot followed too */
-    song_layout(&L);
-    ui.song_row = 12; frames(800);
-    bad += check("SONG timeline: the cursor on + ADD (after 12 rows): its slot in view", L.add && sg_seen(&L, 12));
-    /* playing: the playing row followed, the cursor after it moves */
-    for (k = 0; k < 12u; k++) chain_config.row[k] = chain_row_of(0, 16);  /* 16 bars each (A saved): scrolled */
-    song_layout(&L);
-    ui.song_row = 0; frames(800);
-    chain_prepare(); events_block(32);
-    for (k = 0; k < 4000u && chain.running && chain.row < 9u; k++) events_block(div_samples(2));
-    frames(800);
-    bad += check("SONG timeline: playing row 10 far from the cursor (row 1): the playing block in view",
-                 chain.running && chain.row == 9u && ui.song_row == 0u && sg_seen(&L, 9) && !sg_seen(&L, 0) &&
-                 song_playx(&L) >= L.x[9] && song_playx(&L) < L.x[10]);
-    turn(EN_K1, 1); frames(800);
-    bad += check("SONG timeline: the cursor moved while playing: its block in view", ui.song_row == 1u && sg_seen(&L, 1));
-    seq_stop(); chain_stop(); frames(100);
-    /* styles: a slot not saved outlined (DIM), the selected one filled (THEME), the others RAISE; + ADD dashed */
-    chain_config.count = 3;
-    chain_config.row[0] = chain_row_of(0, 1); chain_config.row[1] = chain_row_of(3, 1); chain_config.row[2] = chain_row_of(0, 1);
-    ui.song_row = 0; fm1_ms += 1000u; go_page(GR_SONG); frames(100);
-    song_layout(&L);
-    x = SG_X0 + L.x[1] + 4;
-    ok = sg_px(SG_X0 + L.x[0] + 4, SG_Y + SG_LH - 2) == T_THEME && sg_px(SG_X0 + L.x[2] + 4, SG_Y + SG_LH - 2) == T_RAISE;
-    ok &= sg_px(x, SG_Y) == T_DIM && sg_px(x, SG_Y + SG_LH - 3) == T_SURF && sg_px(SG_X0 + L.x[1], SG_Y + 3) == T_DIM;
-    bad += check("SONG timeline: selected THEME, others RAISE, a slot not saved only outlined (DIM)", ok);
-    x = SG_X0 + L.x[3];
-    bad += check("SONG timeline: + ADD's slot dashed (DIM), THEME when selected",
-                 sg_px(x, SG_Y) == T_DIM && sg_px(x + 1, SG_Y) == T_DIM && sg_px(x + 2, SG_Y) == T_SURF &&
-                 sg_px(x + 4, SG_Y) == T_DIM && sg_px(x + 4, SG_Y + 3) == T_SURF);
-    ui.song_row = 3; frames(100);
-    bad += check("SONG timeline: + ADD selected", sg_px(x, SG_Y) == T_THEME && sg_px(x + 2, SG_Y) == T_SURF);
-    chain_defaults(&chain_config);
-    ui.song_row = 0;
     return bad;
 }
 
 /* Product controls are exercised through the actual button/encoder handlers
  * and canvas, including all pages, both fonts and every shipped palette. */
 /* Discussions #92 / #94: the PRESETS knob on every page. STEP and the DRUM grid: the step cursor (a step held: its
- * NUDGE, 1.2: tests/fun10_test.c), the sound and the steps untouched; AUTOMATION, USER, PROJECT, PHRASES, SONG: the
- * selection, as KNOB 1; TOOLS: nothing; HOME, PRESETS and every other page: the next sound, the steps untouched, SAVE
- * held undoes it */
+ * NUDGE, 1.2: tests/fun10_test.c), the sound and the steps untouched; AUTOMATION, USER, PROJECT, PHRASES: the
+ * selection, as KNOB 1; TOOLS: nothing; HOME, PRESETS and every other page (M-Vave-OP1: SEQ > PATTERN too, its KNOB 1
+ * T1's pattern): the next sound, the steps untouched, SAVE held undoes it */
 static int test_presets_knob(void)
 {
     int bad = 0, cur_ok = 1, sel_ok = 1, snd_ok = 1, undo_ok = 1, tools_ok = 1, grid_ok;
@@ -2771,8 +2604,6 @@ static int test_presets_knob(void)
                 sel_ok &= song.g[G_SLOT] == slot && same_snd && same_steps;
             } else if (g == GR_PATS) {
                 sel_ok &= pat_pick() == ppick + 1u && same_snd && same_steps;
-            } else if (g == GR_SONG) {
-                sel_ok &= same_snd && same_steps && ui.page == i;
             } else if (g == GR_EVENTS) {               /* (AUTOMATION: its row, PLAY's to the first record's) */
                 sel_ok &= same_snd && same_steps && ui.page == i && ui.ev_row == 1u;
             } else if (g == GR_TOOLS) {
@@ -2787,9 +2618,9 @@ static int test_presets_knob(void)
         }
     }
     bad += check("#92 PRESETS on STEP (and 1.5.1's DETAIL): the step cursor; the sound and the steps stay", cur_ok && n_cur == 2u);
-    bad += check("#94 PRESETS on USER, PROJECT, PHRASES, SONG, AUTOMATION: the selection (KNOB 1's); nothing loaded", sel_ok);
+    bad += check("#94 PRESETS on USER, PROJECT, PHRASES, AUTOMATION: the selection (KNOB 1's); nothing loaded", sel_ok);
     bad += check("#94 PRESETS on TOOLS does nothing", tools_ok);
-    bad += check("#94 PRESETS elsewhere (EDIT, ENV, LFO, FX, SCL, ARP, MIXER, GLOBAL, ...): the next sound, the steps stay",
+    bad += check("#94 PRESETS elsewhere (EDIT, ENV, LFO, FX, SCL, ARP, MIXER, GLOBAL, PATTERN, ...): the next sound, the steps stay",
                  snd_ok && n_snd >= 15u);
     bad += check("#94   SAVE held undoes each of those loads", undo_ok);
     ui_power_on();
@@ -2842,9 +2673,9 @@ static int test_page_cycles(void)
     ok = 1;
     for (i = 0; i < NPAGES; i++) {                       /* every page in a family its button reaches, and its LED */
         uint32_t f = PAGES[i].fam;
-        ok &= f != FAM_SEQ || PAGES[i].graph == GR_ROLL || PAGES[i].graph == GR_EVENTS;
-        ok &= f != FAM_GLO || PAGES[i].graph == GR_SONG ||   /* (1.2: GLO's only page; M-Vave-OP1: KEY */
-              PAGES[i].graph == GR_KEY;                       /* before it) */
+        ok &= f != FAM_SEQ || PAGES[i].graph == GR_ROLL || PAGES[i].graph == GR_EVENTS ||
+              PAGES[i].graph == GR_SONG;                      /* (M-Vave-OP1: PATTERN, GLO's SONG up to now) */
+        ok &= f != FAM_GLO || PAGES[i].graph == GR_KEY;       /* (M-Vave-OP1: KEY, GLO's only page now) */
         ok &= f != FAM_TRK || PAGES[i].graph == GR_TRK || str_eq(PAGES[i].title, "CLOCK") ||   /* HOME's: MIXER CLOCK */
               PAGES[i].graph == GR_EQ || PAGES[i].graph == GR_DYN;   /* (M-Vave-OP1: and EQ, MASTER) */
         ok &= PAGES[i].graph != GR_TRK || f == FAM_TRK;
@@ -2852,10 +2683,11 @@ static int test_page_cycles(void)
         ok &= FAM_BTN[cur_fam()] == (f == FAM_TRK ? B_HOME : f == FAM_GLO ? B_GLO : f == FAM_SEQ ? B_SEQ :
                                     f == FAM_SAVE ? B_SAVE : FAM_BTN[f]);
     }
-    for (i = 0; i < NPAGES; i++)
-        ok &= !str_eq(PAGES[i].title, "PATTERN") && !str_eq(PAGES[i].title, "CHANCE") && !str_eq(PAGES[i].title, "AUTO LIST");
-    bad += check("1.2: SEQ has STEP and AUTOMATION only; GLO's TAPE, TAPE 2 and SONG, PHRASES SAVE's, MIXER CLOCK EQ "
-                 "HOME's (their LED HOME)", ok);
+    for (i = 0; i < NPAGES; i++)                         /* (the old PATTERN, LEN DIV SWG GATE, gone; the name is the */
+        ok &= !(str_eq(PAGES[i].title, "PATTERN") && PAGES[i].graph != GR_SONG) &&   /* song of slots' since */
+              !str_eq(PAGES[i].title, "CHANCE") && !str_eq(PAGES[i].title, "AUTO LIST");   /* M-Vave-OP1) */
+    bad += check("1.2: SEQ has STEP and AUTOMATION (M-Vave-OP1: and PATTERN, the song of slots); GLO's TAPE, TAPE 2 gone, "
+                 "SONG SEQ's PATTERN, KEY GLO's only page, PHRASES SAVE's, MIXER CLOCK EQ HOME's (their LED HOME)", ok);
     {   /* 1.2: GLOBAL and SYSTEM are gone; their knobs: BPM SWG CLK on HOME > CLOCK, TUNE and ROUT on no page (the MENU's),
          * MIDI SYNC CPU on none (INFO shows the USB state and the CPU) */
         uint32_t k, clock = 0;
@@ -2885,9 +2717,11 @@ static int test_page_cycles(void)
     fam_next(FAM_SEQ); ok &= cur_page()->graph == GR_ROLL;
     fam_next(FAM_ENV); ok &= str_eq(cur_page()->title, "ENV");
     fam_next(FAM_SAVE); ok &= str_eq(cur_page()->title, "PROJECT");
-    fam_next(FAM_GLO); fam_next(FAM_GLO);          /* KEY remembered, then the next: SONG */
-    ok &= str_eq(cur_page()->title, "SONG");
-    go_home(); fam_next(FAM_GLO); ok &= str_eq(cur_page()->title, "SONG");
+    fam_next(FAM_GLO); fam_next(FAM_GLO);          /* KEY remembered, then the next: KEY (M-Vave-OP1: its only one) */
+    ok &= str_eq(cur_page()->title, "KEY");
+    for (i = 0; i < NPAGES && cur_page()->graph != GR_SONG; i++) fam_next(FAM_SEQ);   /* SEQ's PATTERN remembered */
+    go_home(); fam_next(FAM_SEQ); ok &= str_eq(cur_page()->title, "PATTERN") && cur_page()->fam == FAM_SEQ;
+    go_home(); fam_next(FAM_GLO); ok &= str_eq(cur_page()->title, "KEY");
     for (i = 0; i < 256u; i++) {                         /* any remembered index (the old GLOBAL 25, SYSTEM 27, ..) */
         go_home(); ui.fam_last[FAM_GLO] = (uint8_t)i; fam_next(FAM_GLO);
         ok &= str_eq(cur_page()->title, i < NPAGES && PAGES[i].fam == FAM_GLO ? PAGES[i].title : "KEY") &&
@@ -2917,7 +2751,11 @@ static int test_page_cycles(void)
     return bad;
 }
 
-static int led_of(const uint8_t *l, uint32_t id);
+static int led_of(const uint8_t *l, uint32_t id)    /* (here: test_product_ux is in the part every harness builds) */
+{
+    uint8_t q = led_pos[id];
+    return q != 0xFF && ((l[q >> 3] >> (q & 7u)) & 1u);
+}
 static int test_product_ux(void)
 {
     int bad = 0, ok = 1;
@@ -2928,9 +2766,7 @@ static int test_product_ux(void)
         if (!page_visible(i))
             continue;
         press(B_REC);
-        if (PAGES[i].graph == GR_SONG)
-            ok &= song.rec == 0 && !transport_req && msg_is("NEW CHAIN: TAP A-D") && ui.song_rec;   /* (M-Vave-OP1) */
-        else if (PAGES[i].graph == GR_KEY)            /* (M-Vave-OP1: GLO > KEY's recording; armed only) */
+        if (PAGES[i].graph == GR_KEY)            /* (M-Vave-OP1: GLO > KEY's recording; armed only) */
             ok &= song.rec == 0 && key_arm == 1u && !transport_req && ui.page == i && msg_is("KEY REC: PRESS PLAY");
         else if (PAGES[i].graph == GR_FXT || PAGES[i].graph == GR_FXT2)     /* (.. the FX track's) */
             ok &= song.rec == 0 && fxt.arm == 1u && !transport_req && ui.page == i && msg_is("FX1 ARMED: HOLD [FX]");
@@ -2985,9 +2821,34 @@ static int test_product_ux(void)
     ui_power_on();
     frames(320);                                       /* (taps further apart than a double tap: #83) */
     press(B_GLO); frames(320); ok = cur_page()->fam == FAM_GLO && str_eq(cur_page()->title, "KEY");
-    press(B_GLO); frames(320); ok &= str_eq(cur_page()->title, "SONG") && cur_page()->fam == FAM_GLO && !ui.home;
-    go_title("CLOCK"); press(B_GLO); frames(320); ok &= str_eq(cur_page()->title, "SONG");
-    bad += check("1.2: GLO opens KEY, again SONG; from elsewhere the last (no GLOBAL, no SYSTEM, no MIXER)", ok);
+    press(B_GLO); frames(320); ok &= str_eq(cur_page()->title, "KEY") && cur_page()->fam == FAM_GLO && !ui.home;
+    go_title("CLOCK"); press(B_GLO); frames(320); ok &= str_eq(cur_page()->title, "KEY");
+    bad += check("1.2: GLO opens KEY, SELECT KEY again (M-Vave-OP1: SONG is SEQ > PATTERN); from elsewhere KEY (no "
+                 "GLOBAL, no SYSTEM, no MIXER)", ok);
+    {   /* M-Vave-OP1: SEQ's pages go round STEP DETAIL AUTOMATION PATTERN; PATTERN is GLO's SONG as it was (its keys A..D,
+         * REC types a chain), no step page: no cursor (song.seq_mode 0, ui.c page_entered) */
+        static const char *const SEQ_CYC[5] = {"STEP", "DETAIL", "AUTOMATION", "PATTERN", "STEP"};
+        ui_power_on();
+        frames(320);
+        ok = 1;
+        for (i = 0; i < NELEM(SEQ_CYC); i++) {
+            press(B_SEQ); frames(320);
+            ok &= !ui.home && cur_page()->fam == FAM_SEQ && str_eq(cur_page()->title, SEQ_CYC[i]) &&
+                  song.seq_mode == (i < 3u || i == 4u) && (cur_page()->graph == GR_SONG) == (i == 3u);
+            if (i == 3u) {
+                frame();
+                ok &= song.grid == 3u && pat_keys_on();
+                press(B_REC);
+                ok &= song.rec == 1u;
+                frames(400);                      /* (two REC taps apart: not a double tap) */
+                press(B_REC);
+                ok &= !song.rec;
+                frames(320);
+            }
+        }
+        bad += check("M-Vave-OP1: SEQ, then SELECT: STEP > DETAIL > AUTOMATION > PATTERN > STEP; PATTERN the scene's "
+                     "patterns (the white keys, silent; REC arms the track) without the step cursor", ok);
+    }
     go_home(); btn_down(B_SEQ); frames(500);
     ok = ui.layer == LAYER_SEQ && ui.home;
     btn_up(B_SEQ); frame();
@@ -3218,10 +3079,12 @@ static int test_product_ux(void)
         ui.hot_col = 2; ui.hot_t = 40; ui.force = 1; ui_draw();
         ok &= host_screen[(Y_LABEL + 20) * 240 + CARD_X(2)] == swap16(T_MID) &&
               host_screen[(Y_LABEL + 20) * 240 + CARD_X(1)] == swap16(T_SURF);
-        go_page(GR_SONG); frame();                      /* SONG: OCT+ PLAY, OCT- BACK in a row of hints */
+        go_page(GR_PATS); frame();                      /* PHRASES: its actions in a row of hints */
         ok &= foot_tall() && graph_h() == H_GRAPH && foot_y() == Y_FOOT;
-        bad += check("Alt 2: the panel to 218 over a one-line footer (ENV), two rows under an action page's hints (SONG); "
-                     "the hot card's MID edge", ok);
+        go_page(GR_SONG); frame();                      /* (M-Vave-OP1: SEQ > PATTERN, no actions: one line) */
+        ok &= !foot_tall() && graph_h() == H_GRAPH_S;
+        bad += check("Alt 2: the panel to 218 over a one-line footer (ENV, PATTERN), two rows under an action page's "
+                     "hints (PHRASES); the hot card's MID edge", ok);
     }
     ui_power_on(); set_engine_of(TSEL, 4); fam_next(FAM_EDIT);
     memset(&sample_wave, 0, sizeof sample_wave); last_note = 60;
@@ -4346,16 +4209,14 @@ static int test_bughunt_ui(void)
         bad += check("ALGORITHM ignored with a layer's button held (OCT- puts back all); then T2",
                      ok && song.sel == 1u);
     }
-    /* SONG owns section and song deletion, including their empty checks. */
+    /* SEQ > PATTERN (M-Vave-OP1): the black keys do nothing there (the song of slots' F#3 / G#3 deleted its sections) */
     ui_power_on(); go_page(GR_SONG); frame();
-    chain_defaults(&chain_config);
-    tap_key(1);
-    ok = !ui.confirm && msg_is("NOTHING TO DELETE");
-    tap_key(3);
-    ok &= !ui.confirm && msg_is("NOTHING TO CLEAR");
     chain_config.count = 1; chain_config.row[0] = chain_row_of(0, 1);
+    ui.msg_t = 0;
+    tap_key(1);
     tap_key(3);
-    bad += check("SONG: empty section/song say NOTHING TO ..; a song opens its clear dialog", ok && ui.confirm == CF_CLEAR_SONG);
+    bad += check("PATTERN: the black keys open no dialog, say nothing, leave a stored chain", !ui.confirm && !ui.msg_t &&
+                 chain_config.count == 1u);
     /* 7: REC works in the layers, as PLAY: it arms the track (M-Vave-OP1: PLAY does not start); the layer stays */
     ok = 1;
     {
@@ -5462,11 +5323,6 @@ static uint32_t lit_keys(const uint8_t *l)
     }
     return m;
 }
-static int led_of(const uint8_t *l, uint32_t id)
-{
-    uint8_t q = led_pos[id];
-    return q != 0xFF && ((l[q >> 3] >> (q & 7u)) & 1u);
-}
 static int test_breath(void)
 {
     static const uint8_t LB[4] = {B_FX, B_GLO, B_SCL, B_EDIT};
@@ -6129,7 +5985,7 @@ static int test_screen_off(void)
     scr_idle(20u * 60000u);
     ok = host_pw_n == n && host_bl;
     ui.confirm = 0; ui.force = 1;
-    cin_left = 1000u;                                 /* the count-in */
+    cin_left = 255u;                                  /* the count-in (beats to come: the byte's most) */
     scr_idle(20u * 60000u);
     ok &= host_pw_n == n && host_bl;
     cin_left = 0;
@@ -6460,7 +6316,8 @@ static void rc_take(rc_state_t *st)
         st->mot[i] = motion_count(&trk[i]);
     }
     memcpy(st->g, song.g, sizeof st->g);
-    memcpy(st->k, perf_k, sizeof st->k);
+    for (i = 0; i < 4u; i++)
+        st->k[i] = perf_k[i];                         /* (volatile: no memcpy) */
     st->sel = song.sel;
     st->home = ui.home;
     st->page = ui.page;
@@ -6705,17 +6562,21 @@ static int test_seq_tools(void)
     press(B_SEQ); frames(320);
     ok &= cur_page()->graph == GR_EVENTS && str_eq(cur_page()->title, "AUTOMATION");
     press(B_SEQ); frames(320);
+    ok &= cur_page()->graph == GR_SONG && str_eq(cur_page()->title, "PATTERN");   /* (M-Vave-OP1: GLO's SONG) */
+    press(B_SEQ); frames(320);
     ok &= str_eq(cur_page()->title, "STEP");
     press(B_SEQ); frames(320);
     press(B_SEQ); frames(320);
     ok &= cur_page()->graph == GR_EVENTS;
-    bad += check("1.2: SELECT on STEP: DETAIL (1.5.1), AUTOMATION, then STEP again (three SEQ pages)", ok);
+    bad += check("1.2: SELECT on STEP: DETAIL (1.5.1), AUTOMATION, PATTERN (M-Vave-OP1), then STEP again (four SEQ "
+                 "pages)", ok);
     go_title("ENV"); frame();
     press(B_SEQ); frames(320);
     ok = cur_page()->graph == GR_EVENTS;                /* (the SEQ page shown last) */
     go_home(); frame();
     for (k = 0; k < NPAGES; k++)                        /* a remembered page that is no SEQ page any more: STEP */
-        if (PAGES[k].graph == GR_SONG) ui.fam_last[FAM_SEQ] = (uint8_t)k;
+        if (PAGES[k].graph == GR_PATS) ui.fam_last[FAM_SEQ] = (uint8_t)k;   /* (PHRASES, SEQ's up to 1.1.5; M-Vave-
+                                                         * OP1: SONG is SEQ's again, PATTERN) */
     press(B_SEQ); frames(320);
     ok &= cur_page()->graph == GR_ROLL;
     bad += check("  from elsewhere the SEQ page shown last; one remembered that left SEQ: STEP", ok);
@@ -8140,7 +8001,11 @@ static int test_large(void)
 static int test_menu_prefs(void)
 {
     int bad = 0, ok = 1;
-    uint32_t k, j, seen = 0;
+    uint32_t k, j;
+    uint64_t seen = 0;                                /* (a bit a row: MENU has more than 32 rows; a 32-bit shift by 32 or
+                                                       * more is undefined, and clang turned ok, bad and main's result
+                                                       * into poison: the last printf took a null format, SIGSEGV) */
+    _Static_assert(MI_COUNT <= 64, "test_menu_prefs: one bit a MENU row in a uint64_t");
     static uint16_t shot[MTAB_COUNT][240 * 240];
     ui_power_on();
     ui_prefs = 0;
@@ -8149,7 +8014,7 @@ static int test_menu_prefs(void)
     for (k = 0; k < MTAB_COUNT; k++) {              /* ALGORITHM right through the tabs, PRESETS through each one's rows */
         ok &= menu_tab() == k && ui.menu_sel == mtab_first(k);
         for (j = 0; j < mtab_rows(k); j++) {
-            seen |= 1u << ui.menu_sel;
+            seen |= (uint64_t)1 << ui.menu_sel;
             turn(EN_PRESET, 1);
         }
         ok &= ui.menu_sel == mtab_first(k);         /* (round the tab, back at its first row) */
@@ -8158,8 +8023,8 @@ static int test_menu_prefs(void)
         for (j = 0; j < k; j++) ok &= memcmp(shot[j], shot[k], sizeof shot[k]) != 0;
         turn(EN_ALGO, 1);
     }
-    uint32_t visible = 0;
-    for (k = 0; k < MI_COUNT; k++) visible |= (uint32_t)menu_visible(k) << k;
+    uint64_t visible = 0;
+    for (k = 0; k < MI_COUNT; k++) visible |= (uint64_t)menu_visible(k) << k;
     ok &= seen == visible && ui.menu_sel == 0u;
     bad += check("MENU: ALGORITHM and PRESETS reach every row, each tab a page of its own", ok);
     /* ANIM */
@@ -8570,144 +8435,6 @@ static int test_song_lanes(void)
     return bad;
 }
 
-/* SONG's lanes drawn (ui_graph.c graph_song): a run of one slot merges into one block (no gap at the boundary), "-" is a
- * gap, the cell selected is THEME (only its section), the playhead crosses all four lanes */
-static int test_song_lanes_drawn(void)
-{
-    song_lay_t L;
-    int bad = 0, ok;
-    int32_t xb, y0, y1, y2;
-    uint32_t k;
-    ui_power_on();
-    trk[0].p[P_SLEN] = 16; trk[0].p[P_SDIV] = 2;
-    project_save(0); project_save(1);
-    fm1_ms += 1000u;
-    chain_config.count = 3;
-    chain_config.row[0] = (chain_row_t){{0, 0, CHAIN_SILENT, 1}, 1};
-    chain_config.row[1] = (chain_row_t){{0, 1, CHAIN_SILENT, 1}, 1};
-    chain_config.row[2] = (chain_row_t){{1, 1, 0, CHAIN_SILENT}, 1};
-    ui.song_row = 1; ui.song_trk = 0;
-    ui_prefs |= PREF_ANIM_OFF;
-    go_page(GR_SONG); frames(100);
-    song_layout(&L);
-    xb = SG_X0 + L.x[1] - 1;                         /* the boundary between sections 1 and 2 */
-    y0 = SG_LY(0) + SG_LH - 1; y1 = SG_LY(1) + SG_LH - 1; y2 = SG_LY(2) + SG_LH - 1;   /* (under the letters) */
-    ok = sg_px(xb, SG_LY(3) + SG_LH - 1) == T_RAISE;  /* T4: B B -: one block over the boundary */
-    ok &= sg_px(xb, y1) != T_RAISE && sg_px(xb, y1) != T_THEME;   /* T2: A then B: two blocks, the gap */
-    ok &= sg_px(SG_X0 + L.x[0] + 4, y2) != T_RAISE && sg_px(SG_X0 + L.x[0] + 4, y2) != T_THEME;   /* T3 "-": nothing */
-    bad += check("SONG lanes drawn: a run of one slot one block, another slot a new one, \"-\" a gap", ok);
-    ok = sg_px(SG_X0 + L.x[1] + 2, y0) == T_THEME && sg_px(SG_X0 + L.x[0] + 2, y0) == T_RAISE && sg_px(xb, y0) == T_RAISE;
-    bad += check("SONG lanes drawn: the cell (section 2, T1) THEME, the rest of its block RAISE", ok);
-    ui.song_trk = 2; ui.song_row = 0; frames(100);
-    ok = sg_px(SG_X0 + L.x[0] + 4, SG_LY(2)) == T_THEME && sg_px(SG_X0 + L.x[0], SG_LY(2) + 4) == T_THEME &&
-         sg_px(SG_X0 + L.x[0] + 4, SG_LY(2) + 4) != T_THEME;
-    bad += check("SONG lanes drawn: the cursor on a \"-\" cell: its outline only", ok);
-    chain_prepare(); events_block(32);
-    for (k = 0; k < 600u; k++) events_block(32);
-    ui.song_row = 2; frames(50);
-    ok = 1;
-    {
-        int32_t sp = SG_X0 + song_playx(&L) - sgv.off;
-        for (k = 0; k < NTRK; k++) ok &= sg_px(sp, SG_LY(k) + 1) == T_ACCENT;
-        ok &= sp > SG_X0 + 4 && sg_px(sp, SG_Y + SG_H) == T_ACCENT && sg_px(sp, SG_RY + 3) == T_ACCENT;
-    }
-    bad += check("SONG lanes drawn: the playhead crosses the four lanes to the ruler (ACCENT)", ok);
-    seq_stop(); frames(50);
-    ui_prefs &= ~PREF_ANIM_OFF;
-    chain_defaults(&chain_config);
-    ui.song_row = ui.song_trk = 0;
-    return bad;
-}
-
-/* SONG's pictures (project.c proj_density, ui_graph.c sg_picture): a slot's picture is that track's steps there (a
- * cell a step at LEN 16: rest 0, tie 1, note or hit 2, accent 3; at LEN 32 two steps a cell, their mean rounded up),
- * the other tracks' their own; drawn in its lane as bars that high (THEME on RAISE, INK in the cell selected), REPS
- * passes notched; a slot saved again is read again. (The panel's text in its bands: tests/ui_render.c song_bands) */
-static uint32_t sg_bar(int32_t x, int32_t k)          /* lane k's bar height at column x (THEME or INK pixels) */
-{
-    uint32_t n = 0;
-    int32_t y;
-    for (y = SG_LY(k) + SG_PAD; y < SG_LY(k) + SG_PAD + SG_PH; y++)
-        n += sg_px(x, y) == T_THEME || sg_px(x, y) == T_INK;
-    return n;
-}
-static int test_song_pictures(void)
-{
-    song_lay_t L;
-    int bad = 0, ok;
-    uint32_t i, d, want, lv[16] = {0};
-    int32_t sx, wt;
-    ui_power_on();
-    for (i = 0; i < NTRK; i++) {                     /* every track empty, 1/16, LEN 16 */
-        memset(trk[i].step, 0, sizeof trk[i].step);
-        for (d = 0; d < NSTEP; d++) trk[i].step[d].time = ST_REST;
-        trk[i].p[P_SLEN] = 16; trk[i].p[P_SDIV] = 2;
-    }
-    trk[2].step[5] = (step_t){{60}, 1, ST_NOTE, SF_ACCENT, 100, 0, 0, 0};   /* T3: an accent, its tie, a note, a hit */
-    trk[2].step[6].time = ST_TIE;
-    trk[2].step[8] = (step_t){{62}, 1, ST_NOTE, 0, 100, 0, 0, 0};
-    trk[2].step[12] = (step_t){{0}, 0, ST_NOTE, 0, 100, 1, 0, 0};
-    trk[2].step[14] = (step_t){{64}, 1, ST_NOTE, 0, 100, 0, 0, 101};      /* (CHANCE 0: silent, none) */
-    trk[0].step[0] = (step_t){{40}, 1, ST_NOTE, 0, 100, 0, 0, 0};         /* T1: step 1 only */
-    project_save(1);
-    fm1_ms += 1000u;
-    chain_config.count = 1;
-    chain_config.row[0] = (chain_row_t){{CHAIN_SILENT, CHAIN_SILENT, 1, CHAIN_SILENT}, 1};   /* T3 alone: it clocks */
-    ui.song_row = 0; ui.song_trk = 0;
-    ui_prefs |= PREF_ANIM_OFF;
-    go_page(GR_SONG); frames(100);
-    lv[5] = 3; lv[6] = 1; lv[8] = 2; lv[12] = 2;
-    for (want = 0, i = 0; i < 16u; i++) want |= lv[i] << (2u * i);
-    ok = graph_pcell[1][2] == 16u && graph_pden[1][2] == want && graph_pden[1][0] == 2u && !graph_pden[1][1] &&
-         !graph_pden[1][3];
-    bad += check("SONG pictures: a slot's picture is that track's steps (rest 0, tie 1, note / hit 2, accent 3), "
-                 "the others their own", ok);
-    song_layout(&L);
-    sx = SG_X0 + L.x[0]; wt = L.x[1] - L.x[0] - SG_GAP;
-    ok = 1;
-    for (i = 4; i < 16u; i++) {                      /* (cells 0..3 hold the letter) */
-        int32_t x = sx + (int32_t)((2u * i + 1u) * (uint32_t)wt / 32u);
-        ok &= sg_bar(x, 2) == lv[i] * SG_PH / 3u && sg_px(x, SG_LY(2) + SG_LH - 2) == T_RAISE;
-    }
-    bad += check("SONG pictures: drawn in the lane, a bar a cell as high as its level (THEME on RAISE)", ok);
-    ui.song_trk = 2; frames(100);                     /* the cell selected: INK bars on THEME */
-    ok = 1;
-    for (i = 4; i < 16u; i++) {
-        int32_t x = sx + (int32_t)((2u * i + 1u) * (uint32_t)wt / 32u), y;
-        uint32_t n = 0;
-        for (y = SG_LY(2) + SG_PAD; y < SG_LY(2) + SG_PAD + SG_PH; y++) n += sg_px(x, y) == T_INK;
-        ok &= n == lv[i] * SG_PH / 3u && sg_px(x, SG_LY(2) + SG_LH - 2) == T_THEME;
-    }
-    bad += check("SONG pictures: in the cell selected INK bars on THEME", ok);
-    chain_config.row[0].repeat = 2;                  /* x2: the pattern twice, a notch between */
-    ui.song_trk = 0; frames(100);
-    song_layout(&L);
-    sx = SG_X0 + L.x[0]; wt = L.x[1] - L.x[0] - SG_GAP;
-    ok = sg_bar(sx + wt / 2 + (int32_t)(5u * (uint32_t)wt / 32u + (uint32_t)wt / 64u), 2) == SG_PH &&
-         sg_px(sx + wt / 2, SG_LY(2) + SG_PAD + 1) == T_SURF && sg_px(sx + wt / 2, SG_LY(2) + 1) == T_RAISE;
-    bad += check("SONG pictures: REPS 2 draws the pattern twice, notched between (the block whole)", ok);
-    trk[2].p[P_SLEN] = 32;                           /* LEN 32: two steps a cell, the mean rounded up */
-    memset(trk[2].step, 0, sizeof trk[2].step);
-    for (d = 0; d < NSTEP; d++) trk[2].step[d].time = ST_REST;
-    trk[2].step[0].time = trk[2].step[1].time = ST_NOTE; trk[2].step[0].n = trk[2].step[1].n = 1;   /* 2+2: 2 */
-    trk[2].step[2].time = ST_NOTE; trk[2].step[2].n = 1;                                             /* 2+0: 1 */
-    trk[2].step[4].time = ST_NOTE; trk[2].step[4].n = 1; trk[2].step[4].flags = SF_ACCENT;         /* 3+0: 2 */
-    trk[2].step[6].time = ST_NOTE; trk[2].step[6].hit = 2; trk[2].step[6].acc = 2;                 /* 3+1: 2 */
-    trk[2].step[7].time = ST_TIE;
-    project_save(1);
-    fm1_ms += 1000u; frames(100);
-    bad += check("SONG pictures: LEN 32, two steps a cell (their mean rounded up); saved again: read again",
-                 graph_pcell[1][2] == 16u && graph_pden[1][2] == (2u | 1u << 2 | 2u << 4 | 2u << 6));
-    trk[2].p[P_SLEN] = 5;
-    project_save(1);
-    fm1_ms += 1000u; frames(100);
-    bad += check("SONG pictures: LEN 5, a cell a step", graph_pcell[1][2] == 5u && graph_pden[1][2] == (2u | 2u << 2 | 2u << 4 | 3u << 8));
-    ui_prefs &= ~PREF_ANIM_OFF;
-    chain_defaults(&chain_config);
-    ui.song_row = ui.song_trk = 0;
-    return bad;
-}
-
 /* the header's slot letter (ui_draw.c head_slot): the PROJECT slot of the selected track's pattern; "A*" edited since;
  * none at power-on and after a PHRASES pattern; a song playing: its section's slot ("-" silent); a message hides it */
 static uint32_t head_ink_cols(int32_t x0, int32_t x1)  /* header columns x0..x1 with anything not BG */
@@ -9047,8 +8774,9 @@ static int help_fits(const char *s)
     if (!ok || w > 224) printf("  help: \"%s\" %u hints, %d px of 224\n", s, n, w);
     return ok && w <= 224;
 }
-/* M-Vave-OP1, the second core (docs/DUALCORE_PLAN.md step 4): MENU > SYSTEM > 2ND CORE, OFF by default, a bit of
- * its own, its values as words; what a start does about it and how it turns itself OFF (cpu2.c) */
+/* M-Vave-OP1, the second core (docs/DUALCORE_PLAN.md step 4): MENU > SYSTEM > 2ND CORE, ON by default (a bit of its
+ * own, set = OFF; the first builds' ON bit no longer read), an ON / OFF switch like the other rows; what a start does
+ * about it and how it turns itself OFF (cpu2.c) */
 #if FELUCCA_CPU2
 #include "../firmware/src/cpu2.c"
 static int test_cpu2(void)
@@ -9058,35 +8786,67 @@ static int test_cpu2(void)
     uint8_t before[32];
     ui_power_on();
     memcpy(before, favorites.factory[15], sizeof before);
-    ok = !c1_set() && menu_get(MI_CPU2) == 0u && str_eq(MI_NAME[MI_CPU2], "2ND CORE") && MI_TAB[MI_CPU2] == MTAB_SYSTEM &&
-         MI_CPU2 < MI_VALUES && menu_n(MI_CPU2) == 2u && str_eq(menu_vname(MI_CPU2, 0), "OFF") &&
-         str_eq(menu_vname(MI_CPU2, 1), "ON (BETA)") && MI_TEXT(MI_CPU2) && !MI_TEXT(MI_HELP);
+    ok = !(before[25] & 0x03u) && c1_set() && menu_get(MI_CPU2) == 0u && str_eq(MI_NAME[MI_CPU2], "2ND CORE") &&
+         MI_TAB[MI_CPU2] == MTAB_SYSTEM && MI_CPU2 < MI_VALUES && menu_n(MI_CPU2) == 2u &&
+         str_eq(menu_vname(MI_CPU2, 0), "ON") && str_eq(menu_vname(MI_CPU2, 1), "OFF") &&
+         menu_flag(MI_CPU2)->bit == PREF_CPU2_OFF && PREF_CPU2_OFF == (0x02u << 24) && PREF_CPU2_ON == (0x01u << 24);
     ui.msg_t = 0;
     menu_put(MI_CPU2, 1);
-    ok &= c1_set() && menu_get(MI_CPU2) == 1u && favorites.factory[15][25] == (uint8_t)(before[25] | 0x01u) &&
-          msg_is("2ND CORE ON: RESTART");
+    ok &= !c1_set() && menu_get(MI_CPU2) == 1u && favorites.factory[15][25] == (uint8_t)(before[25] | 0x02u) &&
+          msg_is("2ND CORE OFF: RESTART");
     for (i = 0; i < sizeof before; i++)
         ok &= i == 25u || favorites.factory[15][i] == before[i];
-    ok &= menu_step(MI_CPU2, 1) == 1u && menu_step(MI_CPU2, -1) == 0u;
+    ok &= menu_step(MI_CPU2, 1) == 0u && menu_step(MI_CPU2, -1) == 1u;   /* (a knob right = ON, as USB SERIAL's) */
     menu_put(MI_CPU2, 0);
-    ok &= !c1_set() && favorites.factory[15][25] == before[25] && msg_is("2ND CORE OFF: RESTART");
+    ok &= c1_set() && favorites.factory[15][25] == before[25] && msg_is("2ND CORE ON: RESTART");
+    ok &= menu_step(MI_CPU2, 1) == 0u && menu_step(MI_CPU2, -1) == 1u;
     ui_prefs2 |= 0x80u;                                /* (the first builds' bit: CLOCK OUT OFF now, never the core) */
-    ok &= !c1_set() && menu_get(MI_CPU2) == 0u && menu_get(MI_CLKOUT) == 1u;
+    ok &= c1_set() && menu_get(MI_CPU2) == 0u && menu_get(MI_CLKOUT) == 1u;
     ui_prefs2 &= (uint8_t)~0x80u;
-    bad += check("MENU > SYSTEM > 2ND CORE: OFF by default, ON (BETA) a bit of its own (ui_prefs3 bit 0, [15][25]), said: from the restart", ok);
+    bad += check("MENU > SYSTEM > 2ND CORE: ON by default, OFF a bit of its own (ui_prefs3 bit 1, [15][25]), said: from the restart", ok);
+
+    {   /* the stored record (settings_persist.c): none = ON; one saved before OFF had a bit, with the old ON bit
+         * (0x01) or without = ON, the old bit kept as saved and never read; one saved with the OFF bit = OFF; the row's
+         * choice survives an export / import round trip */
+        persist_t p, q;
+        memset(&p, 0, sizeof p);
+        settings_export(&p);
+        p.favorites.factory[15][25] = 0x01u;
+        ok = settings_import(&p, sizeof p) == 1 && c1_set() && menu_get(MI_CPU2) == 0u && ui_prefs3 == 0x01u;
+        p.favorites.factory[15][25] = 0x00u;
+        ok &= settings_import(&p, sizeof p) == 1 && c1_set() && menu_get(MI_CPU2) == 0u && ui_prefs3 == 0x00u;
+        p.favorites.factory[15][25] = 0x02u;
+        ok &= settings_import(&p, sizeof p) == 1 && !c1_set() && menu_get(MI_CPU2) == 1u && ui_prefs3 == 0x02u;
+        p.favorites.factory[15][25] = 0x03u;                           /* (ON once, then OFF chosen on this firmware) */
+        ok &= settings_import(&p, sizeof p) == 1 && !c1_set() && menu_get(MI_CPU2) == 1u && ui_prefs3 == 0x03u;
+        menu_put(MI_CPU2, 0);                                          /* ON again: the old bit stays as it was */
+        ok &= c1_set() && ui_prefs3 == 0x01u;
+        memset(&q, 0, sizeof q);
+        settings_export(&q);
+        ok &= q.favorites.factory[15][25] == 0x01u;
+        menu_put(MI_CPU2, 1);
+        memset(&q, 0, sizeof q);
+        settings_export(&q);
+        ok &= q.favorites.factory[15][25] == 0x03u && settings_import(&q, sizeof q) == 1 && !c1_set() && menu_get(MI_CPU2) == 1u;
+        p.favorites.factory[15][25] = 0x00u;
+        ok &= settings_import(&p, sizeof p) == 1 && c1_set();
+        ui.msg_t = 0;
+    }
+    bad += check("2ND CORE stored: no record, an old record with or without the first builds' ON bit = ON; the OFF bit = OFF; a round trip keeps it", ok);
 
     ok = c1_boot_plan(0, 0) == C1B_NONE && c1_boot_plan(1, 0) == C1B_NONE && c1_boot_plan(0, 1) == C1B_START &&
          c1_boot_plan(1, 1) == C1B_OFF && c1_boot_plan(2, 1) == C1B_OFF;
     bad += check("second core: started only with 2ND CORE ON and never on a start that follows a failed one", ok);
 
-    menu_put(MI_CPU2, 1); ui.msg_t = 0;
+    menu_put(MI_CPU2, 0); ui.msg_t = 0;
     c1_tell(C1N_GAVE_UP);
-    ok = !c1_set() && msg_is("2ND CORE MISREAD: OFF") && favorites.factory[15][25] == before[25];
-    menu_put(MI_CPU2, 1); ui.msg_t = 0;
+    ok = !c1_set() && msg_is("2ND CORE MISREAD: OFF") && favorites.factory[15][25] == (uint8_t)(before[25] | 0x02u);
+    menu_put(MI_CPU2, 0); ui.msg_t = 0;
     c1_tell(C1N_BAD_START);
-    ok &= !c1_set() && msg_is("2ND CORE OFF: BAD START");
+    ok &= !c1_set() && msg_is("2ND CORE OFF: BAD START") && favorites.factory[15][25] == (uint8_t)(before[25] | 0x02u);
     ok &= str_len(c1_note_text(C1N_GAVE_UP)) <= 23u && str_len(c1_note_text(C1N_BAD_START)) <= 23u;
-    bad += check("second core: a misread or a failed start turns 2ND CORE OFF and says why (23 characters at most)", ok);
+    menu_put(MI_CPU2, 0); ui.msg_t = 0;
+    bad += check("second core: a misread or a failed start turns 2ND CORE OFF (the bit set, saved) and says why (23 characters at most)", ok);
     return bad;
 }
 #endif
@@ -9626,10 +9386,7 @@ int main(void)
     bad += test_menu_project_rows();
     bad += test_information();
     bad += test_chain();
-    bad += test_song_timeline();
     bad += test_song_lanes();
-    bad += test_song_lanes_drawn();
-    bad += test_song_pictures();
     bad += test_head_slot();
     bad += test_product_ux();
     bad += test_page_cycles();
@@ -9694,7 +9451,6 @@ int main(void)
     bad += test_fm4_retired();
 #endif
 
-    if (getenv("UI_SCREEN_DIR")) chain_screens(getenv("UI_SCREEN_DIR"));
     printf(bad ? "ui: %d FAILED\n" : "ui: all passed\n", bad);
     return bad ? 1 : 0;
 }

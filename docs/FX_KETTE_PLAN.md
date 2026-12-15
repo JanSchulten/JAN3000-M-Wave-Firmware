@@ -1,5 +1,14 @@
 # Effektkette neu: Plan
 
+> **Stand 2026-12-14: die Kette ist wieder getrennt.** Die Messung am Gerät (`MESSLAUF_1.md`, »Die FX-Kette Stufe für
+> Stufe«) hat gezeigt, dass in der seriellen Kette ein einzelner Chorus-Send SHIMMER, DELAY und REVERB mitlaufen lässt:
+> 27 % eines Halbpuffers statt rund 5 %. Seitdem laufen CHORUS, SHIMMER, DELAY und REVERB nebeneinander, jeder bekommt
+> nur die Sends der Spuren. FX › MIX 2 stellt ein, wie viel vom Klang der anderen drei zusätzlich in den REVERB läuft
+> (CHR, SHR, DEL; REV bleibt der Pegel des REVERB). Neue Projekte beginnen ohne Zuführung; Projekte aus der Zeit der
+> Kette laden mit offenen Zuführungen (DEL voll, CHR und SHR mit ihren alten Pegeln). Was entfällt: der Chorus läuft
+> nicht mehr durch SHIMMER und DELAY, der Shimmer nicht mehr durch das DELAY, und MIX 2 dreht CHORUS und SHIMMER nicht
+> mehr leiser (das tun die Sends). Der Rest dieses Plans beschreibt die Kette, wie sie bis dahin war.
+
 Ziel: eine klare, feste Kette ohne doppelte Effekte. Pro Spur ein Drive, danach **eine** gemeinsame serielle Kette
 Chorus → Shimmer → Delay → Reverb. Der Pumper (und alles andere) am Ende der Kette fällt weg. Grundlage: die Skizze
 vom 28.10. und das Interview dazu.

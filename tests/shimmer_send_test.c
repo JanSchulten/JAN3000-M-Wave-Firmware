@@ -11,6 +11,18 @@ static void reset_shimmer(void)
     memset(&shim_hl, 0, sizeof shim_hl);
     memset(shim_comb, 0, sizeof shim_comb); memset(shim_ap, 0, sizeof shim_ap); memset(shim_shb, 0, sizeof shim_shb);
     shim_live = shim_quiet = 0;
+    memset(hj_sin, 0, sizeof hj_sin);                   /* (M-Vave-OP1: the sends latched for the kernel, fx.c hall_job) */
+}
+/* the bus for a block as mix_block runs it (M-Vave-OP1): its kernel due while it is live (hall_due), on the sends of the
+ * block before (a block late, fx.c hall_job), its wet added into out */
+static void shim_block(int32_t *out)
+{
+    uint32_t i;
+    hj_due = shim_live ? 1u : 0u;
+    hj_done = 0;
+    shimmer_bus(CTL);
+    hj_due = 0;
+    for (i = 0; i < CTL; i++) out[i] += shim_wet[i];
 }
 static uint64_t mix_hash(int send, int spread)
 {
@@ -57,7 +69,7 @@ static void test_audio(void)
         for (b = 0; b < 2u * FS / CTL; b++) {
           for (i = 0; i < CTL; i++) in[i] = b < 300u ? (int32_t)(16000.0 * sin((b * CTL + i) * 2.0 * 3.141592653589793 * 440.0 / 44100.0)) : 0;
           memset(out, 0, sizeof out); memset(wet, 0, sizeof wet); memset(mix_l, 0, sizeof mix_l); memset(mix_r, 0, sizeof mix_r);
-          if (m) { memcpy(send_sh, in, sizeof in); shim_live = 1; shimmer_bus(wet, CTL); }
+          if (m) { memcpy(send_sh, in, sizeof in); shim_live = 1; shim_block(wet); }
           else { rev_hall(in, out, CTL); memcpy(wet, out, sizeof out); }
           for (i = 0; i < CTL; i++) { hs[m][b * CTL + i] = wet[i]; heard |= wet[i]; }
         }
@@ -90,7 +102,7 @@ static void test_audio(void)
             for (i = 0; i < CTL; i++) send_sh[i] = b < 2000u ? ((b * CTL + i) & 31u ? 131068 : -131068) : 0;
             if (b < 2000u) shim_live = 1;
             memset(wet, 0, sizeof wet); memset(mix_l, 0, sizeof mix_l); memset(mix_r, 0, sizeof mix_r);
-            shimmer_bus(wet, CTL);
+            shim_block(wet);
             for (i = 0; i < CTL; i++) { int32_t a = abs(wet[i]) + abs(mix_l[i]); if (a > peak) peak = a; }
         }
         snprintf(label, sizeof label, "SIZE / FDBK max, PITCH %d DAMP %d: bounded, then exact silence and idle", shim_p[2], shim_p[1]);
@@ -101,11 +113,9 @@ static void sh_test_chain(void)
 {
     uint32_t i; int ok = 1;
     ui_power_on();
-    for (i = 0; i < CTL; i++) { send_d[i] = 100; cho_wet[i] = 1000; shim_wet[i] = 200 + (int32_t)i; }
-    chain_delay_in(CTL);
-    for (i = 0; i < CTL; i++) ok &= send_d[i] == 1300 + (int32_t)i;
-    ck("CHORUS and SHIMMER output feed DELAY before the delay renders", ok);
+    for (i = 0; i < CTL; i++) { cho_wet[i] = 1000; shim_wet[i] = 200 + (int32_t)i; }   /* (MIX 2's feeds full: ui_power_on) */
     for (i = 0; i < CTL; i++) { send_r[i] = 10; wet[i] = 2300; }
+    cho_on = shim_live = 1;
     { const int32_t *r = chain_reverb(send_r, wet, CTL);
       for (i = 0; i < CTL; i++) ok &= r[i] == 2510 + (int32_t)i; }
     ck("REVERB receives its own send, the SHIMMER's and what came before (CHORUS, DELAY: fx_buses' wet)", ok);
@@ -113,7 +123,7 @@ static void sh_test_chain(void)
     { int d = 0, r = 0;
       for (i = 0; i < DLY_LEN; i++) d |= dly_buf[i];
       for (i = 0; i < sizeof rev_comb / sizeof rev_comb[0]; i++) r |= rev_comb[i];
-      ck("SHIM alone reaches both downstream delay and reverb buffers through mix_block", d && r); }
+      ck("SHIM alone, MIX 2's feeds full: the REVERB's buffer through mix_block, not the DELAY's (the buses side by side)", !d && r); }
     { hall_t h; int16_t pitch[SH_LEN]; int n, p; double low = 0, high = 0;
       for (p = 0; p < 2; p++) {
         memset(&h, 0, sizeof h); memset(pitch, 0, sizeof pitch); shim_p[2] = 7; shim_p[3] = p ? 127 : 32;
@@ -183,7 +193,8 @@ static void test_stored(void)
     up_params(&u, v, defs); ck("user preset keeps the SHIM send", v[P_SHIM] == 20);
     /* Recreate the previous FUN10 layout: 111 parameters, no SHIM field (nor the J-6's STYLE VAR SNAP after it, M-Vave-OP1);
      * engine ids and their motion are old. */
-    for (i = 0; i < NTRK; i++) motion_clear(&trk[i]); motion_set_event(&trk[0], 1, P_E0, param_desc_of(trk[0].eng_req, P_E0)->def); project_capture(&a); proj_pack(&st, &a);
+    for (i = 0; i < NTRK; i++) motion_clear(&trk[i]);
+    motion_set_event(&trk[0], 1, P_E0, param_desc_of(trk[0].eng_req, P_E0)->def); project_capture(&a); proj_pack(&st, &a);
     for (i = 0; i < NTRK; i++) {
         pos = 68 + i * span; dst = 68 + i * (span - 4);
         memmove(st.raw + dst, st.raw + pos, P_SHIM);
@@ -196,7 +207,8 @@ static void test_stored(void)
     ck("old 111-parameter project: SHIM zero, engine values and automation retain their meaning",
        proj_import(&q, &st, sizeof st) && !q.t[0].p[P_SHIM] && !q.t[0].p[P_ASTYLE] && q.t[0].p[P_AVAR] == 1 && !q.t[0].p[P_J6SNAP] &&
        q.t[0].p[P_E0] == a.t[0].p[P_E0] && MOTION_ID(&q.motion.event[0]) == P_E0);
-    for (i = 0; i < NTRK; i++) motion_clear(&trk[i]); motion_set_event(&trk[0], 1, P_E0, param_desc_of(trk[0].eng_req, P_E0)->def); motion_set_lock(&trk[1], 2, P_SHIM, 37);
+    for (i = 0; i < NTRK; i++) motion_clear(&trk[i]);
+    motion_set_event(&trk[0], 1, P_E0, param_desc_of(trk[0].eng_req, P_E0)->def); motion_set_lock(&trk[1], 2, P_SHIM, 37);
     scn_view_trk(&view); n = scn_encode(&view, bytes, sizeof bytes);
     ck("scene codec keeps original engine wire ids and new SHIM locks", scn_param_put(P_E0) == 103 && scn_param_get(103) == P_E0 &&
        scn_param_put(P_SHIM | MOTION_LOCK) == (111 | MOTION_LOCK) && motion.count == 2 && scn_decode(bytes, n, &pat, view.tm) && !memcmp(&pat.motion, &motion, sizeof motion));
