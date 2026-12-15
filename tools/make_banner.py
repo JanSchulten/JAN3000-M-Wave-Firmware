@@ -50,7 +50,7 @@ cf = font(17, 680)
 cx, cy = lx, ty + 160
 for i, c in enumerate(chips):
     tw = d.textlength(c, font=cf)
-    if cx + tw + 28 > 610:
+    if cx + tw + 28 > 572:      # (the screens begin at 582)
         cx, cy = lx, cy + 40
     col = RED if i == 0 else TEAL
     d.rounded_rectangle([cx, cy, cx + tw + 24, cy + 30], radius=15, outline=col, width=2)

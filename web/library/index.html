@@ -7,7 +7,9 @@
      whole library as one ZIP (which this page takes back in, on this device or another). It is the site's front
      page (tools/make_vercel_site.sh puts it at site/): the user guide and the installer ZIP of the GitHub release
      are linked from it (the installer's address names the release: docs/BACKLOG.md, release steps). lib.js does the work,
-     worker.js runs the firmware; this page is the list and the player. English first, German by the switch (the user guide's: the same site keeps the choice); the look is the guide's too
+     worker.js runs the firmware, device.js talks to an FM-1 over USB-MIDI (Web MIDI: its files read into the library, a
+     project sent back into a slot, a slot emptied; where the browser has none, the drive and the file picker). This page
+     is three views for a phone first: the projects and the player, the FM-1, the firmware's links. English first, German by the switch (the user guide's: the same site keeps the choice); the look is the guide's too
      (web/manual). -->
 <html lang="en">
 <head>
@@ -27,16 +29,19 @@ try { var a = localStorage.getItem("mvop1-manual-accent"); if (/^(ice|violet|ros
 try { if (localStorage.getItem("mvop1-manual-lang") === "de") document.documentElement.lang = "de"; } catch (e) { /* storage off: English */ }
 </script>
 <style>
-/* The user guide's look (web/manual/manual.html): its paper and ink, its three faces (Doto for the display line,
-   Instrument Sans to read, Martian Mono for labels and numbers), ink rules above the parts, the firmware's accent
-   (AMBER, or the one picked in the guide: the same site keeps it). */
+/* The user guide's paper, ink and three faces (web/manual/manual.html: Doto for the display line, Instrument Sans to
+   read, Martian Mono for labels and numbers) and the firmware's accent (AMBER, or the one picked in the guide), laid out
+   for a phone first: one column, a bar of three views at the thumb (Projects, FM-1, Info), the player above it, every
+   control 46 px or taller; from 760 px on the views' bar moves up under the title. */
 :root {
   --paper: #eceee9; --sheet: #f7f8f4; --ink: #1a1d1b; --mute: #5b615c; --rule: #d1d5ce; --rule-2: #b4b9b1;
-  --faint: #e2e5df; --warn: #a8321f;
+  --faint: #e2e5df; --warn: #a8321f; --good: #1c7342;
   --acc: #f2a33a; --acc-l: #8f5400; --acc-d: #f6bb64; --acc-ink: var(--acc-l); --on-acc: #18130a;
   --f-dot: "Doto", ui-monospace, "SFMono-Regular", Menlo, monospace;
   --f-body: "Instrument Sans", "Helvetica Neue", Arial, sans-serif;
   --f-mono: "Martian Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --tabs: 62px; --sal: max(16px, env(safe-area-inset-left, 0px)); --sar: max(16px, env(safe-area-inset-right, 0px));
+  --sab: env(safe-area-inset-bottom, 0px);
   color-scheme: light;
 }
 :root[data-accent="ice"] { --acc: #6cc3e8; --acc-l: #1b6789; --acc-d: #8ed4f2; }
@@ -45,29 +50,32 @@ try { if (localStorage.getItem("mvop1-manual-lang") === "de") document.documentE
 :root[data-accent="green"] { --acc: #5fd08a; --acc-l: #1c7342; --acc-d: #80dea4; }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) { --paper: #131514; --sheet: #1b1e1c; --ink: #e5e8e2; --mute: #9ba19a; --rule: #2f3431;
-                                    --rule-2: #4a504c; --faint: #222624; --warn: #ff8a73; --acc-ink: var(--acc-d);
+                                    --rule-2: #4a504c; --faint: #222624; --warn: #ff8a73; --good: #80dea4; --acc-ink: var(--acc-d);
                                     color-scheme: dark; }
 }
 :root[data-theme="dark"] { --paper: #131514; --sheet: #1b1e1c; --ink: #e5e8e2; --mute: #9ba19a; --rule: #2f3431;
-                           --rule-2: #4a504c; --faint: #222624; --warn: #ff8a73; --acc-ink: var(--acc-d); color-scheme: dark; }
+                           --rule-2: #4a504c; --faint: #222624; --warn: #ff8a73; --good: #80dea4; --acc-ink: var(--acc-d); color-scheme: dark; }
 * { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
 html, body { margin: 0; background: var(--paper); color: var(--ink); }
-body { font: 16.5px/1.6 var(--f-body); -webkit-font-smoothing: antialiased; }
+body { font: 16.5px/1.6 var(--f-body); -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent; }
 a { color: inherit; text-decoration-color: var(--acc); text-decoration-thickness: 2px; text-underline-offset: 3px; }
 a:hover { color: var(--acc-ink); }
 p { margin: 0; }
-main { max-width: 720px; margin: 0 auto; padding: calc(env(safe-area-inset-top, 0px) + 40px) max(16px, env(safe-area-inset-right, 0px)) 56px max(16px, env(safe-area-inset-left, 0px)); }
-body.has-player main { padding-bottom: calc(210px + env(safe-area-inset-bottom, 0px)); }
-.eyebrow { font: 500 11.5px/1.5 var(--f-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--mute); }
-.eyebrow a { text-decoration: none; }
-h1 { font: 800 clamp(46px, 13vw, 84px)/0.9 var(--f-dot); letter-spacing: -0.005em; margin: 14px 0 16px; overflow-wrap: anywhere; }
-.lede { font-size: 18.5px; line-height: 1.5; max-width: 56ch; }
-section { margin-top: 44px; padding-top: 18px; border-top: 1.5px solid var(--ink); }
-h2 { font: 600 13px/1.2 var(--f-mono); letter-spacing: 0.05em; text-transform: uppercase; margin: 0 0 16px;
+main { max-width: 720px; margin: 0 auto; padding: calc(env(safe-area-inset-top, 0px) + 14px) var(--sar) calc(var(--tabs) + var(--sab) + 28px) var(--sal); }
+body.has-player main { padding-bottom: calc(var(--tabs) + var(--sab) + 220px); }
+.eyebrow { font: 500 11px/1.5 var(--f-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--mute); }
+h1 { font: 800 clamp(40px, 12vw, 76px)/0.9 var(--f-dot); letter-spacing: -0.005em; margin: 18px 0 12px; overflow-wrap: anywhere; }
+.lede { font-size: 17px; line-height: 1.5; max-width: 56ch; color: var(--mute); }
+section { margin-top: 30px; padding-top: 16px; border-top: 1.5px solid var(--ink); }
+.view > section:first-of-type { margin-top: 22px; }
+body.has-recs #view-projects > .lede { display: none; }
+body.has-recs #view-projects > section:first-of-type { margin-top: 6px; }
+h2 { font: 600 13px/1.2 var(--f-mono); letter-spacing: 0.05em; text-transform: uppercase; margin: 0 0 14px;
      display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
 h2 small { font: 500 11px/1.2 var(--f-mono); letter-spacing: 0.06em; color: var(--mute); font-variant-numeric: tabular-nums; }
 button, .btn { appearance: none; border: 1px solid transparent; border-radius: 10px; padding: 11px 16px; font: 600 16px/1.2 var(--f-body);
-               background: var(--acc); color: var(--on-acc); cursor: pointer; text-decoration: none;
+               background: var(--acc); color: var(--on-acc); cursor: pointer; text-decoration: none; touch-action: manipulation;
                display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; }
 button.ghost, .btn.ghost { background: var(--paper); color: var(--ink); border-color: var(--rule-2); }
 button.danger { background: var(--paper); color: var(--warn); border-color: color-mix(in oklab, var(--warn) 45%, var(--rule-2)); }
@@ -76,7 +84,8 @@ button:disabled { opacity: 0.45; cursor: default; }
 .wide { width: 100%; }
 input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 .actions { display: grid; gap: 10px; grid-template-columns: 1fr; margin-top: 14px; }
-@media (min-width: 480px) { .actions { grid-template-columns: 1fr 1fr; } }
+@media (min-width: 420px) { .actions { grid-template-columns: 1fr 1fr; } }
+.actions .send { grid-column: 1 / -1; }
 .status { color: var(--mute); font-size: 14.5px; line-height: 1.5; min-height: 22px; margin: 12px 0 0; overflow-wrap: anywhere; white-space: pre-line; max-width: 68ch; }
 .status.err { color: var(--warn); }
 body.drag section#add { border-top-color: var(--acc); }
@@ -85,7 +94,7 @@ body.drag section#add { border-top-color: var(--acc); }
 article { background: var(--sheet); border: 1px solid var(--rule); border-radius: 12px; padding: 14px 15px 12px; }
 article.on { border-color: var(--acc-ink); }
 .head { display: flex; align-items: center; gap: 14px; }
-.play, .pp { flex: none; width: 46px; height: 46px; min-height: 0; padding: 0; border-radius: 50%; background: var(--ink); color: var(--paper); }
+.play, .pp { flex: none; width: 48px; height: 48px; min-height: 0; padding: 0; border-radius: 50%; background: var(--ink); color: var(--paper); }
 article.on .play, .pp { background: var(--acc); color: var(--on-acc); }
 .play svg, .pp svg { width: 16px; height: 16px; fill: currentColor; }
 .what { flex: 1; min-width: 0; }
@@ -95,59 +104,59 @@ article.on .play, .pp { background: var(--acc); color: var(--on-acc); }
 .note { font-size: 15px; line-height: 1.5; margin-top: 6px; overflow-wrap: anywhere; white-space: pre-line; }
 details { margin-top: 12px; border-top: 1px solid var(--rule); }
 summary { cursor: pointer; font: 500 11px/1.2 var(--f-mono); letter-spacing: 0.07em; text-transform: uppercase; color: var(--mute);
-          padding: 12px 0 4px; list-style: none; }
+          padding: 16px 0 8px; list-style: none; }
 summary::-webkit-details-marker { display: none; }
 summary::after { content: " +"; color: var(--acc-ink); }
 details[open] summary::after { content: " −"; }
 .field { display: block; margin-top: 12px; }
 .field > span { display: block; font: 500 10.5px/1 var(--f-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--mute); margin-bottom: 6px; }
-input[type=text], input[type=number], textarea, select { width: 100%; padding: 9px 11px; font: 16px/1.3 var(--f-body); border-radius: 8px;
-  border: 1px solid var(--rule); background: var(--paper); color: var(--ink); }
+input[type=text], input[type=number], textarea, select { width: 100%; padding: 11px 11px; font: 16px/1.3 var(--f-body); border-radius: 8px;
+  border: 1px solid var(--rule); background: var(--paper); color: var(--ink); min-height: 46px; }
 textarea { resize: vertical; min-height: 68px; line-height: 1.5; }
 .mixer { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 6px; background: var(--paper);
          border: 1px solid var(--rule); border-radius: 10px; padding: 14px 6px 12px; }
 .fader { display: grid; justify-items: center; gap: 8px; }
 .fader b { font: 600 11px/1 var(--f-mono); letter-spacing: 0.06em; }
-.fader input[type=range] { writing-mode: vertical-lr; direction: rtl; width: 32px; height: 150px; margin: 0; padding: 0; border: 0;
+.fader input[type=range] { writing-mode: vertical-lr; direction: rtl; width: 44px; height: 150px; min-height: 0; margin: 0; padding: 0; border: 0;
                            background: transparent; accent-color: var(--acc-ink); touch-action: none; cursor: pointer; }
 .fader output { font: 500 10.5px/1 var(--f-mono); letter-spacing: 0.02em; color: var(--mute); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .fader.own output { color: var(--acc-ink); }
-button.small { min-height: 0; padding: 9px 12px; font: 600 11px/1.2 var(--f-mono); letter-spacing: 0.05em; text-transform: uppercase; margin-top: 10px; }
+button.small { min-height: 40px; padding: 9px 12px; font: 600 11px/1.2 var(--f-mono); letter-spacing: 0.05em; text-transform: uppercase; margin-top: 10px; }
 .orows { display: grid; gap: 6px; margin-top: 6px; }
-.orow { display: grid; grid-template-columns: 20px minmax(0, 1fr) 60px 34px 34px 34px; gap: 5px; align-items: center; }
+.orow { display: grid; grid-template-columns: 20px minmax(0, 1fr) 62px 40px 40px 40px; gap: 5px; align-items: center; }
 .orow .n { font: 500 11px/1 var(--f-mono); color: var(--mute); font-variant-numeric: tabular-nums; }
-.orow select { padding: 8px 4px 8px 8px; font-size: 15px; }
-.orow button { min-height: 0; height: 40px; padding: 0; font: 600 15px/1 var(--f-mono); }
+.orow select { padding: 8px 4px 8px 8px; font-size: 15px; min-height: 44px; }
+.orow button { min-height: 0; height: 44px; padding: 0; font: 600 15px/1 var(--f-mono); }
 .ohint { color: var(--mute); font-size: 14.5px; line-height: 1.5; margin-top: 2px; }
 .obtns { display: flex; gap: 8px; flex-wrap: wrap; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
 .chip { font: 500 11px/1 var(--f-mono); letter-spacing: 0.03em; background: var(--faint); border-radius: 4px; padding: 5px 7px;
         font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.hint { background: var(--faint); border-radius: 10px; padding: 14px 18px 15px; font-size: 15.5px; margin-top: 14px; max-width: 68ch; }
+.hint { background: var(--faint); border-radius: 10px; padding: 14px 16px 15px; font-size: 15.5px; margin-top: 14px; max-width: 68ch; }
 .hint .tag { display: block; margin-bottom: 5px; font: 600 10.5px/1.2 var(--f-mono); letter-spacing: 0.09em; text-transform: uppercase; color: var(--acc-ink); }
-#player { position: fixed; left: 0; right: 0; bottom: 0; background: var(--sheet); border-top: 1.5px solid var(--ink);
-          padding: 12px max(16px, env(safe-area-inset-right, 0px)) calc(12px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); z-index: 20; }
+ol.steps { margin: 14px 0 0; padding: 0 0 0 1.3em; max-width: 62ch; }
+ol.steps li { margin: 6px 0; padding-left: 4px; }
+ol.steps li::marker { font: 600 12px/1 var(--f-mono); color: var(--acc-ink); }
+/* the player: above the views' bar */
+#player { position: fixed; left: 0; right: 0; bottom: calc(var(--tabs) + var(--sab)); background: var(--sheet); border-top: 1.5px solid var(--ink);
+          padding: 12px var(--sar) 12px var(--sal); z-index: 20; }
 #player > div { max-width: 720px; margin: 0 auto; }
 .prow { display: flex; align-items: center; gap: 14px; }
 .ptitle { flex: 1; min-width: 0; }
 .ptitle b { display: block; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ptitle small { display: block; font: 500 11px/1.5 var(--f-mono); letter-spacing: 0.04em; color: var(--mute); font-variant-numeric: tabular-nums;
                 white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#pclose { min-height: 0; width: 40px; height: 40px; padding: 0; font: 500 14px/1 var(--f-mono); }
+#pclose { min-height: 0; width: 44px; height: 44px; padding: 0; font: 500 14px/1 var(--f-mono); }
 canvas { display: block; width: 100%; height: 56px; margin: 10px 0; cursor: pointer; touch-action: none; }
 .pmode { display: flex; gap: 10px; align-items: center; }
 .pmode select { flex: 1; min-width: 0; }
 .pmode label { font: 500 10.5px/1 var(--f-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--mute);
                display: flex; align-items: center; gap: 8px; }
 .pmode input { width: 76px; }
-footer { margin-top: 56px; padding-top: 16px; border-top: 1px solid var(--rule); font: 500 10.5px/1.7 var(--f-mono);
+footer { margin-top: 40px; padding-top: 16px; border-top: 1px solid var(--rule); font: 500 10.5px/1.7 var(--f-mono);
          letter-spacing: 0.03em; color: var(--mute); max-width: 80ch; }
-.top { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: flex-end; }
-.top .eyebrow { flex: 1 1 100%; min-width: 0; order: 2; margin-top: 14px; }
-@media (min-width: 560px) { .top .eyebrow { flex: 1; order: 0; margin-top: 0; } }
-a.guide { font: 600 11px/1 var(--f-mono); letter-spacing: 0.06em; text-transform: uppercase; text-decoration: none; flex: none;
-          border: 1px solid var(--rule-2); border-radius: 8px; padding: 9px 11px; color: var(--ink); }
-a.guide::after { content: " →"; color: var(--acc-ink); }
+.top { display: flex; align-items: center; gap: 10px; }
+.top .eyebrow { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 a.card { display: block; background: var(--sheet); border: 1px solid var(--rule); border-radius: 12px; padding: 14px 15px 16px;
          margin: 0 0 12px; text-decoration: none; }
 a.card:hover { color: inherit; border-color: var(--acc-ink); }
@@ -157,75 +166,212 @@ a.card > span { color: var(--mute); font-size: 15px; line-height: 1.5; margin-to
 a.card > span[data-l] { display: block; }
 .lang-sw { display: inline-flex; border: 1px solid var(--rule-2); border-radius: 8px; overflow: hidden; flex: none; }
 .lang-sw button { font: 600 11px/1 var(--f-mono); letter-spacing: 0.06em; color: var(--mute); background: transparent;
-                  border: 0; border-radius: 0; padding: 9px 11px; min-height: 0; cursor: pointer; }
+                  border: 0; border-radius: 0; padding: 0 12px; min-height: 40px; cursor: pointer; }
 .lang-sw button + button { border-left: 1px solid var(--rule-2); }
 .lang-sw button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+/* the device's state, in the top line: a dot and a word, a tap goes to the FM-1 view */
+#devpill { flex: none; min-height: 40px; padding: 0 12px; border-radius: 8px; background: transparent; color: var(--mute);
+           border: 1px solid var(--rule-2); font: 600 11px/1 var(--f-mono); letter-spacing: 0.06em; text-transform: uppercase; gap: 7px; }
+#devpill i { width: 8px; height: 8px; border-radius: 50%; background: var(--rule-2); }
+#devpill.on { color: var(--ink); }
+#devpill.on i { background: var(--good); }
+/* the three views' bar: at the thumb on a phone */
+nav.tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; background: var(--paper); border-top: 1px solid var(--rule-2);
+           padding: 0 var(--sar) var(--sab) var(--sal); }
+nav.tabs > div { max-width: 720px; margin: 0 auto; display: grid; grid-template-columns: repeat(3, 1fr); height: var(--tabs); }
+nav.tabs button { background: transparent; color: var(--mute); border: 0; border-radius: 0; min-height: 0; padding: 0; flex-direction: column; gap: 5px;
+                  font: 600 10.5px/1 var(--f-mono); letter-spacing: 0.07em; text-transform: uppercase; position: relative; }
+nav.tabs button svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+nav.tabs button[aria-selected="true"] { color: var(--ink); }
+nav.tabs button[aria-selected="true"]::before { content: ""; position: absolute; top: -1px; left: 22%; right: 22%; height: 3px; background: var(--acc); }
+@media (min-width: 760px) {
+  :root { --tabs: 0px; }
+  nav.tabs { position: static; border-top: 0; padding: 0; margin: 14px auto 0; width: 100%; max-width: 720px; background: transparent; }
+  nav.tabs > div { height: 46px; border: 1px solid var(--rule-2); border-radius: 10px; overflow: hidden; margin: 0 var(--sar) 0 var(--sal); }
+  nav.tabs button { flex-direction: row; gap: 8px; font-size: 11.5px; }
+  nav.tabs button svg { width: 18px; height: 18px; }
+  nav.tabs button + button { border-left: 1px solid var(--rule-2); }
+  nav.tabs button[aria-selected="true"] { background: var(--ink); color: var(--paper); }
+  nav.tabs button[aria-selected="true"]::before { display: none; }
+  body { display: flex; flex-direction: column; }
+  header.app { order: 0; } nav.tabs { order: 1; } main { order: 2; width: 100%; padding-top: 0; }
+  main { padding-bottom: 56px; }
+  body.has-player main { padding-bottom: 230px; }
+}
+header.app { max-width: 720px; margin: 0 auto; width: 100%; padding: calc(env(safe-area-inset-top, 0px) + 14px) var(--sar) 0 var(--sal); }
+@media (max-width: 759px) { main { padding-top: 0; } }
+/* the FM-1's view: its files as rows */
+.slots { display: grid; gap: 10px; }
+.slot { background: var(--sheet); border: 1px solid var(--rule); border-radius: 12px; padding: 12px 14px; display: grid;
+        grid-template-columns: 46px minmax(0, 1fr); column-gap: 12px; align-items: center; }
+.slot .letter { font: 800 38px/1 var(--f-dot); text-align: center; }
+.slot.none .letter { color: var(--rule-2); }
+.slot .sname { font: 600 18px/1.25 var(--f-body); letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.slot.none .sname { color: var(--mute); font-weight: 500; }
+.slot .sbtns { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+.slot .sbtns button { padding: 10px 8px; font-size: 15px; }
+progress { appearance: none; -webkit-appearance: none; width: 100%; height: 6px; border: 0; border-radius: 3px; background: var(--rule); margin-top: 14px; display: block; overflow: hidden; }
+progress::-webkit-progress-bar { background: var(--rule); }
+progress::-webkit-progress-value { background: var(--acc); }
+progress::-moz-progress-bar { background: var(--acc); }
+/* a choice (a slot, a project): a sheet from the bottom on a phone */
+dialog { border: 0; padding: 0; background: var(--sheet); color: var(--ink); width: 100%; max-width: 520px; margin: auto auto 0; border-radius: 16px 16px 0 0;
+         border-top: 1.5px solid var(--ink); max-height: 86dvh; }
+dialog::backdrop { background: rgb(0 0 0 / 0.45); }
+dialog form { padding: 18px var(--sar) calc(16px + var(--sab)) var(--sal); display: grid; gap: 10px; }
+dialog h3 { font: 600 13px/1.3 var(--f-mono); letter-spacing: 0.05em; text-transform: uppercase; margin: 0 0 2px; }
+dialog p { color: var(--mute); font-size: 15px; line-height: 1.5; }
+dialog .opts { display: grid; gap: 8px; overflow: auto; max-height: 52dvh; margin: 4px 0; }
+dialog .opt { justify-content: flex-start; text-align: left; background: var(--paper); color: var(--ink); border-color: var(--rule-2); min-height: 56px; gap: 12px; }
+dialog .opt b { font: 800 26px/1 var(--f-dot); width: 30px; flex: none; text-align: center; }
+dialog .opt span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+dialog .opt small { display: block; font: 500 10.5px/1.5 var(--f-mono); letter-spacing: 0.04em; text-transform: uppercase; color: var(--mute); }
+@media (min-width: 760px) { dialog { margin: auto; border-radius: 16px; border: 1.5px solid var(--ink); } }
 :root[lang="en"] [data-l="de"], :root[lang="de"] [data-l="en"] { display: none !important; }
 [hidden] { display: none !important; }
 </style>
+
 </head>
 <body>
-<main>
+<header class="app">
   <div class="top">
-    <p class="eyebrow">JAN3000 @JAN@ · M-VAVE FM-1</p>
-    <a class="guide" href="manual/"><span data-l="en">User guide</span><span data-l="de">Anleitung</span></a>
+    <p class="eyebrow">JAN3000 @JAN@</p>
+    <button type="button" id="devpill"><i></i><span id="devpilltext"></span></button>
     <div class="lang-sw" role="group" aria-label="Language / Sprache">
       <button type="button" data-lang="en" aria-pressed="true">EN</button><button type="button" data-lang="de" aria-pressed="false">DE</button>
     </div>
   </div>
   <h1><span data-l="en">Library</span><span data-l="de">Bibliothek</span></h1>
-  <p class="lede" data-l="en">Keep, play and render the projects of your FM-1 as WAV. Everything stays on this device: no
-    account, no upload.</p>
-  <p class="lede" data-l="de">Projekte vom FM-1 sichern, anhören und als WAV rendern. Alles bleibt auf diesem Gerät: kein
-    Konto, kein Upload.</p>
+</header>
 
-  <section id="add">
-    <h2><span data-l="en">Add</span><span data-l="de">Hinzufügen</span></h2>
-    <label class="btn wide" for="file" id="pick" tabindex="0" role="button"><span data-l="en">Choose .FM1 files</span><span data-l="de">.FM1-Dateien wählen</span></label>
-    <input id="file" type="file" multiple accept=".fm1,.FM1,.zip,application/zip,application/octet-stream" tabindex="-1">
-    <p class="status" id="status" role="status"></p>
-  </section>
+<nav class="tabs" aria-label="Views / Ansichten">
+  <div role="tablist">
+    <button type="button" role="tab" id="tab-projects" data-view="projects" aria-controls="view-projects" aria-selected="true">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+      <span><span data-l="en">Projects</span><span data-l="de">Projekte</span></span></button>
+    <button type="button" role="tab" id="tab-device" data-view="device" aria-controls="view-device" aria-selected="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 14h2M11 14h2M15 14h2M7 10h6"/></svg>
+      <span>FM-1</span></button>
+    <button type="button" role="tab" id="tab-info" data-view="info" aria-controls="view-info" aria-selected="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.6v.4"/></svg>
+      <span>Info</span></button>
+  </div>
+</nav>
 
-  <section>
-    <h2><span><span data-l="en">Projects</span><span data-l="de">Projekte</span></span> <small id="count"></small></h2>
-    <div id="list"></div>
-  </section>
+<main>
+  <div class="view" id="view-projects" role="tabpanel" aria-labelledby="tab-projects">
+    <p class="lede" data-l="en">Keep, play and render the projects of your FM-1, and send them back to it. Everything
+      stays on this device: no account, no upload.</p>
+    <p class="lede" data-l="de">Projekte vom FM-1 sichern, anhören, als WAV rendern und zurück aufs Gerät laden. Alles
+      bleibt auf diesem Gerät: kein Konto, kein Upload.</p>
 
-  <section id="backup" hidden>
-    <h2><span data-l="en">Backup</span><span data-l="de">Sicherung</span></h2>
-    <button class="ghost wide" id="zipall"><span data-l="en">Save all projects as a ZIP</span><span data-l="de">Alle Projekte als ZIP sichern</span></button>
-    <p class="hint" data-l="en"><span class="tag">Important</span>The library lives in this browser's storage. That can be
-      lost (browser data cleared, the page not opened for a long time): keep the ZIP file or the .FM1 files as well.
-      The ZIP file can be added again above, on any device.</p>
-    <p class="hint" data-l="de"><span class="tag">Wichtig</span>Die Bibliothek liegt im Speicher dieses Browsers. Der kann
-      verloren gehen (Browserdaten gelöscht, Seite lange nicht geöffnet): bewahre die ZIP-Datei oder die .FM1-Dateien
-      zusätzlich auf. Die ZIP-Datei lässt sich auf jedem Gerät oben wieder hinzufügen.</p>
-  </section>
+    <section>
+      <h2><span><span data-l="en">Projects</span><span data-l="de">Projekte</span></span> <small id="count"></small></h2>
+      <div id="list"></div>
+    </section>
 
-  <section id="fw">
-    <h2>Firmware</h2>
-    <a class="card" href="manual/"><b><span data-l="en">User guide</span><span data-l="de">Anleitung</span></b>
-      <span data-l="en">Every function, the installation and the way back to the factory firmware, in English and German.</span>
-      <span data-l="de">Alle Funktionen, Installation und der Weg zurück zur Werks-Firmware, auf Deutsch und Englisch.</span></a>
-    <a class="card" href="https://github.com/JanSchulten/JAN3000-M-Wave-Firmware/releases/download/v0.2-alpha/JAN3000-v0.2-alpha-Installer.zip"><b><span data-l="en">Installer ZIP</span><span data-l="de">Installer-ZIP</span></b>
-      <span data-l="en">Unpack, start START-Mac.command or START-Windows.bat, install in Chrome or Edge. All versions: Releases (below).</span>
-      <span data-l="de">Entpacken, START-Mac.command oder START-Windows.bat starten, in Chrome oder Edge installieren. Alle Versionen: Releases (unten).</span></a>
-    <p class="hint" data-l="en"><span class="tag">Alpha</span>The first public test version. Install at your own risk; read
-      “Getting started” in the guide first.</p>
-    <p class="hint" data-l="de"><span class="tag">Alpha</span>Die erste öffentliche Testversion. Installation auf eigenes
-      Risiko; lies vorher in der Anleitung „Getting started“.</p>
-  </section>
+    <section id="add">
+      <h2><span data-l="en">Add</span><span data-l="de">Hinzufügen</span></h2>
+      <div class="actions">
+        <button class="wide" id="fromdev" hidden><span data-l="en">Get from the FM-1</span><span data-l="de">Vom FM-1 holen</span></button>
+        <label class="btn ghost wide" for="file" id="pick" tabindex="0" role="button"><span data-l="en">Choose .FM1 files</span><span data-l="de">.FM1-Dateien wählen</span></label>
+      </div>
+      <input id="file" type="file" multiple accept=".fm1,.FM1,.zip,application/zip,application/octet-stream" tabindex="-1">
+      <p class="status" id="status" role="status"></p>
+    </section>
 
-  <footer>
-    JAN3000 @JAN@, based on <a href="https://github.com/hugelton/Felucca">Felucca</a> @VERSION@ by Leo Kuroshita
-    (Hügelton Instruments), GPL-3.0-only. <a href="https://github.com/JanSchulten/JAN3000-M-Wave-Firmware/releases">Releases</a>.
-    <span data-l="en">Source: <a href="https://github.com/JanSchulten/JAN3000-M-Wave-Firmware">github.com/JanSchulten/JAN3000-M-Wave-Firmware</a>.
-      What you hear is computed by the FM-1's firmware here in the browser: the mix as the device sends it over USB
-      audio (44.1 kHz). Chance falls the same way on every render.</span>
-    <span data-l="de">Quelltext: <a href="https://github.com/JanSchulten/JAN3000-M-Wave-Firmware">github.com/JanSchulten/JAN3000-M-Wave-Firmware</a>.
-      Was du hörst, rechnet die Firmware des FM-1 hier im Browser: der Mix, wie ihn das Gerät über USB-Audio ausgibt
-      (44,1 kHz). Zufall fällt bei jedem Rendern gleich.</span>
-  </footer>
+    <section id="backup" hidden>
+      <h2><span data-l="en">Backup</span><span data-l="de">Sicherung</span></h2>
+      <button class="ghost wide" id="zipall"><span data-l="en">Save all projects as a ZIP</span><span data-l="de">Alle Projekte als ZIP sichern</span></button>
+      <p class="hint" data-l="en"><span class="tag">Important</span>The library lives in this browser's storage. That can be
+        lost (browser data cleared, the page not opened for a long time): keep the ZIP file or the .FM1 files as well.
+        The ZIP file can be added again above, on any device.</p>
+      <p class="hint" data-l="de"><span class="tag">Wichtig</span>Die Bibliothek liegt im Speicher dieses Browsers. Der kann
+        verloren gehen (Browserdaten gelöscht, Seite lange nicht geöffnet): bewahre die ZIP-Datei oder die .FM1-Dateien
+        zusätzlich auf. Die ZIP-Datei lässt sich auf jedem Gerät oben wieder hinzufügen.</p>
+    </section>
+  </div>
+
+  <div class="view" id="view-device" role="tabpanel" aria-labelledby="tab-device" hidden>
+    <p class="lede" data-l="en">The projects on your FM-1: copy them into the library, put a project of the library
+      into a slot, empty a slot.</p>
+    <p class="lede" data-l="de">Die Projekte auf deinem FM-1: in die Bibliothek holen, ein Projekt aus der Bibliothek
+      auf einen Platz laden, einen Platz leeren.</p>
+
+    <section id="dev-midi">
+      <h2><span><span data-l="en">Over USB</span><span data-l="de">Über USB</span></span> <small id="devfw"></small></h2>
+      <div id="dev-off">
+        <button class="wide" id="devconnect"><span data-l="en">Connect the FM-1</span><span data-l="de">FM-1 verbinden</span></button>
+        <ol class="steps" data-l="en"><li>Plug the FM-1 into this device with a USB cable (a data cable; on a phone USB-C to USB-C).</li>
+          <li>Tap “Connect the FM-1” and allow MIDI when the browser asks.</li></ol>
+        <ol class="steps" data-l="de"><li>FM-1 per USB-Kabel an dieses Gerät stecken (ein Datenkabel; am Handy USB-C auf USB-C).</li>
+          <li>„FM-1 verbinden“ antippen und MIDI erlauben, wenn der Browser fragt.</li></ol>
+      </div>
+      <div id="dev-on" hidden>
+        <div class="slots" id="slots"></div>
+        <div class="actions">
+          <button id="devall"><span data-l="en">Get all into the library</span><span data-l="de">Alle in die Bibliothek holen</span></button>
+          <button class="ghost" id="devrefresh"><span data-l="en">Read again</span><span data-l="de">Neu einlesen</span></button>
+        </div>
+        <p class="hint" data-l="en"><span class="tag">Good to know</span>Reading stops playback on the FM-1. A project put
+          into a slot replaces what was there; on the FM-1, LOAD it from that slot to hear it. The sample USR1 and the
+          settings are the device's and stay as they are.</p>
+        <p class="hint" data-l="de"><span class="tag">Gut zu wissen</span>Beim Einlesen stoppt das FM-1 die Wiedergabe.
+          Ein Projekt auf einem Platz ersetzt, was dort lag; am FM-1 lädst du es mit LOAD von diesem Platz. Das Sample
+          USR1 und die Einstellungen gehören zum Gerät und bleiben, wie sie sind.</p>
+      </div>
+      <progress id="devprog" max="1" value="0" hidden></progress>
+      <p class="status" id="devstatus" role="status"></p>
+    </section>
+
+    <section id="dev-nomidi" hidden>
+      <h2><span data-l="en">Over USB</span><span data-l="de">Über USB</span></h2>
+      <p class="hint" data-l="en"><span class="tag">Not in this browser</span>This browser cannot talk to the FM-1 directly
+        (iPhone, iPad and Safari have no Web MIDI). Getting projects works with the drive below. To put projects on
+        the FM-1, open this page in Chrome or Edge on an Android phone or a computer.</p>
+      <p class="hint" data-l="de"><span class="tag">Nicht in diesem Browser</span>Dieser Browser kann nicht direkt mit dem
+        FM-1 sprechen (iPhone, iPad und Safari haben kein Web MIDI). Projekte holen geht über das Laufwerk unten. Um
+        Projekte aufs FM-1 zu laden, öffne diese Seite in Chrome oder Edge auf einem Android-Handy oder einem Rechner.</p>
+    </section>
+
+    <section id="dev-disk">
+      <h2><span data-l="en">As a drive</span><span data-l="de">Als Laufwerk</span></h2>
+      <ol class="steps" data-l="en"><li>On the FM-1: MENU › SYSTEM › USB DISK.</li>
+        <li>Plug it in: it appears as the drive “FM-1” (on a phone: in the Files app).</li>
+        <li>Choose its .FM1 files here. CURRENT.FM1 is the music as it is right now.</li></ol>
+      <ol class="steps" data-l="de"><li>Am FM-1: MENU › SYSTEM › USB DISK.</li>
+        <li>Anstecken: es erscheint als Laufwerk „FM-1“ (am Handy: in der Dateien-App).</li>
+        <li>Seine .FM1-Dateien hier wählen. CURRENT.FM1 ist der Stand von gerade eben.</li></ol>
+      <div class="actions"><label class="btn ghost wide send" for="file" id="pick2" tabindex="0" role="button"><span data-l="en">Choose .FM1 files</span><span data-l="de">.FM1-Dateien wählen</span></label></div>
+    </section>
+  </div>
+
+  <div class="view" id="view-info" role="tabpanel" aria-labelledby="tab-info" hidden>
+    <section id="fw">
+      <h2>Firmware</h2>
+      <a class="card" href="manual/"><b><span data-l="en">User guide</span><span data-l="de">Anleitung</span></b>
+        <span data-l="en">Every function, the installation and the way back to the factory firmware, in English and German.</span>
+        <span data-l="de">Alle Funktionen, Installation und der Weg zurück zur Werks-Firmware, auf Deutsch und Englisch.</span></a>
+      <a class="card" href="https://github.com/JanSchulten/JAN3000-M-Wave-Firmware/releases/download/v0.3-alpha/JAN3000-v0.3-alpha-Installer.zip"><b><span data-l="en">Installer ZIP</span><span data-l="de">Installer-ZIP</span></b>
+        <span data-l="en">Unpack, start START-Mac.command or START-Windows.bat, install in Chrome or Edge. All versions: Releases (below).</span>
+        <span data-l="de">Entpacken, START-Mac.command oder START-Windows.bat starten, in Chrome oder Edge installieren. Alle Versionen: Releases (unten).</span></a>
+      <p class="hint" data-l="en"><span class="tag">Alpha</span>The first public test version. Install at your own risk; read
+        “Getting started” in the guide first.</p>
+      <p class="hint" data-l="de"><span class="tag">Alpha</span>Die erste öffentliche Testversion. Installation auf eigenes
+        Risiko; lies vorher in der Anleitung „Getting started“.</p>
+    </section>
+
+    <footer>
+      JAN3000 @JAN@, based on <a href="https://github.com/hugelton/Felucca">Felucca</a> @VERSION@ by Leo Kuroshita
+      (Hügelton Instruments), GPL-3.0-only. <a href="https://github.com/JanSchulten/JAN3000-M-Wave-Firmware/releases">Releases</a>.
+      <span data-l="en">Source: <a href="https://github.com/JanSchulten/JAN3000-M-Wave-Firmware">github.com/JanSchulten/JAN3000-M-Wave-Firmware</a>.
+        What you hear is computed by the FM-1's firmware here in the browser: the mix as the device sends it over USB
+        audio (44.1 kHz). Chance falls the same way on every render.</span>
+      <span data-l="de">Quelltext: <a href="https://github.com/JanSchulten/JAN3000-M-Wave-Firmware">github.com/JanSchulten/JAN3000-M-Wave-Firmware</a>.
+        Was du hörst, rechnet die Firmware des FM-1 hier im Browser: der Mix, wie ihn das Gerät über USB-Audio ausgibt
+        (44,1 kHz). Zufall fällt bei jedem Rendern gleich.</span>
+    </footer>
+  </div>
 </main>
 
 <div id="player" hidden>
@@ -243,9 +389,17 @@ a.card > span[data-l] { display: block; }
   </div>
 </div>
 
+<dialog id="sheet"><form method="dialog">
+  <h3 id="sheettitle"></h3>
+  <p id="sheettext"></p>
+  <div class="opts" id="sheetopts"></div>
+  <button class="ghost" value="" id="sheetcancel"></button>
+</form></dialog>
+
 <script type="module">
 import { openStore, importFiles, titleOf, defaultMode, defaultBars, wavOfPcm, libraryZip, exportNames,
          safeName, siblings, SCENE, SSONG, CHAIN, SCENES, OWN, ORDER_MAX } from "./lib.js";
+import { connect, midiSupported } from "./device.js";
 
 const $ = (id) => document.getElementById(id);
 const FW = "@VERSION@";
@@ -329,6 +483,49 @@ const WORDS = {
       openfail: "Die Bibliothek ließ sich nicht öffnen." },
   },
 };
+// the words of the FM-1's view and of sending (device.js: its errors by their codes)
+Object.assign(WORDS.en, {
+  pillOn: "Connected", pillOff: "Connect", cancel: "Cancel", unnamed: "No name", slotEmpty: "Empty", now: "The music right now",
+  slotN: (l) => `Slot ${l}`, get: "Get", put: "Put a project here", swap: "Replace", clear: "Empty",
+  send: "Send to the FM-1", chooseSlot: "Which slot?", chooseSlotText: (t) => `“${t}” goes into the slot you pick.`,
+  replaces: "is replaced", replacesText: (n) => `“${n}” in this slot is replaced.`,
+  chooseProj: (l) => `Which project into slot ${l}?`, noProjects: "The library is empty: get or add a project first.",
+  devConnecting: "Looking for the FM-1 …", devGone: "The FM-1 is no longer connected.",
+  devOld: "This FM-1's firmware cannot hand over whole projects yet. Install the current JAN3000 firmware (Info), or use the drive below.",
+  devRead: (n) => (n === 1 ? "1 project slot in use." : `${n} project slots in use.`), devReading: "Reading the FM-1 …",
+  devWriting: (t, l) => `“${t}” goes to slot ${l} …`, putDone: (t, l) => `“${t}” is in slot ${l}. On the FM-1: LOAD it from there.`,
+  eraseDone: (l) => `Slot ${l} is empty.`, eraseAsk: (l, n) => `Empty slot ${l} on the FM-1 (“${n}”)? This cannot be undone.`,
+});
+Object.assign(WORDS.en.err, {
+  nomidi: "This browser has no Web MIDI.", denied: "MIDI was not allowed. Allow it for this page in the browser's settings.",
+  nodevice: "No FM-1 found. Is it plugged in and switched on, and not in USB DISK mode?", devargs: "The FM-1 did not understand the request.",
+  devcheck: "The FM-1 refused the project: its bytes do not hold.", devplaying: "The FM-1 is playing and did not stop. Press STOP and try again.",
+  devflash: "The FM-1 could not write its memory.", devstale: "The FM-1 changed meanwhile. Read it again.",
+  devrc: (rc) => `The FM-1 refused (${rc}).`, devreply: "The FM-1's answer cannot be read.", devgone: "The FM-1 is no longer connected.",
+  devbusy: "The FM-1 is still busy.", devsilent: "The FM-1 does not answer. Is the JAN3000 firmware on it?",
+  devchanged: "The FM-1 changed while it was read. Try again.",
+});
+Object.assign(WORDS.de, {
+  pillOn: "Verbunden", pillOff: "Verbinden", cancel: "Abbrechen", unnamed: "Ohne Namen", slotEmpty: "Leer", now: "Der Stand von gerade eben",
+  slotN: (l) => `Platz ${l}`, get: "Holen", put: "Projekt hierher laden", swap: "Ersetzen", clear: "Leeren",
+  send: "Aufs FM-1 laden", chooseSlot: "Auf welchen Platz?", chooseSlotText: (t) => `„${t}“ kommt auf den Platz, den du wählst.`,
+  replaces: "wird ersetzt", replacesText: (n) => `„${n}“ auf diesem Platz wird ersetzt.`,
+  chooseProj: (l) => `Welches Projekt auf Platz ${l}?`, noProjects: "Die Bibliothek ist leer: hole oder füge erst ein Projekt hinzu.",
+  devConnecting: "Das FM-1 wird gesucht …", devGone: "Das FM-1 ist nicht mehr verbunden.",
+  devOld: "Die Firmware dieses FM-1 kann noch keine ganzen Projekte übergeben. Installiere die aktuelle JAN3000-Firmware (Info) oder nimm das Laufwerk unten.",
+  devRead: (n) => (n === 1 ? "1 Projektplatz belegt." : `${n} Projektplätze belegt.`), devReading: "Das FM-1 wird gelesen …",
+  devWriting: (t, l) => `„${t}“ geht auf Platz ${l} …`, putDone: (t, l) => `„${t}“ liegt auf Platz ${l}. Am FM-1: mit LOAD von dort laden.`,
+  eraseDone: (l) => `Platz ${l} ist leer.`, eraseAsk: (l, n) => `Platz ${l} auf dem FM-1 leeren („${n}“)? Das lässt sich nicht rückgängig machen.`,
+});
+Object.assign(WORDS.de.err, {
+  nomidi: "Dieser Browser hat kein Web MIDI.", denied: "MIDI wurde nicht erlaubt. Erlaube es für diese Seite in den Einstellungen des Browsers.",
+  nodevice: "Kein FM-1 gefunden. Ist es angesteckt und eingeschaltet, und nicht im USB-DISK-Modus?", devargs: "Das FM-1 hat die Anfrage nicht verstanden.",
+  devcheck: "Das FM-1 hat das Projekt abgelehnt: seine Bytes stimmen nicht.", devplaying: "Das FM-1 spielt und hat nicht gestoppt. Drücke STOP und versuche es noch einmal.",
+  devflash: "Das FM-1 konnte seinen Speicher nicht schreiben.", devstale: "Das FM-1 hat sich inzwischen geändert. Lies es neu ein.",
+  devrc: (rc) => `Das FM-1 hat abgelehnt (${rc}).`, devreply: "Die Antwort des FM-1 lässt sich nicht lesen.", devgone: "Das FM-1 ist nicht mehr verbunden.",
+  devbusy: "Das FM-1 ist noch beschäftigt.", devsilent: "Das FM-1 antwortet nicht. Ist die JAN3000-Firmware darauf?",
+  devchanged: "Das FM-1 hat sich beim Lesen geändert. Versuche es noch einmal.",
+});
 let lang = document.documentElement.lang === "de" ? "de" : "en", W = WORDS[lang];
 const fmtDate = (ms) => new Date(ms).toLocaleString(W.locale, { dateStyle: "medium", timeStyle: "short" });
 // an error (or an import's refusal: {why, code, args}) in the page's language; one without a code as it says itself
@@ -621,6 +818,7 @@ function card(r) {
   play.addEventListener("click", () => { if (P.rec !== r) load(r); else if (P.playing) pause(); else resume(); });
   const base = safeName(titleOf(r)).toUpperCase();
   const acts = el("div", { className: "actions" },
+    ...(HAS_MIDI ? [b(W.send, "send", () => sendTo(r))] : []),
     b(W.saveFm1, "ghost", async () => download(new Blob([r.bytes], { type: "application/octet-stream" }), exportNames([r])[0])),
     ...(canShare ? [b(W.share, "ghost", () => navigator.share({ files: [fm1File(r)], title: titleOf(r) }))] : []),
     b(W.wav, "ghost", async () => {
@@ -735,27 +933,36 @@ function render(keep) {
     return c;
   }) : [el("p", { className: "empty", textContent: W.empty })]));
   $("backup").hidden = !recs.length;
+  document.body.classList.toggle("has-recs", recs.length > 0);   /* (the list first: the introduction has been read) */
   $("count").textContent = recs.length ? String(recs.length).padStart(2, "0") : "";
 }
 
 // ---- in
+// files' bytes ([{name, data}]: picked, dropped, or read from the FM-1) into the library; what came of it is said under
+// "Add" and returned ({text, err}) for the view that asked
+async function takeData(data) {
+  let said;
+  try {
+    const r = await importFiles(store, data, look);
+    recs = await store.all();
+    render();
+    said = { text: () => [...(r.added.length ? [W.added(r.added.length, titleOf(r.added[0]))] : []),
+                          ...(r.known.length ? [W.known(r.known.length, r.known[0])] : []),
+                          ...r.bad.map((x) => `${x.name}: ${errText(x)}`)].join("\n") || W.nothing, err: !r.added.length && r.bad.length > 0 };
+    if (r.added.length && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  } catch (err) {
+    said = { text: () => errText(err), err: true };
+  }
+  setStatus(said.text, said.err);
+  return said;
+}
 async function take(fileList) {
   const files = [...fileList];
   if (!files.length) return;
   const n = files.length;
+  showView("projects");
   setStatus(() => W.check(n));
-  try {
-    const data = await Promise.all(files.map(async (f) => ({ name: f.name, data: new Uint8Array(await f.arrayBuffer()) })));
-    const r = await importFiles(store, data, look);
-    recs = await store.all();
-    render();
-    setStatus(() => [...(r.added.length ? [W.added(r.added.length, titleOf(r.added[0]))] : []),
-                     ...(r.known.length ? [W.known(r.known.length, r.known[0])] : []),
-                     ...r.bad.map((x) => `${x.name}: ${errText(x)}`)].join("\n") || W.nothing, !r.added.length && r.bad.length > 0);
-    if (r.added.length && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-  } catch (err) {
-    setStatus(() => errText(err), true);
-  }
+  await takeData(await Promise.all(files.map(async (f) => ({ name: f.name, data: new Uint8Array(await f.arrayBuffer()) }))));
 }
 $("file").addEventListener("change", (e) => { take(e.target.files); e.target.value = ""; });
 $("pick").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("file").click(); } });
@@ -767,6 +974,159 @@ $("zipall").addEventListener("click", () => {
   download(new Blob(libraryZip(recs), { type: "application/zip" }), `JAN3000-Library-${stamp}.zip`);
 });
 
+// ---- the three views (Projects, FM-1, Info): one shown, the address remembers which
+const VIEWS = ["projects", "device", "info"];
+function showView(v) {
+  if (!VIEWS.includes(v)) v = "projects";
+  for (const n of VIEWS) { $("view-" + n).hidden = n !== v; $("tab-" + n).setAttribute("aria-selected", String(n === v)); }
+  try { history.replaceState(null, "", v === "projects" ? location.pathname + location.search : "#" + v); } catch { /* a file: address */ }
+  window.scrollTo(0, 0);
+}
+for (const b of document.querySelectorAll("nav.tabs button")) b.addEventListener("click", () => showView(b.dataset.view));
+$("devpill").addEventListener("click", () => showView("device"));
+
+// ---- a choice from a sheet (a slot, a project): the value picked, null none
+function choose(title, text, opts) {
+  const dlg = $("sheet");
+  $("sheettitle").textContent = title;
+  $("sheettext").textContent = text || "";
+  $("sheettext").hidden = !text;
+  $("sheetcancel").textContent = W.cancel;
+  $("sheetopts").replaceChildren(...opts.map((o) => el("button", { className: "opt", value: String(o.value), type: "submit" },
+    ...(o.big ? [el("b", { textContent: o.big })] : []), el("span", {}, o.label, el("small", { textContent: o.small || "" })))));
+  return new Promise((ok) => {
+    dlg.addEventListener("close", () => ok(dlg.returnValue === "" ? null : dlg.returnValue), { once: true });
+    dlg.returnValue = "";
+    dlg.showModal();
+  });
+}
+$("sheet").addEventListener("click", (e) => { if (e.target === $("sheet")) $("sheet").close(""); });
+
+// ---- the FM-1 over USB-MIDI (device.js): its files read into the library, a project put into a slot, a slot emptied
+const HAS_MIDI = midiSupported();
+const D = { dev: null, info: null, files: null, busy: false, status: { text: () => "", err: false } };
+const setDev = (text, err = false) => { D.status = { text, err }; say($("devstatus"), text(), err); };
+const prog = (d, t) => { const p = $("devprog"); p.hidden = false; p.max = t || 1; p.value = d; };
+const slotFile = (k) => (D.files || []).find((f) => f.file === k) || null;
+// one transfer at a time, the buttons off meanwhile; what goes wrong is said under the list
+async function devRun(fn) {
+  if (!D.dev || D.busy) return false;
+  let ok = true;
+  D.busy = true;
+  renderDevice();
+  try { await D.dev.alone(fn); } catch (err) { ok = false; setDev(() => errText(err), true); }
+  D.busy = false;
+  $("devprog").hidden = true;
+  renderDevice();
+  return ok;
+}
+async function devConnect() {
+  if (D.dev) return true;
+  $("devconnect").disabled = true;
+  setDev(() => W.devConnecting);
+  let dev = null;
+  try {
+    dev = await connect();
+    D.info = await dev.info();
+    D.dev = dev;
+    dev.onclose = () => {
+      if (D.dev !== dev) return;
+      Object.assign(D, { dev: null, info: null, files: null, busy: false });
+      $("devprog").hidden = true;
+      setDev(() => W.devGone, true);
+      renderDevice();
+    };
+    if (D.info.get) {
+      D.files = await dev.list();
+      setDev(() => W.devRead(D.files.filter((f) => f.file > 0).length));
+    } else setDev(() => W.devOld, true);
+  } catch (err) {
+    if (dev && D.dev !== dev) dev.close();
+    setDev(() => errText(err), true);
+  }
+  $("devconnect").disabled = false;
+  renderDevice();
+  return !!D.dev;
+}
+// the listed files (all, or one) read and taken into the library, as the drive's would be
+const devGet = (files) => devRun(async () => {
+  setDev(() => W.devReading);
+  const got = await D.dev.read(files, prog);
+  const said = await takeData(got);
+  setDev(said.text, said.err);
+});
+const devPut = (slot, rec) => devRun(async () => {
+  setDev(() => W.devWriting(titleOf(rec), SLOTS[slot]));
+  await D.dev.write(slot, rec.bytes, prog);
+  D.files = await D.dev.list();
+  setDev(() => W.putDone(titleOf(rec), SLOTS[slot]));
+});
+const devErase = (slot) => devRun(async () => {
+  await D.dev.erase(slot);
+  D.files = await D.dev.list();
+  setDev(() => W.eraseDone(SLOTS[slot]));
+});
+// a project of the library to a slot the user picks (what lies there is named; a full slot asks first)
+async function sendTo(rec, slot = null) {
+  if (!D.dev && !(await devConnect())) { showView("device"); return; }
+  if (!D.info.put || !D.files) { showView("device"); return; }
+  if (slot == null) {
+    const v = await choose(W.chooseSlot, W.chooseSlotText(titleOf(rec)), [0, 1, 2, 3].map((k) => {
+      const f = slotFile(k + 1);
+      return { value: k, big: SLOTS[k], label: f ? f.name || W.unnamed : W.slotEmpty, small: f ? W.replaces : "" };
+    }));
+    if (v == null) return;
+    slot = +v;
+  }
+  showView("device");
+  await devPut(slot, rec);
+}
+async function putInto(slot) {
+  if (!recs.length) { setDev(() => W.noProjects, true); return; }
+  const v = await choose(W.chooseProj(SLOTS[slot]), slotFile(slot + 1) ? W.replacesText(slotFile(slot + 1).name || W.unnamed) : "",
+    recs.map((r, i) => ({ value: i, label: titleOf(r), small: `${W.slot(r)} · ${r.info.bpm} BPM · ${fmtDate(r.added)}` })));
+  if (v != null) await devPut(slot, recs[+v]);
+}
+function renderDevice() {
+  const on = !!D.dev, can = on && D.info && D.info.get && !!D.files;
+  $("dev-midi").hidden = !HAS_MIDI;
+  $("dev-nomidi").hidden = HAS_MIDI;
+  $("dev-off").hidden = on;
+  $("dev-on").hidden = !can;
+  $("fromdev").hidden = !HAS_MIDI;
+  $("fromdev").disabled = D.busy;
+  $("devpill").hidden = !HAS_MIDI;
+  $("devpill").classList.toggle("on", on);
+  $("devpilltext").textContent = on ? W.pillOn : W.pillOff;
+  $("devfw").textContent = on && D.info ? D.info.version : "";
+  $("devall").disabled = $("devrefresh").disabled = D.busy;
+  if (!can) { $("slots").replaceChildren(); return; }
+  const btn = (text, cls, fn) => { const x = el("button", { className: cls, textContent: text, disabled: D.busy }); x.addEventListener("click", fn); return x; };
+  $("slots").replaceChildren(...[0, 1, 2, 3, 4].map((k) => {
+    const f = slotFile(k), s = k - 1;
+    const btns = [
+      ...(f ? [btn(W.get, "ghost", () => devGet([f]))] : []),
+      ...(k && D.info.put ? [btn(f ? W.swap : W.put, "ghost", () => putInto(s))] : []),
+      ...(k && f && D.info.put ? [btn(W.clear, "danger", () => { if (confirm(W.eraseAsk(SLOTS[s], f.name || W.unnamed))) devErase(s); })] : []),
+    ];
+    const row = el("div", { className: "slot" + (f ? "" : " none") },
+      el("div", { className: "letter", textContent: k ? SLOTS[s] : "•" }),
+      el("div", {}, el("p", { className: "sname", textContent: f ? f.name || (k ? W.unnamed : W.now) : W.slotEmpty }),
+         el("p", { className: "meta", textContent: f ? `${k ? W.slotN(SLOTS[s]) : W.now} · ${fmtSize(f.size)}` : k ? W.slotN(SLOTS[s]) : W.now })),
+      ...(btns.length ? [el("div", { className: "sbtns" }, ...btns)] : []));
+    row.dataset.file = String(k);
+    return row;
+  }));
+}
+$("devconnect").addEventListener("click", devConnect);
+$("devall").addEventListener("click", () => devGet(D.files));
+$("devrefresh").addEventListener("click", () => devRun(async () => { D.files = await D.dev.list(); setDev(() => W.devRead(D.files.filter((f) => f.file > 0).length)); }));
+$("fromdev").addEventListener("click", async () => {
+  showView("device");
+  if (await devConnect() && D.files) devGet(D.files);
+});
+$("pick2").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("file").click(); } });
+
 // ---- the language: the words above, the parts of the page marked data-l by the style sheet (html lang)
 function setLang(l) {
   lang = l;
@@ -775,7 +1135,9 @@ function setLang(l) {
   document.title = W.title;
   for (const b of document.querySelectorAll(".lang-sw button")) b.setAttribute("aria-pressed", String(b.dataset.lang === l));
   say($("status"), status.text(), status.err);
+  say($("devstatus"), D.status.text(), D.status.err);
   render();
+  renderDevice();
   if (P.rec) showPlayer();
 }
 for (const b of document.querySelectorAll(".lang-sw button")) b.addEventListener("click", () => {
@@ -784,6 +1146,7 @@ for (const b of document.querySelectorAll(".lang-sw button")) b.addEventListener
   try { localStorage.setItem("mvop1-manual-lang", lang); } catch { /* storage off: the choice lasts the visit */ }
 });
 setLang(lang);
+showView(location.hash.slice(1));
 job({ job: "levels" }, (d) => { DB = d.db; return true; }).done.then(render, () => {});
 
 try {

@@ -3,7 +3,7 @@
 # Copyright (C) 2026 M-Vave-OP1 contributors
 # M-Vave-OP1's library page: the .FM1 files kept in the browser, played by the firmware as WebAssembly (the offline
 # bounce's, web/bounce: its felucca_bounce.wasm and bounce.js) while it renders, in a folder of its own.
-#   web/library/build.sh   ->  build/library/{index.html, lib.js, worker.js, bounce.js, felucca_bounce.wasm}
+#   web/library/build.sh   ->  build/library/{index.html, lib.js, device.js, worker.js, bounce.js, felucca_bounce.wasm}
 # Run after one ./build.sh (build/gen), with Emscripten (emcc) on the PATH.
 set -e
 cd "$(dirname "$0")/../.."
@@ -15,5 +15,7 @@ sed -e "s/@VERSION@/$VERSION/g" -e "s/@JAN@/$JAN/g" web/library/index.html > bui
 # (in the source tree lib.js takes bounce.js from web/bounce; in the page's folder it lies next to it)
 sed -e 's#"\.\./bounce/bounce\.js"#"./bounce.js"#' web/library/lib.js > build/library/lib.js
 grep -q '"./bounce.js"' build/library/lib.js || { echo "library: lib.js does not import bounce.js"; exit 1; }
+sed -e 's#"\.\./bounce/bounce\.js"#"./bounce.js"#' web/library/device.js > build/library/device.js
+grep -q '"./bounce.js"' build/library/device.js || { echo "library: device.js does not import bounce.js"; exit 1; }
 cp web/library/worker.js web/bounce/bounce.js build/bounce/felucca_bounce.wasm build/library/
 echo "library: build/library ($(du -sk build/library | cut -f1) KiB, $VERSION)"

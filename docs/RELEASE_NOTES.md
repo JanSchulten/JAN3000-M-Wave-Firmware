@@ -1,14 +1,15 @@
-# JAN3000 v0.2 alpha (M-Vave-OP1)
+# JAN3000 v0.3 alpha (M-Vave-OP1)
 
-The second public test version of M-Vave-OP1, the OP-1 / OP-Z-inspired custom firmware for the **M-VAVE FM-1**. On
-the device it calls itself **JAN3000 v0.2-alpha**, based on Felucca v1.5.1 by Leo Kuroshita (Hügelton Instruments).
+The third public test version of M-Vave-OP1, the OP-1 / OP-Z-inspired custom firmware for the **M-VAVE FM-1**. On
+the device it calls itself **JAN3000 v0.3-alpha**, based on Felucca v1.5.1 by Leo Kuroshita (Hügelton Instruments).
 GPL-3.0-only.
 
-**What the alpha is:** the firmware, its installer and the user guide (English and German), nothing else. The web
-editor, the browser emulator, the offline bounce, USB DISK and the FLUTE / SAX slot files wait in the
-[backlog](BACKLOG.md). Expect rough edges, and please report what you find (GitHub issues).
+**What the alpha is:** the firmware, its installer, the user guide (English and German) and the library page for
+its projects. The web editor, the browser emulator and the FLUTE / SAX slot files wait in the [backlog](BACKLOG.md).
+Sending a project into a slot over USB-MIDI has been tested against the firmware on a computer, not yet on a unit:
+get your slots into the library before you replace or empty one. Expect rough edges, and please report what you find (GitHub issues).
 
-## Since v0.2 (unreleased, on the audio branches)
+## What's new in v0.3
 
 - **The second core is on by default.** The FM-1's second CPU renders some of the four parts each block
   (MENU > SYSTEM > 2ND CORE, ON / OFF, from the next power-on; a scene with eight voices measured 61 % load with it
@@ -17,6 +18,16 @@ editor, the browser emulator, the offline bounce, USB DISK and the FLUTE / SAX s
   menu if you want one core. As before, a start that follows a failed one, a misread or a fault of the second core
   falls back to one core and turns the option OFF with a message (2ND CORE OFF: BAD START, 2ND CORE MISREAD: OFF).
 - The audio profile in the console (`prof`) and the measurement protocol of docs/MESSLAUF_1.md.
+- **Whole projects over USB-MIDI.** Two editor commands (`FM1_GET` 80, `FM1_PUT` 81; INFO `59 01 3`,
+  web/EDITOR_PROTOCOL.md) read the files MENU > SYSTEM > USB DISK shows (CURRENT.FM1, PROJ_A..D.FM1, byte for byte) and
+  write a file's project, extras (FX TRACKS, KEY, steps 65..128, the scene song ..) and scenes back into a slot, or
+  empty a slot. Until now a project could only leave the FM-1 whole (USB DISK is read-only; the full backup puts back
+  the project alone). The device's settings, its sample USR1 and FM6's voice bank are not written.
+- **The library page, rebuilt for the phone** (web/library, the site's front page): three views at the thumb
+  (Projects, FM-1, Info). The FM-1 view connects over USB (Chrome or Edge, Android or a computer: Web MIDI), lists
+  CURRENT and the four slots, gets them into the library, puts a project of the library into a slot and empties a
+  slot. iPhone, iPad and Safari have no Web MIDI: there projects come in through USB DISK and the Files app, as
+  before, and cannot be sent back.
 - **GLO > SONG is now SEQ > PATTERN.** SEQ's fourth page (SELECT: STEP, DETAIL, AUTOMATION, PATTERN). GLO keeps
   the KEY page alone; the scene song stays where it was (SEQ held, SELECT: [SEQ] SONG).
 - **Patterns per scene, as on the EP-133 K.O. II.** Each track has 16 patterns (pattern n: what scene n holds on it),

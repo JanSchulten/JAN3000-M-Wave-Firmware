@@ -20,7 +20,7 @@ before the alpha; English ids `st-browser`, `sv-disk`, `sv-editor`, German `de-s
 | **FLUTE and SAX slot files** | ZIP, guide, README | `dist/samples/*.slot`, `tools/gen_samples.py --user-slot` | `WITH_EDITOR=1` (the ZIP's `samples/`) | The editor (its Samples tab writes them into USR1). |
 | **Own samples into USR1, FM6 voice bank B1–B32** | guide | the editor; `tools/fm1_sample_upload.py` | with the editor | The guide now says these come with a later release. |
 
-## Release steps of an alpha (for the next one; X.Y-alpha the version, v0.2-alpha the last)
+## Release steps of an alpha (for the next one; X.Y-alpha the version, v0.3-alpha the last)
 
 1. The version in `firmware/src/ui_draw.c` (`JAN_VERSION`, what a plain build shows), the guide (`web/manual/manual.html`:
    its rail, title lines, status, footers, the splash drawing, the two download links), `web/library/index.html` (the front page: its installer link), the

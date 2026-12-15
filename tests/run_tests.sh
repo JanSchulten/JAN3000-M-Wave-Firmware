@@ -319,6 +319,9 @@
 #                   FX_PART_TAP / FX_MIX_TAP); tests/vdisk_test.c's .FM1 files checked (a byte changed, cut short: refused),
 #                   loaded (a slot, the autosave), bounced for 2 bars: the master and T1 sound, the empty tracks silent,
 #                   the stems add up to the master below its limiter, twice the same samples; the WAVs and the ZIP.
+# .FM1 over MIDI (tests/fm1x_test.c, M-Vave-OP1): the editor's FM1_GET / FM1_PUT (editor_fm1.c, fm1x.c): USB DISK's files
+#                   read in pieces, a file's project, extras and scenes into a slot (re-tagged under the project's id
+#                   there), refusals, size 0; its "serve" is the device for web/library/device_test.mjs.
 # Library (web/library, M-Vave-OP1, with the offline bounce): .FM1 files and ZIPs of them (stored, deflated) taken in:
 #                   checked, looked at by the firmware, none twice, a damaged one refused and the rest kept; the names
 #                   out; the library's ZIP back into an empty one; the master handed over in pieces while it is made:
@@ -632,6 +635,8 @@ if [ -f build/gen/felucca_tables.h ]; then
     run "USB DISK's screen: title, files and names, status, hint; fits, both palettes" "$OUT/vdisk_screen_test" build/vdisk
     $CC -w -Ibuild/gen -Ifirmware/src -o "$OUT/opstore_test" tests/opstore_test.c -lm
     run "M-Vave-OP1 stores in USR3 / USR2: FX TRACKS, the KEY and scenes with projects and the autosave, USR2 / USR3 empty" "$OUT/opstore_test"
+    $CC -w -Ibuild/gen -Ifirmware/src -Itests -o "$OUT/fm1x_test" tests/fm1x_test.c -lm
+    run "whole .FM1 files over the editor (FM1_GET, FM1_PUT): read in pieces, a project with its extras and scenes into a slot, re-tagged, refusals" "$OUT/fm1x_test"
     $CC -w -Ibuild/gen -Ifirmware/src -o "$OUT/backup_test" tests/backup_test.c -lm
     run "full backup: CRC before writes, stale runtime, USB reset / timeout, malformed objects, older projects" "$OUT/backup_test"
     $CC -w -Ibuild/gen -Ifirmware/src -o "$OUT/fm6bank_test" tests/fm6bank_test.c -lm
@@ -894,6 +899,8 @@ else
         node web/bounce/bounce_test.mjs build/bounce/felucca_bounce.wasm build/vdisk/files
     run "library: .FM1 files and ZIPs taken in (none twice, damaged ones refused), the master handed over while made = the bounce's" \
         node web/library/library_test.mjs build/bounce/felucca_bounce.wasm build/vdisk/files
+    run "library: the FM-1 over MIDI (web/library/device.js) against the firmware's FM1_GET / FM1_PUT (tests/fm1x_test.c serve)" \
+        node web/library/device_test.mjs "$OUT/fm1x_test"
 fi
 
 [ $fail -eq 0 ] && echo "ALL HOST TESTS PASSED" || { echo "HOST TESTS FAILED"; exit 1; }

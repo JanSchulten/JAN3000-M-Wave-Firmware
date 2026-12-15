@@ -543,6 +543,7 @@ static int test_project_erase(void)
     return bad;
 }
 
+#ifndef OPSTORE_NO_MAIN                           /* (tests/fm1x_test.c: this harness and its demos, its own main) */
 int main(void)
 {
     int bad = 0;
@@ -559,3 +560,4 @@ int main(void)
     printf("opstore: all ok\n");
     return 0;
 }
+#endif

@@ -5,8 +5,9 @@
 # here and committed:
 #   site/             the front page: the library (web/library/build.sh: .FM1 files kept in the browser, played and
 #                     rendered there by the firmware as WebAssembly), which links the guide and the installer ZIP of
-#                     the GitHub release: index.html, lib.js, worker.js, bounce.js, felucca_bounce.wasm. Made with
-#                     WITH_LIBRARY=1 (it needs Emscripten); without it the five files that are there stay as they are
+#                     the GitHub release: index.html, lib.js, device.js (the FM-1 over USB-MIDI), worker.js, bounce.js,
+#                     felucca_bounce.wasm. Made with
+#                     WITH_LIBRARY=1 (it needs Emscripten); without it the six files that are there stay as they are
 #                     (/library/, its first address, goes to / : vercel.json)
 #   site/manual/      the user guide on its own (web/manual/manual.html as index.html; written as a page body, as a
 #                     claude.ai Artifact takes it: here it gets the document around it)
@@ -17,7 +18,7 @@
 # (emcc) on the PATH); then commit site/.
 set -e
 cd "$(dirname "$0")/.."
-FRONT="index.html lib.js worker.js bounce.js felucca_bounce.wasm"
+FRONT="index.html lib.js device.js worker.js bounce.js felucca_bounce.wasm"
 if [ "$WITH_EXTRAS" = 1 ]; then
     sh web/bounce/build.sh
     sh web/emu/build.sh
