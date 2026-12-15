@@ -8179,7 +8179,11 @@ static int test_large(void)
 static int test_menu_prefs(void)
 {
     int bad = 0, ok = 1;
-    uint32_t k, j, seen = 0;
+    uint32_t k, j;
+    uint64_t seen = 0;                                /* (a bit a row: MENU has more than 32 rows; a 32-bit shift by 32 or
+                                                       * more is undefined, and clang turned ok, bad and main's result
+                                                       * into poison: the last printf took a null format, SIGSEGV) */
+    _Static_assert(MI_COUNT <= 64, "test_menu_prefs: one bit a MENU row in a uint64_t");
     static uint16_t shot[MTAB_COUNT][240 * 240];
     ui_power_on();
     ui_prefs = 0;
@@ -8188,7 +8192,7 @@ static int test_menu_prefs(void)
     for (k = 0; k < MTAB_COUNT; k++) {              /* ALGORITHM right through the tabs, PRESETS through each one's rows */
         ok &= menu_tab() == k && ui.menu_sel == mtab_first(k);
         for (j = 0; j < mtab_rows(k); j++) {
-            seen |= 1u << ui.menu_sel;
+            seen |= (uint64_t)1 << ui.menu_sel;
             turn(EN_PRESET, 1);
         }
         ok &= ui.menu_sel == mtab_first(k);         /* (round the tab, back at its first row) */
@@ -8197,8 +8201,8 @@ static int test_menu_prefs(void)
         for (j = 0; j < k; j++) ok &= memcmp(shot[j], shot[k], sizeof shot[k]) != 0;
         turn(EN_ALGO, 1);
     }
-    uint32_t visible = 0;
-    for (k = 0; k < MI_COUNT; k++) visible |= (uint32_t)menu_visible(k) << k;
+    uint64_t visible = 0;
+    for (k = 0; k < MI_COUNT; k++) visible |= (uint64_t)menu_visible(k) << k;
     ok &= seen == visible && ui.menu_sel == 0u;
     bad += check("MENU: ALGORITHM and PRESETS reach every row, each tab a page of its own", ok);
     /* ANIM */
