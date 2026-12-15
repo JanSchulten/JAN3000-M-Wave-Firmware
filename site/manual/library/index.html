@@ -1,0 +1,1175 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-only
+     Copyright (C) 2026 M-Vave-OP1 contributors
+     M-Vave-OP1's library: the .FM1 files of MENU > USB DISK kept in this browser (IndexedDB: on this device, nothing is
+     sent anywhere), listened to (the FM-1's own firmware as WebAssembly renders a file in a worker, the master is
+     played while it is made) and handed out again: the file as it came, the master as a WAV, the stems as a ZIP, the
+     whole library as one ZIP (which this page takes back in, on this device or another). It is the site's front
+     page (tools/make_vercel_site.sh puts it at site/): the user guide and the installer ZIP of the GitHub release
+     are linked from it (the installer's address names the release: docs/BACKLOG.md, release steps). lib.js does the work,
+     worker.js runs the firmware, device.js talks to an FM-1 over USB-MIDI (Web MIDI: its files read into the library, a
+     project sent back into a slot, a slot emptied; where the browser has none, the drive and the file picker). This page
+     is three views for a phone first: the projects and the player, the FM-1, the firmware's links. English first, German by the switch (the user guide's: the same site keeps the choice); the look is the guide's too
+     (web/manual). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>JAN3000 Library</title>
+<meta name="description" content="Keep, play and render projects of the M-VAVE FM-1 (JAN3000, based on Felucca) as WAV: locally in the browser, no account.">
+<meta name="theme-color" content="#eceee9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#131514" media="(prefers-color-scheme: dark)">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Doto:wght@600;800&family=Instrument+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Martian+Mono:wght@400;500;600&display=swap">
+<script>
+/* the accent picked in the user guide (the same site keeps it) */
+try { var a = localStorage.getItem("mvop1-manual-accent"); if (/^(ice|violet|rose|green)$/.test(a)) document.documentElement.dataset.accent = a; } catch (e) { /* storage off: AMBER */ }
+/* and the language picked there, else English (before the page is drawn: no flash of the other one) */
+try { if (localStorage.getItem("mvop1-manual-lang") === "de") document.documentElement.lang = "de"; } catch (e) { /* storage off: English */ }
+</script>
+<style>
+/* The user guide's paper, ink and three faces (web/manual/manual.html: Doto for the display line, Instrument Sans to
+   read, Martian Mono for labels and numbers) and the firmware's accent (AMBER, or the one picked in the guide), laid out
+   for a phone first: one column, a bar of three views at the thumb (Projects, FM-1, Info), the player above it, every
+   control 46 px or taller; from 760 px on the views' bar moves up under the title. */
+:root {
+  --paper: #eceee9; --sheet: #f7f8f4; --ink: #1a1d1b; --mute: #5b615c; --rule: #d1d5ce; --rule-2: #b4b9b1;
+  --faint: #e2e5df; --warn: #a8321f; --good: #1c7342;
+  --acc: #f2a33a; --acc-l: #8f5400; --acc-d: #f6bb64; --acc-ink: var(--acc-l); --on-acc: #18130a;
+  --f-dot: "Doto", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  --f-body: "Instrument Sans", "Helvetica Neue", Arial, sans-serif;
+  --f-mono: "Martian Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --tabs: 62px; --sal: max(16px, env(safe-area-inset-left, 0px)); --sar: max(16px, env(safe-area-inset-right, 0px));
+  --sab: env(safe-area-inset-bottom, 0px);
+  color-scheme: light;
+}
+:root[data-accent="ice"] { --acc: #6cc3e8; --acc-l: #1b6789; --acc-d: #8ed4f2; }
+:root[data-accent="violet"] { --acc: #ab92fb; --acc-l: #5d3fc4; --acc-d: #c0aaff; }
+:root[data-accent="rose"] { --acc: #f27a9b; --acc-l: #a83154; --acc-d: #f79bb4; }
+:root[data-accent="green"] { --acc: #5fd08a; --acc-l: #1c7342; --acc-d: #80dea4; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --paper: #131514; --sheet: #1b1e1c; --ink: #e5e8e2; --mute: #9ba19a; --rule: #2f3431;
+                                    --rule-2: #4a504c; --faint: #222624; --warn: #ff8a73; --good: #80dea4; --acc-ink: var(--acc-d);
+                                    color-scheme: dark; }
+}
+:root[data-theme="dark"] { --paper: #131514; --sheet: #1b1e1c; --ink: #e5e8e2; --mute: #9ba19a; --rule: #2f3431;
+                           --rule-2: #4a504c; --faint: #222624; --warn: #ff8a73; --good: #80dea4; --acc-ink: var(--acc-d); color-scheme: dark; }
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+html, body { margin: 0; background: var(--paper); color: var(--ink); }
+body { font: 16.5px/1.6 var(--f-body); -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent; }
+a { color: inherit; text-decoration-color: var(--acc); text-decoration-thickness: 2px; text-underline-offset: 3px; }
+a:hover { color: var(--acc-ink); }
+p { margin: 0; }
+main { max-width: 720px; margin: 0 auto; padding: calc(env(safe-area-inset-top, 0px) + 14px) var(--sar) calc(var(--tabs) + var(--sab) + 28px) var(--sal); }
+body.has-player main { padding-bottom: calc(var(--tabs) + var(--sab) + 220px); }
+.eyebrow { font: 500 11px/1.5 var(--f-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--mute); }
+h1 { font: 800 clamp(40px, 12vw, 76px)/0.9 var(--f-dot); letter-spacing: -0.005em; margin: 18px 0 12px; overflow-wrap: anywhere; }
+.lede { font-size: 17px; line-height: 1.5; max-width: 56ch; color: var(--mute); }
+section { margin-top: 30px; padding-top: 16px; border-top: 1.5px solid var(--ink); }
+.view > section:first-of-type { margin-top: 22px; }
+body.has-recs #view-projects > .lede { display: none; }
+body.has-recs #view-projects > section:first-of-type { margin-top: 6px; }
+h2 { font: 600 13px/1.2 var(--f-mono); letter-spacing: 0.05em; text-transform: uppercase; margin: 0 0 14px;
+     display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+h2 small { font: 500 11px/1.2 var(--f-mono); letter-spacing: 0.06em; color: var(--mute); font-variant-numeric: tabular-nums; }
+button, .btn { appearance: none; border: 1px solid transparent; border-radius: 10px; padding: 11px 16px; font: 600 16px/1.2 var(--f-body);
+               background: var(--acc); color: var(--on-acc); cursor: pointer; text-decoration: none; touch-action: manipulation;
+               display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; }
+button.ghost, .btn.ghost { background: var(--paper); color: var(--ink); border-color: var(--rule-2); }
+button.danger { background: var(--paper); color: var(--warn); border-color: color-mix(in oklab, var(--warn) 45%, var(--rule-2)); }
+button:disabled { opacity: 0.45; cursor: default; }
+:focus-visible { outline: 2px solid var(--acc-ink); outline-offset: 2px; border-radius: 4px; }
+.wide { width: 100%; }
+input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.actions { display: grid; gap: 10px; grid-template-columns: 1fr; margin-top: 14px; }
+@media (min-width: 420px) { .actions { grid-template-columns: 1fr 1fr; } }
+.actions .send { grid-column: 1 / -1; }
+.status { color: var(--mute); font-size: 14.5px; line-height: 1.5; min-height: 22px; margin: 12px 0 0; overflow-wrap: anywhere; white-space: pre-line; max-width: 68ch; }
+.status.err { color: var(--warn); }
+body.drag section#add { border-top-color: var(--acc); }
+.empty { color: var(--mute); padding: 4px 0 0; max-width: 56ch; }
+#list { display: grid; gap: 12px; }
+article { background: var(--sheet); border: 1px solid var(--rule); border-radius: 12px; padding: 14px 15px 12px; }
+article.on { border-color: var(--acc-ink); }
+.head { display: flex; align-items: center; gap: 14px; }
+.play, .pp { flex: none; width: 48px; height: 48px; min-height: 0; padding: 0; border-radius: 50%; background: var(--ink); color: var(--paper); }
+article.on .play, .pp { background: var(--acc); color: var(--on-acc); }
+.play svg, .pp svg { width: 16px; height: 16px; fill: currentColor; }
+.what { flex: 1; min-width: 0; }
+.name { font: 600 19px/1.25 var(--f-body); letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.meta { font: 500 11px/1.6 var(--f-mono); letter-spacing: 0.04em; text-transform: uppercase; color: var(--mute);
+        margin-top: 3px; font-variant-numeric: tabular-nums; }
+.note { font-size: 15px; line-height: 1.5; margin-top: 6px; overflow-wrap: anywhere; white-space: pre-line; }
+details { margin-top: 12px; border-top: 1px solid var(--rule); }
+summary { cursor: pointer; font: 500 11px/1.2 var(--f-mono); letter-spacing: 0.07em; text-transform: uppercase; color: var(--mute);
+          padding: 16px 0 8px; list-style: none; }
+summary::-webkit-details-marker { display: none; }
+summary::after { content: " +"; color: var(--acc-ink); }
+details[open] summary::after { content: " −"; }
+.field { display: block; margin-top: 12px; }
+.field > span { display: block; font: 500 10.5px/1 var(--f-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--mute); margin-bottom: 6px; }
+input[type=text], input[type=number], textarea, select { width: 100%; padding: 11px 11px; font: 16px/1.3 var(--f-body); border-radius: 8px;
+  border: 1px solid var(--rule); background: var(--paper); color: var(--ink); min-height: 46px; }
+textarea { resize: vertical; min-height: 68px; line-height: 1.5; }
+.mixer { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 6px; background: var(--paper);
+         border: 1px solid var(--rule); border-radius: 10px; padding: 14px 6px 12px; }
+.fader { display: grid; justify-items: center; gap: 8px; }
+.fader b { font: 600 11px/1 var(--f-mono); letter-spacing: 0.06em; }
+.fader input[type=range] { writing-mode: vertical-lr; direction: rtl; width: 44px; height: 150px; min-height: 0; margin: 0; padding: 0; border: 0;
+                           background: transparent; accent-color: var(--acc-ink); touch-action: none; cursor: pointer; }
+.fader output { font: 500 10.5px/1 var(--f-mono); letter-spacing: 0.02em; color: var(--mute); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fader.own output { color: var(--acc-ink); }
+button.small { min-height: 40px; padding: 9px 12px; font: 600 11px/1.2 var(--f-mono); letter-spacing: 0.05em; text-transform: uppercase; margin-top: 10px; }
+.orows { display: grid; gap: 6px; margin-top: 6px; }
+.orow { display: grid; grid-template-columns: 20px minmax(0, 1fr) 62px 40px 40px 40px; gap: 5px; align-items: center; }
+.orow .n { font: 500 11px/1 var(--f-mono); color: var(--mute); font-variant-numeric: tabular-nums; }
+.orow select { padding: 8px 4px 8px 8px; font-size: 15px; min-height: 44px; }
+.orow button { min-height: 0; height: 44px; padding: 0; font: 600 15px/1 var(--f-mono); }
+.ohint { color: var(--mute); font-size: 14.5px; line-height: 1.5; margin-top: 2px; }
+.obtns { display: flex; gap: 8px; flex-wrap: wrap; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
+.chip { font: 500 11px/1 var(--f-mono); letter-spacing: 0.03em; background: var(--faint); border-radius: 4px; padding: 5px 7px;
+        font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.hint { background: var(--faint); border-radius: 10px; padding: 14px 16px 15px; font-size: 15.5px; margin-top: 14px; max-width: 68ch; }
+.hint .tag { display: block; margin-bottom: 5px; font: 600 10.5px/1.2 var(--f-mono); letter-spacing: 0.09em; text-transform: uppercase; color: var(--acc-ink); }
+ol.steps { margin: 14px 0 0; padding: 0 0 0 1.3em; max-width: 62ch; }
+ol.steps li { margin: 6px 0; padding-left: 4px; }
+ol.steps li::marker { font: 600 12px/1 var(--f-mono); color: var(--acc-ink); }
+/* the player: above the views' bar */
+#player { position: fixed; left: 0; right: 0; bottom: calc(var(--tabs) + var(--sab)); background: var(--sheet); border-top: 1.5px solid var(--ink);
+          padding: 12px var(--sar) 12px var(--sal); z-index: 20; }
+#player > div { max-width: 720px; margin: 0 auto; }
+.prow { display: flex; align-items: center; gap: 14px; }
+.ptitle { flex: 1; min-width: 0; }
+.ptitle b { display: block; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ptitle small { display: block; font: 500 11px/1.5 var(--f-mono); letter-spacing: 0.04em; color: var(--mute); font-variant-numeric: tabular-nums;
+                white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#pclose { min-height: 0; width: 44px; height: 44px; padding: 0; font: 500 14px/1 var(--f-mono); }
+canvas { display: block; width: 100%; height: 56px; margin: 10px 0; cursor: pointer; touch-action: none; }
+.pmode { display: flex; gap: 10px; align-items: center; }
+.pmode select { flex: 1; min-width: 0; }
+.pmode label { font: 500 10.5px/1 var(--f-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--mute);
+               display: flex; align-items: center; gap: 8px; }
+.pmode input { width: 76px; }
+footer { margin-top: 40px; padding-top: 16px; border-top: 1px solid var(--rule); font: 500 10.5px/1.7 var(--f-mono);
+         letter-spacing: 0.03em; color: var(--mute); max-width: 80ch; }
+.top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.site-sw { display: inline-flex; border: 1px solid var(--rule-2); border-radius: 8px; overflow: hidden; flex: none; }
+.site-sw a { font: 600 11px/1 var(--f-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--mute);
+             text-decoration: none; padding: 10px 11px; }
+.site-sw a + a { border-left: 1px solid var(--rule-2); }
+.site-sw a[aria-current="page"] { background: var(--ink); color: var(--paper); }
+.title { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.title h1 { min-width: 0; }
+.top .eyebrow { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+a.card { display: block; background: var(--sheet); border: 1px solid var(--rule); border-radius: 12px; padding: 14px 15px 16px;
+         margin: 0 0 12px; text-decoration: none; }
+a.card:hover { color: inherit; border-color: var(--acc-ink); }
+a.card b { display: block; font: 600 19px/1.25 var(--f-body); letter-spacing: -0.01em; }
+a.card b::after { content: " →"; color: var(--acc-ink); }
+a.card > span { color: var(--mute); font-size: 15px; line-height: 1.5; margin-top: 4px; }
+a.card > span[data-l] { display: block; }
+.lang-sw { display: inline-flex; border: 1px solid var(--rule-2); border-radius: 8px; overflow: hidden; flex: none; }
+.lang-sw button { font: 600 11px/1 var(--f-mono); letter-spacing: 0.06em; color: var(--mute); background: transparent;
+                  border: 0; border-radius: 0; padding: 0 12px; min-height: 40px; cursor: pointer; }
+.lang-sw button + button { border-left: 1px solid var(--rule-2); }
+.lang-sw button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+/* the device's state, in the top line: a dot and a word, a tap goes to the FM-1 view */
+#devpill { flex: none; min-height: 40px; padding: 0 12px; border-radius: 8px; background: transparent; color: var(--mute);
+           border: 1px solid var(--rule-2); font: 600 11px/1 var(--f-mono); letter-spacing: 0.06em; text-transform: uppercase; gap: 7px; }
+#devpill i { width: 8px; height: 8px; border-radius: 50%; background: var(--rule-2); }
+#devpill.on { color: var(--ink); }
+#devpill.on i { background: var(--good); }
+/* the three views' bar: at the thumb on a phone */
+nav.tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; background: var(--paper); border-top: 1px solid var(--rule-2);
+           padding: 0 var(--sar) var(--sab) var(--sal); }
+nav.tabs > div { max-width: 720px; margin: 0 auto; display: grid; grid-template-columns: repeat(3, 1fr); height: var(--tabs); }
+nav.tabs button { background: transparent; color: var(--mute); border: 0; border-radius: 0; min-height: 0; padding: 0; flex-direction: column; gap: 5px;
+                  font: 600 10.5px/1 var(--f-mono); letter-spacing: 0.07em; text-transform: uppercase; position: relative; }
+nav.tabs button svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+nav.tabs button[aria-selected="true"] { color: var(--ink); }
+nav.tabs button[aria-selected="true"]::before { content: ""; position: absolute; top: -1px; left: 22%; right: 22%; height: 3px; background: var(--acc); }
+@media (min-width: 760px) {
+  :root { --tabs: 0px; }
+  nav.tabs { position: static; border-top: 0; padding: 0; margin: 14px auto 0; width: 100%; max-width: 720px; background: transparent; }
+  nav.tabs > div { height: 46px; border: 1px solid var(--rule-2); border-radius: 10px; overflow: hidden; margin: 0 var(--sar) 0 var(--sal); }
+  nav.tabs button { flex-direction: row; gap: 8px; font-size: 11.5px; }
+  nav.tabs button svg { width: 18px; height: 18px; }
+  nav.tabs button + button { border-left: 1px solid var(--rule-2); }
+  nav.tabs button[aria-selected="true"] { background: var(--ink); color: var(--paper); }
+  nav.tabs button[aria-selected="true"]::before { display: none; }
+  body { display: flex; flex-direction: column; }
+  header.app { order: 0; } nav.tabs { order: 1; } main { order: 2; width: 100%; padding-top: 0; }
+  main { padding-bottom: 56px; }
+  body.has-player main { padding-bottom: 230px; }
+}
+header.app { max-width: 720px; margin: 0 auto; width: 100%; padding: calc(env(safe-area-inset-top, 0px) + 14px) var(--sar) 0 var(--sal); }
+@media (max-width: 759px) { main { padding-top: 0; } }
+/* the FM-1's view: its files as rows */
+.slots { display: grid; gap: 10px; }
+.slot { background: var(--sheet); border: 1px solid var(--rule); border-radius: 12px; padding: 12px 14px; display: grid;
+        grid-template-columns: 46px minmax(0, 1fr); column-gap: 12px; align-items: center; }
+.slot .letter { font: 800 38px/1 var(--f-dot); text-align: center; }
+.slot.none .letter { color: var(--rule-2); }
+.slot .sname { font: 600 18px/1.25 var(--f-body); letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.slot.none .sname { color: var(--mute); font-weight: 500; }
+.slot .sbtns { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+.slot .sbtns button { padding: 10px 8px; font-size: 15px; }
+progress { appearance: none; -webkit-appearance: none; width: 100%; height: 6px; border: 0; border-radius: 3px; background: var(--rule); margin-top: 14px; display: block; overflow: hidden; }
+progress::-webkit-progress-bar { background: var(--rule); }
+progress::-webkit-progress-value { background: var(--acc); }
+progress::-moz-progress-bar { background: var(--acc); }
+/* a choice (a slot, a project): a sheet from the bottom on a phone */
+dialog { border: 0; padding: 0; background: var(--sheet); color: var(--ink); width: 100%; max-width: 520px; margin: auto auto 0; border-radius: 16px 16px 0 0;
+         border-top: 1.5px solid var(--ink); max-height: 86dvh; }
+dialog::backdrop { background: rgb(0 0 0 / 0.45); }
+dialog form { padding: 18px var(--sar) calc(16px + var(--sab)) var(--sal); display: grid; gap: 10px; }
+dialog h3 { font: 600 13px/1.3 var(--f-mono); letter-spacing: 0.05em; text-transform: uppercase; margin: 0 0 2px; }
+dialog p { color: var(--mute); font-size: 15px; line-height: 1.5; }
+dialog .opts { display: grid; gap: 8px; overflow: auto; max-height: 52dvh; margin: 4px 0; }
+dialog .opt { justify-content: flex-start; text-align: left; background: var(--paper); color: var(--ink); border-color: var(--rule-2); min-height: 56px; gap: 12px; }
+dialog .opt b { font: 800 26px/1 var(--f-dot); width: 30px; flex: none; text-align: center; }
+dialog .opt span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+dialog .opt small { display: block; font: 500 10.5px/1.5 var(--f-mono); letter-spacing: 0.04em; text-transform: uppercase; color: var(--mute); }
+@media (min-width: 760px) { dialog { margin: auto; border-radius: 16px; border: 1.5px solid var(--ink); } }
+:root[lang="en"] [data-l="de"], :root[lang="de"] [data-l="en"] { display: none !important; }
+[hidden] { display: none !important; }
+</style>
+
+</head>
+<body>
+<header class="app">
+  <div class="top">
+    <div class="site-sw" role="group" aria-label="Guide / Library"><a href="../"><span data-l="en">Guide</span><span data-l="de">Anleitung</span></a><a href="#projects" aria-current="page"><span data-l="en">Library</span><span data-l="de">Bibliothek</span></a></div>
+    <div class="lang-sw" role="group" aria-label="Language / Sprache">
+      <button type="button" data-lang="en" aria-pressed="true">EN</button><button type="button" data-lang="de" aria-pressed="false">DE</button>
+    </div>
+  </div>
+  <div class="title"><h1><span data-l="en">Library</span><span data-l="de">Bibliothek</span></h1>
+    <button type="button" id="devpill"><i></i><span id="devpilltext"></span></button></div>
+</header>
+
+<nav class="tabs" aria-label="Views / Ansichten">
+  <div role="tablist">
+    <button type="button" role="tab" id="tab-projects" data-view="projects" aria-controls="view-projects" aria-selected="true">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+      <span><span data-l="en">Projects</span><span data-l="de">Projekte</span></span></button>
+    <button type="button" role="tab" id="tab-device" data-view="device" aria-controls="view-device" aria-selected="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 14h2M11 14h2M15 14h2M7 10h6"/></svg>
+      <span>FM-1</span></button>
+    <button type="button" role="tab" id="tab-info" data-view="info" aria-controls="view-info" aria-selected="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.6v.4"/></svg>
+      <span>Info</span></button>
+  </div>
+</nav>
+
+<main>
+  <div class="view" id="view-projects" role="tabpanel" aria-labelledby="tab-projects">
+    <p class="lede" data-l="en">Keep, play and render the projects of your FM-1, and send them back to it. Everything
+      stays on this device: no account, no upload.</p>
+    <p class="lede" data-l="de">Projekte vom FM-1 sichern, anhören, als WAV rendern und zurück aufs Gerät laden. Alles
+      bleibt auf diesem Gerät: kein Konto, kein Upload.</p>
+
+    <section>
+      <h2><span><span data-l="en">Projects</span><span data-l="de">Projekte</span></span> <small id="count"></small></h2>
+      <div id="list"></div>
+    </section>
+
+    <section id="add">
+      <h2><span data-l="en">Add</span><span data-l="de">Hinzufügen</span></h2>
+      <div class="actions">
+        <button class="wide" id="fromdev" hidden><span data-l="en">Get from the FM-1</span><span data-l="de">Vom FM-1 holen</span></button>
+        <label class="btn ghost wide" for="file" id="pick" tabindex="0" role="button"><span data-l="en">Choose .FM1 files</span><span data-l="de">.FM1-Dateien wählen</span></label>
+      </div>
+      <input id="file" type="file" multiple accept=".fm1,.FM1,.zip,application/zip,application/octet-stream" tabindex="-1">
+      <p class="status" id="status" role="status"></p>
+    </section>
+
+    <section id="backup" hidden>
+      <h2><span data-l="en">Backup</span><span data-l="de">Sicherung</span></h2>
+      <button class="ghost wide" id="zipall"><span data-l="en">Save all projects as a ZIP</span><span data-l="de">Alle Projekte als ZIP sichern</span></button>
+      <p class="hint" data-l="en"><span class="tag">Important</span>The library lives in this browser's storage. That can be
+        lost (browser data cleared, the page not opened for a long time): keep the ZIP file or the .FM1 files as well.
+        The ZIP file can be added again above, on any device.</p>
+      <p class="hint" data-l="de"><span class="tag">Wichtig</span>Die Bibliothek liegt im Speicher dieses Browsers. Der kann
+        verloren gehen (Browserdaten gelöscht, Seite lange nicht geöffnet): bewahre die ZIP-Datei oder die .FM1-Dateien
+        zusätzlich auf. Die ZIP-Datei lässt sich auf jedem Gerät oben wieder hinzufügen.</p>
+    </section>
+  </div>
+
+  <div class="view" id="view-device" role="tabpanel" aria-labelledby="tab-device" hidden>
+    <p class="lede" data-l="en">The projects on your FM-1: copy them into the library, put a project of the library
+      into a slot, empty a slot.</p>
+    <p class="lede" data-l="de">Die Projekte auf deinem FM-1: in die Bibliothek holen, ein Projekt aus der Bibliothek
+      auf einen Platz laden, einen Platz leeren.</p>
+
+    <section id="dev-midi">
+      <h2><span><span data-l="en">Over USB</span><span data-l="de">Über USB</span></span> <small id="devfw"></small></h2>
+      <div id="dev-off">
+        <button class="wide" id="devconnect"><span data-l="en">Connect the FM-1</span><span data-l="de">FM-1 verbinden</span></button>
+        <ol class="steps" data-l="en"><li>Plug the FM-1 into this device with a USB cable (a data cable; on a phone USB-C to USB-C).</li>
+          <li>Tap “Connect the FM-1” and allow MIDI when the browser asks.</li></ol>
+        <ol class="steps" data-l="de"><li>FM-1 per USB-Kabel an dieses Gerät stecken (ein Datenkabel; am Handy USB-C auf USB-C).</li>
+          <li>„FM-1 verbinden“ antippen und MIDI erlauben, wenn der Browser fragt.</li></ol>
+      </div>
+      <div id="dev-on" hidden>
+        <div class="slots" id="slots"></div>
+        <div class="actions">
+          <button id="devall"><span data-l="en">Get all into the library</span><span data-l="de">Alle in die Bibliothek holen</span></button>
+          <button class="ghost" id="devrefresh"><span data-l="en">Read again</span><span data-l="de">Neu einlesen</span></button>
+        </div>
+        <p class="hint" data-l="en"><span class="tag">Good to know</span>Reading stops playback on the FM-1. A project put
+          into a slot replaces what was there; on the FM-1, LOAD it from that slot to hear it. The sample USR1 and the
+          settings are the device's and stay as they are.</p>
+        <p class="hint" data-l="de"><span class="tag">Gut zu wissen</span>Beim Einlesen stoppt das FM-1 die Wiedergabe.
+          Ein Projekt auf einem Platz ersetzt, was dort lag; am FM-1 lädst du es mit LOAD von diesem Platz. Das Sample
+          USR1 und die Einstellungen gehören zum Gerät und bleiben, wie sie sind.</p>
+      </div>
+      <progress id="devprog" max="1" value="0" hidden></progress>
+      <p class="status" id="devstatus" role="status"></p>
+    </section>
+
+    <section id="dev-nomidi" hidden>
+      <h2><span data-l="en">Over USB</span><span data-l="de">Über USB</span></h2>
+      <p class="hint" data-l="en"><span class="tag">Not in this browser</span>This browser cannot talk to the FM-1 directly
+        (iPhone, iPad and Safari have no Web MIDI). Getting projects works with the drive below. To put projects on
+        the FM-1, open this page in Chrome or Edge on an Android phone or a computer.</p>
+      <p class="hint" data-l="de"><span class="tag">Nicht in diesem Browser</span>Dieser Browser kann nicht direkt mit dem
+        FM-1 sprechen (iPhone, iPad und Safari haben kein Web MIDI). Projekte holen geht über das Laufwerk unten. Um
+        Projekte aufs FM-1 zu laden, öffne diese Seite in Chrome oder Edge auf einem Android-Handy oder einem Rechner.</p>
+    </section>
+
+    <section id="dev-disk">
+      <h2><span data-l="en">As a drive</span><span data-l="de">Als Laufwerk</span></h2>
+      <ol class="steps" data-l="en"><li>On the FM-1: MENU › SYSTEM › USB DISK.</li>
+        <li>Plug it in: it appears as the drive “FM-1” (on a phone: in the Files app).</li>
+        <li>Choose its .FM1 files here. CURRENT.FM1 is the music as it is right now.</li></ol>
+      <ol class="steps" data-l="de"><li>Am FM-1: MENU › SYSTEM › USB DISK.</li>
+        <li>Anstecken: es erscheint als Laufwerk „FM-1“ (am Handy: in der Dateien-App).</li>
+        <li>Seine .FM1-Dateien hier wählen. CURRENT.FM1 ist der Stand von gerade eben.</li></ol>
+      <div class="actions"><label class="btn ghost wide send" for="file" id="pick2" tabindex="0" role="button"><span data-l="en">Choose .FM1 files</span><span data-l="de">.FM1-Dateien wählen</span></label></div>
+    </section>
+  </div>
+
+  <div class="view" id="view-info" role="tabpanel" aria-labelledby="tab-info" hidden>
+    <section id="fw">
+      <h2>Firmware</h2>
+      <a class="card" href="../"><b><span data-l="en">User guide</span><span data-l="de">Anleitung</span></b>
+        <span data-l="en">Every function, the installation and the way back to the factory firmware, in English and German.</span>
+        <span data-l="de">Alle Funktionen, Installation und der Weg zurück zur Werks-Firmware, auf Deutsch und Englisch.</span></a>
+      <a class="card" href="https://github.com/JanSchulten/JAN3000-M-Wave-Firmware/releases/download/v0.3-alpha/JAN3000-v0.3-alpha-Installer.zip"><b><span data-l="en">Installer ZIP</span><span data-l="de">Installer-ZIP</span></b>
+        <span data-l="en">Unpack, start START-Mac.command or START-Windows.bat, install in Chrome or Edge. All versions: Releases (below).</span>
+        <span data-l="de">Entpacken, START-Mac.command oder START-Windows.bat starten, in Chrome oder Edge installieren. Alle Versionen: Releases (unten).</span></a>
+      <p class="hint" data-l="en"><span class="tag">Alpha</span>The first public test version. Install at your own risk; read
+        “Getting started” in the guide first.</p>
+      <p class="hint" data-l="de"><span class="tag">Alpha</span>Die erste öffentliche Testversion. Installation auf eigenes
+        Risiko; lies vorher in der Anleitung „Getting started“.</p>
+    </section>
+
+    <footer>
+      JAN3000 v0.3-alpha, based on <a href="https://github.com/hugelton/Felucca">Felucca</a> v1.5.1 by Leo Kuroshita
+      (Hügelton Instruments), GPL-3.0-only. <a href="https://github.com/JanSchulten/JAN3000-M-Wave-Firmware/releases">Releases</a>.
+      <span data-l="en">Source: <a href="https://github.com/JanSchulten/JAN3000-M-Wave-Firmware">github.com/JanSchulten/JAN3000-M-Wave-Firmware</a>.
+        What you hear is computed by the FM-1's firmware here in the browser: the mix as the device sends it over USB
+        audio (44.1 kHz). Chance falls the same way on every render.</span>
+      <span data-l="de">Quelltext: <a href="https://github.com/JanSchulten/JAN3000-M-Wave-Firmware">github.com/JanSchulten/JAN3000-M-Wave-Firmware</a>.
+        Was du hörst, rechnet die Firmware des FM-1 hier im Browser: der Mix, wie ihn das Gerät über USB-Audio ausgibt
+        (44,1 kHz). Zufall fällt bei jedem Rendern gleich.</span>
+    </footer>
+  </div>
+</main>
+
+<div id="player" hidden>
+  <div>
+    <div class="prow">
+      <button class="pp" id="pp"></button>
+      <div class="ptitle"><b id="ptitle"></b><small id="ptime"></small></div>
+      <button class="ghost" id="pclose">✕</button>
+    </div>
+    <canvas id="wave" tabindex="0" role="slider" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"></canvas>
+    <div class="pmode">
+      <select id="pmodesel"></select>
+      <label id="pbarsl"><span data-l="en">Bars</span><span data-l="de">Takte</span> <input id="pbars" type="number" min="1" max="512" inputmode="numeric"></label>
+    </div>
+  </div>
+</div>
+
+<dialog id="sheet"><form method="dialog">
+  <h3 id="sheettitle"></h3>
+  <p id="sheettext"></p>
+  <div class="opts" id="sheetopts"></div>
+  <button class="ghost" value="" id="sheetcancel"></button>
+</form></dialog>
+
+<script type="module">
+import { openStore, importFiles, titleOf, defaultMode, defaultBars, wavOfPcm, libraryZip, exportNames,
+         safeName, siblings, SCENE, SSONG, CHAIN, SCENES, OWN, ORDER_MAX } from "./lib.js";
+import { connect, midiSupported } from "./device.js";
+
+const $ = (id) => document.getElementById(id);
+const FW = "v1.5.1";
+const ICON = { play: '<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M4 2l12 7-12 7z"/></svg>',
+               pause: '<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M3 2h4v14H3zM11 2h4v14h-4z"/></svg>' };
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const fmtSize = (n) => n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.ceil(n / 1024))} KB`;
+const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+const say = (node, t, err) => { node.textContent = t; node.classList.toggle("err", !!err); };
+
+// ---- the page's words: English first, German by the switch. An error is said by its code (lib.js, bounce.js)
+const WORDS = {
+  en: {
+    title: "JAN3000 Library", locale: "en-GB",
+    modes: ["One scene, looped", "Scene song", "Song chain", "All scenes, one after another", "Own scene order"],
+    scenes: (n) => `${n} ${n === 1 ? "scene" : "scenes"}`,
+    mixer: "Track levels", mixReset: "Back to the project's levels", fader: (t) => `Level of track ${t}`,
+    order: "Own scene order", sceneN: (n) => `Scene ${n}`, orderAdd: "+ Add scene", orderClear: "Clear the order",
+    orderHint: "Line the project's scenes up as you like: up to 16 rows, each played 1 to 16 times, each change at the end of the scene as on the FM-1. With a row here it plays as “Own scene order”.",
+    rowUp: (n) => `Row ${n} up`, rowDown: (n) => `Row ${n} down`, rowDel: (n) => `Remove row ${n}`, rowScene: (n) => `Scene of row ${n}`, rowRep: (n) => `Repeats of row ${n}`,
+    chainHint: (slots, files) => `This project's song chain plays project ${slots}, which is not here. Choose ${files} together with this file (one pick from the FM-1's drive) to hear the chain. Until then its scenes play.`,
+    intro: "On the FM-1: MENU › SYSTEM › USB DISK, then choose the files of the drive “FM-1” here (CURRENT.FM1 is the music as it is right now). A ZIP backup of this page works too.",
+    empty: "No projects yet. Add .FM1 files from the FM-1 above.",
+    check: (n) => (n === 1 ? "Checking the file …" : `Checking ${n} files …`),
+    added: (n, t) => (n === 1 ? `“${t}” added.` : `${n} projects added.`),
+    known: (n, f) => (n === 1 ? `${f} is already in the library.` : `${n} files are already in the library.`),
+    nothing: "Nothing added.",
+    slot: (r) => (r.slot === 4 ? "CURRENT" : `Slot ${r.slotName}`), bars: (n) => `${n} ${n === 1 ? "bar" : "bars"}`,
+    more: "More", ftitle: "Title", fnote: "Note", fw: (v) => `Firmware ${v}`,
+    fwHint: (a, b) => `Saved with firmware ${a}; this page runs ${b}: it may sound different from the device.`,
+    saveFm1: "Save .FM1 file", share: "Share / Save to Files", wav: "WAV (mix)", stems: "Stems (ZIP)", del: "Delete",
+    delAsk: (t) => `Delete “${t}” from the library?`, boot: "The FM-1 is starting …",
+    done: (t) => `${t} rendered …`, wavDone: (f, t) => `${f}: ${t}.`, stemsDone: (f, n) => `${f}: mix, T1–T4 and FX (${n}).`,
+    rendering: "rendering …", play: "Play", pause: "Pause", close: "Close the player", position: "Position", what: "What to play",
+    worker: "The render worker could not be started.", wasm: "The firmware (felucca_bounce.wasm) could not be loaded.",
+    err: {
+      notfm1: "Not a .FM1 file (FM1X is missing).", version: (v) => `FM1X version ${v}: this page only knows version 1.`,
+      short: (a, b) => `The file is incomplete (${a} of ${b} bytes).`, head: "The file's header is damaged.",
+      table: "The file's table of contents is damaged.", outside: (t) => `${t}: lies outside the file.`,
+      crc: (t) => `${t}: wrong checksum, the file is damaged.`, noproj: "The file holds no project.",
+      load: "The project could not be loaded.", nosong: "The project has no scene song.", nochain: "The project has no song chain.",
+      noplay: "PLAY did not start.", noorder: "The own scene order has no rows.", chainmiss: (p) => `The song chain plays project ${p}: not in the library.`, silent: "The device no longer gives any sound.", nozip: "Not a ZIP file.",
+      zipbad: "The ZIP file is damaged.", zipshort: "The ZIP file is incomplete.", zipinflate: (n) => `${n}: cannot be unpacked.`,
+      zipmethod: (n) => `${n}: unknown ZIP compression.`, ziplen: (n) => `${n}: wrong length in the ZIP file.`,
+      zipnofm1: "The ZIP file holds no .FM1 file.", noidb: "This browser has no storage for the library (IndexedDB).",
+      openfail: "The library could not be opened." },
+  },
+  de: {
+    title: "JAN3000 Bibliothek", locale: "de-DE",
+    modes: ["Eine Szene, wiederholt", "Szenen-Song", "Song-Kette", "Alle Szenen nacheinander", "Eigene Szenenfolge"],
+    scenes: (n) => `${n} ${n === 1 ? "Szene" : "Szenen"}`,
+    mixer: "Pegel der Tracks", mixReset: "Zurück zu den Pegeln des Projekts", fader: (t) => `Pegel von Track ${t}`,
+    order: "Eigene Szenenfolge", sceneN: (n) => `Szene ${n}`, orderAdd: "+ Szene hinzufügen", orderClear: "Folge löschen",
+    orderHint: "Reihe die Szenen des Projekts nach Belieben aneinander: bis zu 16 Zeilen, jede 1- bis 16-mal gespielt, jeder Wechsel am Ende der Szene wie am FM-1. Mit einer Zeile hier spielt sie als „Eigene Szenenfolge“.",
+    rowUp: (n) => `Zeile ${n} nach oben`, rowDown: (n) => `Zeile ${n} nach unten`, rowDel: (n) => `Zeile ${n} entfernen`, rowScene: (n) => `Szene von Zeile ${n}`, rowRep: (n) => `Wiederholungen von Zeile ${n}`,
+    chainHint: (slots, files) => `Die Song-Kette dieses Projekts spielt Projekt ${slots}, das hier fehlt. Wähle ${files} zusammen mit dieser Datei (in einem Zug vom Laufwerk des FM-1), um die Kette zu hören. Bis dahin spielen seine Szenen.`,
+    intro: "Am FM-1: MENU › SYSTEM › USB DISK, dann die Dateien vom Laufwerk „FM-1“ hier wählen (CURRENT.FM1 ist der Stand von gerade eben). Auch eine ZIP-Sicherung dieser Seite geht.",
+    empty: "Noch keine Projekte. Füge oben .FM1-Dateien vom FM-1 hinzu.",
+    check: (n) => (n === 1 ? "Die Datei wird geprüft …" : `${n} Dateien werden geprüft …`),
+    added: (n, t) => (n === 1 ? `„${t}“ hinzugefügt.` : `${n} Projekte hinzugefügt.`),
+    known: (n, f) => (n === 1 ? `${f} ist schon in der Bibliothek.` : `${n} Dateien sind schon in der Bibliothek.`),
+    nothing: "Nichts hinzugefügt.",
+    slot: (r) => (r.slot === 4 ? "CURRENT" : `Platz ${r.slotName}`), bars: (n) => `${n} ${n === 1 ? "Takt" : "Takte"}`,
+    more: "Mehr", ftitle: "Titel", fnote: "Notiz", fw: (v) => `Firmware ${v}`,
+    fwHint: (a, b) => `Gesichert mit Firmware ${a}, hier rechnet ${b}: es kann anders klingen als auf dem Gerät.`,
+    saveFm1: ".FM1-Datei sichern", share: "Teilen / In Dateien sichern", wav: "WAV (Mix)", stems: "Einzelspuren (ZIP)", del: "Löschen",
+    delAsk: (t) => `„${t}“ aus der Bibliothek löschen?`, boot: "Das FM-1 startet …",
+    done: (t) => `${t} gerechnet …`, wavDone: (f, t) => `${f}: ${t}.`, stemsDone: (f, n) => `${f}: Mix, T1–T4 und FX (${n}).`,
+    rendering: "rechnet …", play: "Abspielen", pause: "Pause", close: "Player schließen", position: "Position", what: "Was spielen",
+    worker: "Der Rechen-Worker ließ sich nicht starten.", wasm: "Die Firmware (felucca_bounce.wasm) ließ sich nicht laden.",
+    err: {
+      notfm1: "Keine .FM1-Datei (FM1X fehlt).", version: (v) => `FM1X Version ${v}: diese Seite kennt nur Version 1.`,
+      short: (a, b) => `Die Datei ist unvollständig (${a} von ${b} Bytes).`, head: "Der Kopf der Datei ist beschädigt.",
+      table: "Das Inhaltsverzeichnis der Datei ist beschädigt.", outside: (t) => `${t}: liegt außerhalb.`,
+      crc: (t) => `${t}: Prüfsumme falsch, die Datei ist beschädigt.`, noproj: "Die Datei enthält kein Projekt.",
+      load: "Das Projekt ließ sich nicht laden.", nosong: "Das Projekt hat keinen Szenen-Song.", nochain: "Das Projekt hat keine Song-Kette.",
+      noplay: "PLAY ging nicht.", noorder: "Die eigene Szenenfolge hat keine Zeilen.", chainmiss: (p) => `Die Song-Kette spielt Projekt ${p}: nicht in der Bibliothek.`, silent: "Das Gerät gibt keinen Ton mehr aus.", nozip: "Keine ZIP-Datei.",
+      zipbad: "Die ZIP-Datei ist beschädigt.", zipshort: "Die ZIP-Datei ist unvollständig.", zipinflate: (n) => `${n}: lässt sich nicht entpacken.`,
+      zipmethod: (n) => `${n}: unbekannte ZIP-Kompression.`, ziplen: (n) => `${n}: falsche Länge in der ZIP-Datei.`,
+      zipnofm1: "Die ZIP-Datei enthält keine .FM1-Datei.", noidb: "Dieser Browser hat keinen Speicher für die Bibliothek (IndexedDB).",
+      openfail: "Die Bibliothek ließ sich nicht öffnen." },
+  },
+};
+// the words of the FM-1's view and of sending (device.js: its errors by their codes)
+Object.assign(WORDS.en, {
+  pillOn: "Connected", pillOff: "Connect", cancel: "Cancel", unnamed: "No name", slotEmpty: "Empty", now: "The music right now",
+  slotN: (l) => `Slot ${l}`, get: "Get", put: "Put a project here", swap: "Replace", clear: "Empty",
+  send: "Send to the FM-1", chooseSlot: "Which slot?", chooseSlotText: (t) => `“${t}” goes into the slot you pick.`,
+  replaces: "is replaced", replacesText: (n) => `“${n}” in this slot is replaced.`,
+  chooseProj: (l) => `Which project into slot ${l}?`, noProjects: "The library is empty: get or add a project first.",
+  devConnecting: "Looking for the FM-1 …", devGone: "The FM-1 is no longer connected.",
+  devOld: "This FM-1's firmware cannot hand over whole projects yet. Install the current JAN3000 firmware (Info), or use the drive below.",
+  devRead: (n) => (n === 1 ? "1 project slot in use." : `${n} project slots in use.`), devReading: "Reading the FM-1 …",
+  devWriting: (t, l) => `“${t}” goes to slot ${l} …`, putDone: (t, l) => `“${t}” is in slot ${l}. On the FM-1: LOAD it from there.`,
+  eraseDone: (l) => `Slot ${l} is empty.`, eraseAsk: (l, n) => `Empty slot ${l} on the FM-1 (“${n}”)? This cannot be undone.`,
+});
+Object.assign(WORDS.en.err, {
+  nomidi: "This browser has no Web MIDI.", denied: "MIDI was not allowed. Allow it for this page in the browser's settings.",
+  nodevice: "No FM-1 found. Is it plugged in and switched on, and not in USB DISK mode?", devargs: "The FM-1 did not understand the request.",
+  devcheck: "The FM-1 refused the project: its bytes do not hold.", devplaying: "The FM-1 is playing and did not stop. Press STOP and try again.",
+  devflash: "The FM-1 could not write its memory.", devstale: "The FM-1 changed meanwhile. Read it again.",
+  devrc: (rc) => `The FM-1 refused (${rc}).`, devreply: "The FM-1's answer cannot be read.", devgone: "The FM-1 is no longer connected.",
+  devbusy: "The FM-1 is still busy.", devsilent: "The FM-1 does not answer. Is the JAN3000 firmware on it?",
+  devchanged: "The FM-1 changed while it was read. Try again.",
+});
+Object.assign(WORDS.de, {
+  pillOn: "Verbunden", pillOff: "Verbinden", cancel: "Abbrechen", unnamed: "Ohne Namen", slotEmpty: "Leer", now: "Der Stand von gerade eben",
+  slotN: (l) => `Platz ${l}`, get: "Holen", put: "Projekt hierher laden", swap: "Ersetzen", clear: "Leeren",
+  send: "Aufs FM-1 laden", chooseSlot: "Auf welchen Platz?", chooseSlotText: (t) => `„${t}“ kommt auf den Platz, den du wählst.`,
+  replaces: "wird ersetzt", replacesText: (n) => `„${n}“ auf diesem Platz wird ersetzt.`,
+  chooseProj: (l) => `Welches Projekt auf Platz ${l}?`, noProjects: "Die Bibliothek ist leer: hole oder füge erst ein Projekt hinzu.",
+  devConnecting: "Das FM-1 wird gesucht …", devGone: "Das FM-1 ist nicht mehr verbunden.",
+  devOld: "Die Firmware dieses FM-1 kann noch keine ganzen Projekte übergeben. Installiere die aktuelle JAN3000-Firmware (Info) oder nimm das Laufwerk unten.",
+  devRead: (n) => (n === 1 ? "1 Projektplatz belegt." : `${n} Projektplätze belegt.`), devReading: "Das FM-1 wird gelesen …",
+  devWriting: (t, l) => `„${t}“ geht auf Platz ${l} …`, putDone: (t, l) => `„${t}“ liegt auf Platz ${l}. Am FM-1: mit LOAD von dort laden.`,
+  eraseDone: (l) => `Platz ${l} ist leer.`, eraseAsk: (l, n) => `Platz ${l} auf dem FM-1 leeren („${n}“)? Das lässt sich nicht rückgängig machen.`,
+});
+Object.assign(WORDS.de.err, {
+  nomidi: "Dieser Browser hat kein Web MIDI.", denied: "MIDI wurde nicht erlaubt. Erlaube es für diese Seite in den Einstellungen des Browsers.",
+  nodevice: "Kein FM-1 gefunden. Ist es angesteckt und eingeschaltet, und nicht im USB-DISK-Modus?", devargs: "Das FM-1 hat die Anfrage nicht verstanden.",
+  devcheck: "Das FM-1 hat das Projekt abgelehnt: seine Bytes stimmen nicht.", devplaying: "Das FM-1 spielt und hat nicht gestoppt. Drücke STOP und versuche es noch einmal.",
+  devflash: "Das FM-1 konnte seinen Speicher nicht schreiben.", devstale: "Das FM-1 hat sich inzwischen geändert. Lies es neu ein.",
+  devrc: (rc) => `Das FM-1 hat abgelehnt (${rc}).`, devreply: "Die Antwort des FM-1 lässt sich nicht lesen.", devgone: "Das FM-1 ist nicht mehr verbunden.",
+  devbusy: "Das FM-1 ist noch beschäftigt.", devsilent: "Das FM-1 antwortet nicht. Ist die JAN3000-Firmware darauf?",
+  devchanged: "Das FM-1 hat sich beim Lesen geändert. Versuche es noch einmal.",
+});
+let lang = document.documentElement.lang === "de" ? "de" : "en", W = WORDS[lang];
+const fmtDate = (ms) => new Date(ms).toLocaleString(W.locale, { dateStyle: "medium", timeStyle: "short" });
+// an error (or an import's refusal: {why, code, args}) in the page's language; one without a code as it says itself
+const errText = (e) => { if (e.say) return W[e.say]; const f = e.code && W.err[e.code]; return typeof f === "function" ? f(...(e.args || [])) : f || e.why || e.message || String(e); };
+const coded = (code) => Object.assign(new Error(code), { code, args: [] });
+// the line under "Add": kept as what makes it, so it follows the language
+let status = { text: () => W.intro, err: false };
+const setStatus = (text, err = false) => { status = { text, err }; say($("status"), text(), err); };
+
+let store = null, recs = [];
+const wasmReady = fetch("felucca_bounce.wasm").then((r) => {
+  if (!r.ok) throw new Error(`felucca_bounce.wasm: ${r.status}`);
+  return r.arrayBuffer();
+}).then((b) => WebAssembly.compile(b));
+wasmReady.catch(() => {});
+
+// a job in a worker of its own (web/library/worker.js). on(message) returns true at the job's last message.
+// stop() ends it at once
+function job(m, on) {
+  const w = new Worker("worker.js", { type: "module" });
+  let stop;
+  const done = new Promise((ok, no) => {
+    stop = () => { w.terminate(); no(Object.assign(new Error("stopped"), { stopped: true })); };
+    w.onmessage = ({ data }) => {
+      if (data.type === "error") { w.terminate(); no(Object.assign(new Error(data.message), { code: data.code, args: data.args })); }
+      else if (on(data) === true) { w.terminate(); ok(); }
+    };
+    w.onerror = () => { w.terminate(); no(Object.assign(new Error("worker"), { say: "worker" })); };
+    wasmReady.then((wasm) => w.postMessage({ ...m, wasm }), () => no(Object.assign(new Error("wasm"), { say: "wasm" })));
+  });
+  done.catch(() => {});
+  return { done, stop };
+}
+const look = (bytes) => { let info; return job({ job: "inspect", bytes }, (d) => { info = d.info; return true; }).done.then(() => info); };
+// what a record plays: the mode chosen for it if the project has that, else what the FM-1 would (lib.js defaultMode:
+// its song, else its scenes in a row); for a SONG chain the other slots' files taken in with it (sib)
+const optsOf = (r) => {
+  const { sib, miss } = siblings(r, recs);
+  const has = (m) => m === SCENE || m === SCENES || (m === SSONG && r.info.has[0]) || (m === CHAIN && r.info.has[1]) ||
+                     (m === OWN && !!(r.order && r.order.length));
+  return { mode: r.mode >= 0 && has(r.mode) ? r.mode : defaultMode(r.info, miss.length), bars: r.bars || defaultBars(r.info), sib, miss };
+};
+const SLOTS = "ABCD";
+const jobOpts = (r) => { const { mode, bars, sib } = optsOf(r); return { mode, bars, sib, levels: r.levels || null, order: r.order || [] }; };
+// the scenes a record's project holds (0..15; not known yet, from a record taken in before the page knew: all 16)
+const usedScenes = (r) => { const m = r.info.sceneMask; return [...Array(16).keys()].filter((k) => m == null || (m >> k & 1)); };
+// the tracks' levels: the project's own (what the firmware read from the file), a record's (its faders), in dB
+let DB = null;
+const ownLevel = (r, t) => (r.info.levels ? r.info.levels[t] : 104);
+const levelOf = (r, t) => (r.levels && r.levels[t] != null ? r.levels[t] : ownLevel(r, t));
+const dbText = (v) => { const d = DB ? DB[v] : NaN; return d === -Infinity ? "−∞ dB" : Number.isFinite(d) ? `${d > 0 ? "+" : d < 0 ? "−" : ""}${Math.abs(d).toFixed(1)} dB` : String(v); };
+
+function download(blob, name) {
+  const u = URL.createObjectURL(blob), a = el("a", { href: u, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(u), 60000);
+}
+const fm1File = (r) => new File([r.bytes], exportNames([r])[0], { type: "application/octet-stream" });
+const canShare = (() => { try { return !!navigator.canShare && navigator.canShare({ files: [new File([new Uint8Array(4)], "A.FM1", { type: "application/octet-stream" })] }); }
+                          catch { return false; } })();
+
+// ---- the player: the master as 16-bit pieces from the worker, scheduled a little ahead of the clock
+const SEG = 22050, AHEAD = 1.5, PEAK = 512;
+const P = { rec: null, ctx: null, rate: 44100, pcm: [], starts: [], frames: 0, done: false, planned: 0, peaks: [],
+            top: 0, playing: false, anchorT: 0, anchorF: 0, nextT: 0, nextF: 0, pos: 0, srcs: new Set(), job: null, err: null };
+
+function audio() {
+  if (!P.ctx) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    try { P.ctx = new AC({ sampleRate: 44100, latencyHint: "playback" }); } catch { P.ctx = new AC(); }
+    try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch { /* (iOS: sound with the mute switch on) */ }
+  }
+  if (P.ctx.state !== "running") P.ctx.resume().catch(() => {});
+  return P.ctx;
+}
+function copyOut(from, n, L, R) {
+  let lo = 0, hi = P.starts.length - 1;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (P.starts[mid] <= from) lo = mid; else hi = mid - 1; }
+  for (let o = 0, k = lo; o < n; k++) {
+    const c = P.pcm[k], i0 = from + o - P.starts[k], m = Math.min(n - o, c.length / 2 - i0);
+    for (let i = 0; i < m; i++) { L[o + i] = c[2 * (i0 + i)] / 32768; R[o + i] = c[2 * (i0 + i) + 1] / 32768; }
+    o += m;
+  }
+}
+function silence() {
+  for (const s of P.srcs) { s.onended = null; try { s.stop(); } catch { /* not started */ } s.disconnect(); }
+  P.srcs.clear();
+}
+function schedule() {
+  if (!P.playing || !P.ctx) return;
+  const now = P.ctx.currentTime;
+  if (P.nextT < now + 0.02) {                             // the start, or the render fell behind: from here on
+    P.nextT = now + 0.06;
+    P.anchorT = P.nextT;
+    P.anchorF = P.nextF;
+  }
+  while (P.nextT < now + AHEAD && P.nextF < P.frames) {
+    const n = Math.min(SEG, P.frames - P.nextF), buf = P.ctx.createBuffer(2, n, P.rate);
+    copyOut(P.nextF, n, buf.getChannelData(0), buf.getChannelData(1));
+    const s = P.ctx.createBufferSource();
+    s.buffer = buf;
+    s.connect(P.ctx.destination);
+    s.start(P.nextT);
+    s.onended = () => { P.srcs.delete(s); s.disconnect(); };
+    P.srcs.add(s);
+    P.nextT += n / P.rate;
+    P.nextF += n;
+  }
+}
+const position = () => !P.playing || !P.ctx ? P.pos :
+  Math.max(P.anchorF, Math.min(P.nextF, P.anchorF + (P.ctx.currentTime - P.anchorT) * P.rate));
+function pause() {
+  if (!P.playing) return;
+  P.pos = position();
+  P.playing = false;
+  silence();
+}
+function resume() {
+  if (P.playing || !P.rec) return;
+  audio();
+  if (P.done && P.pos >= P.frames) P.pos = 0;
+  P.nextF = Math.floor(P.pos);
+  P.nextT = 0;
+  P.playing = true;
+  schedule();
+}
+function seek(frame) {
+  const f = Math.max(0, Math.min(P.frames, Math.floor(frame)));
+  if (P.playing) { silence(); P.nextF = f; P.nextT = 0; schedule(); } else P.pos = f;
+}
+function unload() {
+  if (P.job) P.job.stop();
+  silence();
+  Object.assign(P, { rec: null, pcm: [], starts: [], frames: 0, done: false, planned: 0, peaks: [], top: 0, playing: false,
+                     pos: 0, nextF: 0, nextT: 0, job: null, err: null });
+}
+// load a record into the player and start: its render begins, the sound follows as soon as the first piece is there
+// (at, playing: where it goes on and whether it sounds, for a render made again while it plays: the faders)
+function load(rec, at = 0, playing = true) {
+  unload();
+  audio();                                                // (inside the tap: iOS lets sound start only there)
+  P.rec = rec;
+  P.rate = rec.info.rate;
+  P.nextF = P.anchorF = P.pos = Math.max(0, Math.floor(at));
+  P.playing = playing;
+  const mine = P.job = job({ job: "play", bytes: rec.bytes, opts: jobOpts(rec) }, (d) => {
+    if (P.job !== mine) return true;
+    if (d.type === "audio") {
+      P.starts.push(P.frames);
+      P.pcm.push(d.pcm);
+      for (let i = 0, f = P.frames; i < d.pcm.length; i += 2, f++) {
+        const k = (f / PEAK) | 0, v = Math.max(Math.abs(d.pcm[i]), Math.abs(d.pcm[i + 1]));
+        if (!(P.peaks[k] >= v)) P.peaks[k] = v;
+        if (v > P.top) P.top = v;
+      }
+      P.frames += d.pcm.length / 2;
+      P.planned = d.total;
+      schedule();
+    } else if (d.type === "done") {
+      P.done = true;
+      schedule();
+      return true;
+    }
+  });
+  mine.done.catch((err) => { if (P.job === mine && !err.stopped) { P.err = err; P.done = true; P.playing = false; silence(); } });
+  showPlayer();
+}
+setInterval(() => {
+  if (!P.rec) return;
+  schedule();
+  if (P.playing && P.done && position() >= P.frames) { P.playing = false; P.pos = P.frames; silence(); }
+}, 100);
+
+// ---- the player's bar
+const wave = $("wave"), g = wave.getContext("2d");
+function span() {                                          // the frames the bar stands for
+  if (P.done) return Math.max(1, P.frames);
+  return Math.max(1, P.frames, P.planned ? P.planned * P.rate / 1000 : 0);
+}
+function draw() {
+  const dpr = window.devicePixelRatio || 1, w = Math.round(wave.clientWidth * dpr), h = Math.round(wave.clientHeight * dpr);
+  if (!w || !h) return;
+  if (wave.width !== w || wave.height !== h) { wave.width = w; wave.height = h; }
+  const css = getComputedStyle(document.documentElement), total = span(), pos = position();
+  const cols = Math.floor(w / (3 * dpr)), bw = 2 * dpr, px = pos / total * cols;
+  const top = Math.max(P.top, 1024);                       // the loudest piece fills the height (a quiet project too)
+  g.clearRect(0, 0, w, h);
+  for (let x = 0; x < cols; x++) {
+    const a = Math.floor(x / cols * total / PEAK), b = Math.max(a + 1, Math.floor((x + 1) / cols * total / PEAK));
+    let v = -1;
+    for (let k = a; k < b && k < P.peaks.length; k++) if (P.peaks[k] > v) v = P.peaks[k];
+    const bar = v < 0 ? dpr : Math.max(dpr, v / top * (h - 2 * dpr));
+    g.fillStyle = css.getPropertyValue(v >= 0 && x < px ? "--acc" : v >= 0 ? "--rule-2" : "--rule");
+    g.fillRect(x * 3 * dpr, (h - bar) / 2, bw, bar);
+  }
+}
+function frame() {
+  if (P.rec) {
+    const secs = position() / P.rate, len = P.frames / P.rate;
+    $("pp").innerHTML = P.playing ? ICON.pause : ICON.play;
+    $("pp").setAttribute("aria-label", P.playing ? W.pause : W.play);
+    const t = `${fmtTime(secs)} / ${fmtTime(len)}`;
+    $("ptime").textContent = P.err ? errText(P.err) : P.done ? t : `${t} · ${W.rendering}`;
+    $("ptime").style.color = P.err ? "var(--warn)" : "";
+    wave.setAttribute("aria-valuemax", String(Math.round(len)));
+    wave.setAttribute("aria-valuenow", String(Math.round(secs)));
+    wave.setAttribute("aria-valuetext", t);
+    draw();
+  }
+  for (const a of document.querySelectorAll("#list article")) {
+    const on = P.rec && a.dataset.key === P.rec.key, b = a.querySelector(".play");
+    a.classList.toggle("on", !!on);
+    const icon = on && P.playing ? "pause" : "play";
+    if (b.dataset.icon !== icon) { b.dataset.icon = icon; b.innerHTML = ICON[icon]; }
+    b.setAttribute("aria-label", icon === "pause" ? W.pause : W.play);
+  }
+  requestAnimationFrame(frame);
+}
+function showPlayer() {
+  const r = P.rec, o = optsOf(r);
+  $("player").hidden = false;
+  document.body.classList.add("has-player");
+  $("ptitle").textContent = titleOf(r);
+  $("pclose").setAttribute("aria-label", W.close);
+  wave.setAttribute("aria-label", W.position);
+  $("pmodesel").setAttribute("aria-label", W.what);
+  $("pmodesel").replaceChildren(...[SSONG, CHAIN, OWN, SCENES, SCENE].map((i) =>
+    el("option", { value: String(i), textContent: W.modes[i], selected: i === o.mode,
+                   disabled: (i === SSONG && !r.info.has[0]) || (i === CHAIN && !r.info.has[1]) || (i === OWN && !(r.order && r.order.length)) })));
+  $("pbars").value = o.bars;
+  $("pbarsl").hidden = o.mode !== SCENE;
+}
+function hidePlayer() {
+  unload();
+  $("player").hidden = true;
+  document.body.classList.remove("has-player");
+}
+$("pp").addEventListener("click", () => (P.playing ? pause() : resume()));
+$("pclose").addEventListener("click", hidePlayer);
+async function remode() {
+  const r = P.rec;
+  if (!r) return;
+  r.mode = +$("pmodesel").value;
+  r.bars = Math.max(1, Math.min(512, Math.round(+$("pbars").value) || defaultBars(r.info)));
+  await store.put(r).catch(() => {});
+  render();
+  load(r);
+}
+$("pmodesel").addEventListener("change", remode);
+$("pbars").addEventListener("change", remode);
+const seekAt = (e) => { const b = wave.getBoundingClientRect(); seek((e.clientX - b.left) / b.width * span()); };
+wave.addEventListener("pointerdown", (e) => { wave.setPointerCapture(e.pointerId); seekAt(e); });
+wave.addEventListener("pointermove", (e) => { if (e.buttons) seekAt(e); });
+wave.addEventListener("keydown", (e) => {
+  const d = { ArrowLeft: -5, ArrowRight: 5, Home: -1e9, End: 1e9 }[e.key];
+  if (d) { e.preventDefault(); seek(position() + d * P.rate); }
+  if (e.key === " " || e.key === "Enter") { e.preventDefault(); P.playing ? pause() : resume(); }
+});
+
+// ---- the list
+// the master of a record, whole: the player's if it holds this record's, else rendered now
+async function master(rec, row) {
+  if (P.rec === rec && P.done && !P.err) return { chunks: P.pcm, frames: P.frames, rate: P.rate };
+  const chunks = [];
+  let out;
+  await job({ job: "play", bytes: rec.bytes, opts: jobOpts(rec) }, (d) => {
+    if (d.type === "audio") { chunks.push(d.pcm); say(row, W.done(fmtTime(d.ms / 1000))); }
+    else if (d.type === "done") { out = { chunks, frames: d.frames, rate: d.rate }; return true; }
+  }).done;
+  return out;
+}
+function card(r) {
+  const o = optsOf(r), row = el("p", { className: "status" });
+  const meta = [W.slot(r), `${r.info.bpm} BPM`, o.mode === OWN ? `${W.modes[OWN]} (${r.order.length})` : o.mode === SCENE ? W.bars(o.bars) : o.mode === SCENES ? W.scenes(r.info.scenes || 1) : W.modes[o.mode],
+                fmtDate(r.added)].join(" · ");
+  const busy = async (btn, fn) => {
+    btn.disabled = true;
+    try { await fn(); } catch (err) { if (!err.stopped && err.name !== "AbortError") say(row, errText(err), true); }
+    btn.disabled = false;
+  };
+  const b = (text, cls, fn) => { const x = el("button", { className: cls, textContent: text }); x.addEventListener("click", () => busy(x, fn)); return x; };
+  const title = el("input", { type: "text", value: r.title, placeholder: r.name || r.file, maxLength: 60 });
+  const note = el("textarea", { value: r.note, maxLength: 500 });
+  const save = async () => { r.title = title.value.trim(); r.note = note.value.trim(); await store.put(r); render(r.key); if (P.rec === r) $("ptitle").textContent = titleOf(r); };
+  title.addEventListener("change", save);
+  note.addEventListener("change", save);
+  const play = el("button", { className: "play" });
+  play.addEventListener("click", () => { if (P.rec !== r) load(r); else if (P.playing) pause(); else resume(); });
+  const base = safeName(titleOf(r)).toUpperCase();
+  const acts = el("div", { className: "actions" },
+    ...(HAS_MIDI ? [b(W.send, "send", () => sendTo(r))] : []),
+    b(W.saveFm1, "ghost", async () => download(new Blob([r.bytes], { type: "application/octet-stream" }), exportNames([r])[0])),
+    ...(canShare ? [b(W.share, "ghost", () => navigator.share({ files: [fm1File(r)], title: titleOf(r) }))] : []),
+    b(W.wav, "ghost", async () => {
+      say(row, W.boot);
+      const m = await master(r, row);
+      download(new Blob(wavOfPcm(m.chunks, m.frames, m.rate), { type: "audio/wav" }), `${base}_MIX.wav`);
+      say(row, W.wavDone(`${base}_MIX.wav`, fmtTime(m.frames / m.rate)));
+    }),
+    b(W.stems, "ghost", async () => {
+      say(row, W.boot);
+      let blob;
+      await job({ job: "stems", bytes: r.bytes, opts: jobOpts(r), base }, (d) => {
+        if (d.type === "progress") say(row, W.done(fmtTime(d.ms / 1000)));
+        else if (d.type === "zip") { blob = d.blob; return true; }
+      }).done;
+      download(blob, `${base}.zip`);
+      say(row, W.stemsDone(`${base}.zip`, fmtSize(blob.size)));
+    }),
+    b(W.del, "danger", async () => {
+      if (!confirm(W.delAsk(titleOf(r)))) return;
+      if (P.rec === r) hidePlayer();
+      await store.remove(r.key);
+      recs = recs.filter((x) => x !== r);
+      render();
+    }));
+  const faders = [0, 1, 2, 3].map((t) => {
+    const input = el("input", { type: "range", min: "0", max: "127", step: "1", value: String(levelOf(r, t)) });
+    const out = el("output", { textContent: dbText(levelOf(r, t)) });
+    const box = el("label", { className: "fader" }, el("b", { textContent: `T${t + 1}` }), input, out);
+    input.setAttribute("aria-label", W.fader(t + 1));
+    const show = () => { out.textContent = dbText(+input.value); box.classList.toggle("own", +input.value !== ownLevel(r, t)); };
+    show();
+    input.addEventListener("input", show);
+    input.addEventListener("change", () => setLevels(faders.map((f) => +f.input.value)));
+    return { input, box, show };
+  });
+  // the faders' levels kept with the record (none when they are the project's own); what plays is rendered again
+  // from where it is
+  const setLevels = async (v) => {
+    r.levels = v.every((x, t) => x === ownLevel(r, t)) ? null : v;
+    faders.forEach((f, t) => { f.input.value = String(levelOf(r, t)); f.show(); });
+    reset.hidden = !r.levels;
+    await store.put(r).catch(() => {});
+    if (P.rec === r) load(r, position(), P.playing);
+  };
+  const reset = el("button", { className: "ghost small mixreset", textContent: W.mixReset, hidden: !r.levels });
+  reset.addEventListener("click", () => setLevels([0, 1, 2, 3].map((t) => ownLevel(r, t))));
+  // the own order: rows of {scene, repeat}, kept with the record; with a row it is what plays (OWN), none: what played
+  // before. What plays is rendered again from its start
+  const used = usedScenes(r), rows = r.order || [];
+  const setOrder = async (v) => {
+    r.order = v.length ? v.slice(0, ORDER_MAX) : null;
+    if (r.order) r.mode = OWN; else if (r.mode === OWN) r.mode = -1;
+    await store.put(r).catch(() => {});
+    render(r.key);
+    if (P.rec === r) load(r, 0, P.playing);
+  };
+  const edit = (i, row) => setOrder(rows.map((x, k) => (k === i ? row : x)));
+  const move = (i, d) => { const v = rows.slice(); [v[i], v[i + d]] = [v[i + d], v[i]]; setOrder(v); };
+  const orderRows = rows.map((x, i) => {
+    const sc = el("select", {}, ...[...new Set([...used, x.scene])].sort((p, q) => p - q).map((k) =>
+      el("option", { value: String(k), textContent: W.sceneN(k + 1), selected: k === x.scene })));
+    const rp = el("select", {}, ...Array.from({ length: 16 }, (_, k) =>
+      el("option", { value: String(k + 1), textContent: `×${k + 1}`, selected: k + 1 === x.repeat })));
+    sc.setAttribute("aria-label", W.rowScene(i + 1));
+    rp.setAttribute("aria-label", W.rowRep(i + 1));
+    sc.addEventListener("change", () => edit(i, { scene: +sc.value, repeat: x.repeat }));
+    rp.addEventListener("change", () => edit(i, { scene: x.scene, repeat: +rp.value }));
+    const ib = (text, label, off, fn) => { const k = el("button", { className: "ghost", textContent: text, disabled: off }); k.setAttribute("aria-label", label); k.addEventListener("click", fn); return k; };
+    return el("div", { className: "orow" }, el("span", { className: "n", textContent: String(i + 1).padStart(2, "0") }), sc, rp,
+      ib("↑", W.rowUp(i + 1), i === 0, () => move(i, -1)), ib("↓", W.rowDown(i + 1), i === rows.length - 1, () => move(i, 1)),
+      ib("✕", W.rowDel(i + 1), false, () => setOrder(rows.filter((_, k) => k !== i))));
+  });
+  const addRow = el("button", { className: "ghost small", textContent: W.orderAdd, disabled: rows.length >= ORDER_MAX });
+  addRow.addEventListener("click", () => {             // the scene after the last row's, round to the first
+    const last = rows.length ? rows[rows.length - 1].scene : -1, next = used.find((k) => k > last);
+    setOrder([...rows, { scene: next != null ? next : used[0] || 0, repeat: 1 }]);
+  });
+  const clearRows = el("button", { className: "ghost small", textContent: W.orderClear, hidden: !rows.length });
+  clearRows.addEventListener("click", () => setOrder([]));
+  const more = el("details", {},
+    el("summary", { textContent: W.more }),
+    el("div", { className: "field" }, el("span", { textContent: W.mixer }), el("div", { className: "mixer" }, ...faders.map((f) => f.box)), reset),
+    el("div", { className: "field order" }, el("span", { textContent: W.order }),
+       ...(rows.length ? [el("div", { className: "orows" }, ...orderRows)] : [el("p", { className: "ohint", textContent: W.orderHint })]),
+       el("div", { className: "obtns" }, addRow, clearRows)),
+    el("label", { className: "field" }, el("span", { textContent: W.ftitle }), title),
+    el("label", { className: "field" }, el("span", { textContent: W.fnote }), note),
+    el("div", { className: "chips" }, ...r.parts.map((x) => el("span", { className: "chip", textContent: `${x.tag} ${fmtSize(x.len)}` })),
+       el("span", { className: "chip", textContent: W.fw(r.fw || "?") }), el("span", { className: "chip", textContent: r.file })),
+    ...(r.fw && r.fw !== FW ? [el("p", { className: "hint", textContent:
+      W.fwHint(r.fw, FW) })] : []),
+    ...(r.info.has[1] && o.miss.length ? [el("p", { className: "hint chain", textContent:
+      W.chainHint(o.miss.map((k) => SLOTS[k]).join(", "), o.miss.map((k) => `PROJ_${SLOTS[k]}.FM1`).join(", ")) })] : []),
+    acts, row);
+  const a = el("article", {},
+    el("div", { className: "head" }, play,
+       el("div", { className: "what" }, el("p", { className: "name", textContent: titleOf(r) }),
+          el("p", { className: "meta", textContent: meta }),
+          ...(r.note ? [el("p", { className: "note", textContent: r.note })] : []))),
+    more);
+  a.dataset.key = r.key;
+  return a;
+}
+// the list again; keep: the key of a card whose "Mehr" stays open
+function render(keep) {
+  const open = new Set([...document.querySelectorAll("#list details[open]")].map((d) => d.parentElement.dataset.key));
+  if (keep) open.add(keep);
+  $("list").replaceChildren(...(recs.length ? recs.map((r) => {
+    const c = card(r);
+    if (open.has(r.key)) c.querySelector("details").open = true;
+    return c;
+  }) : [el("p", { className: "empty", textContent: W.empty })]));
+  $("backup").hidden = !recs.length;
+  document.body.classList.toggle("has-recs", recs.length > 0);   /* (the list first: the introduction has been read) */
+  $("count").textContent = recs.length ? String(recs.length).padStart(2, "0") : "";
+}
+
+// ---- in
+// files' bytes ([{name, data}]: picked, dropped, or read from the FM-1) into the library; what came of it is said under
+// "Add" and returned ({text, err}) for the view that asked
+async function takeData(data) {
+  let said;
+  try {
+    const r = await importFiles(store, data, look);
+    recs = await store.all();
+    render();
+    said = { text: () => [...(r.added.length ? [W.added(r.added.length, titleOf(r.added[0]))] : []),
+                          ...(r.known.length ? [W.known(r.known.length, r.known[0])] : []),
+                          ...r.bad.map((x) => `${x.name}: ${errText(x)}`)].join("\n") || W.nothing, err: !r.added.length && r.bad.length > 0 };
+    if (r.added.length && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  } catch (err) {
+    said = { text: () => errText(err), err: true };
+  }
+  setStatus(said.text, said.err);
+  return said;
+}
+async function take(fileList) {
+  const files = [...fileList];
+  if (!files.length) return;
+  const n = files.length;
+  showView("projects");
+  setStatus(() => W.check(n));
+  await takeData(await Promise.all(files.map(async (f) => ({ name: f.name, data: new Uint8Array(await f.arrayBuffer()) }))));
+}
+$("file").addEventListener("change", (e) => { take(e.target.files); e.target.value = ""; });
+$("pick").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("file").click(); } });
+addEventListener("dragover", (e) => { e.preventDefault(); document.body.classList.add("drag"); });
+addEventListener("dragleave", () => document.body.classList.remove("drag"));
+addEventListener("drop", (e) => { e.preventDefault(); document.body.classList.remove("drag"); take(e.dataTransfer.files); });
+$("zipall").addEventListener("click", () => {
+  const d = new Date(), stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  download(new Blob(libraryZip(recs), { type: "application/zip" }), `JAN3000-Library-${stamp}.zip`);
+});
+
+// ---- the three views (Projects, FM-1, Info): one shown, the address remembers which
+const VIEWS = ["projects", "device", "info"];
+function showView(v) {
+  if (!VIEWS.includes(v)) v = "projects";
+  for (const n of VIEWS) { $("view-" + n).hidden = n !== v; $("tab-" + n).setAttribute("aria-selected", String(n === v)); }
+  try { history.replaceState(null, "", v === "projects" ? location.pathname + location.search : "#" + v); } catch { /* a file: address */ }
+  window.scrollTo(0, 0);
+}
+for (const b of document.querySelectorAll("nav.tabs button")) b.addEventListener("click", () => showView(b.dataset.view));
+$("devpill").addEventListener("click", () => showView("device"));
+
+// ---- a choice from a sheet (a slot, a project): the value picked, null none
+function choose(title, text, opts) {
+  const dlg = $("sheet");
+  $("sheettitle").textContent = title;
+  $("sheettext").textContent = text || "";
+  $("sheettext").hidden = !text;
+  $("sheetcancel").textContent = W.cancel;
+  $("sheetopts").replaceChildren(...opts.map((o) => el("button", { className: "opt", value: String(o.value), type: "submit" },
+    ...(o.big ? [el("b", { textContent: o.big })] : []), el("span", {}, o.label, el("small", { textContent: o.small || "" })))));
+  return new Promise((ok) => {
+    dlg.addEventListener("close", () => ok(dlg.returnValue === "" ? null : dlg.returnValue), { once: true });
+    dlg.returnValue = "";
+    dlg.showModal();
+  });
+}
+$("sheet").addEventListener("click", (e) => { if (e.target === $("sheet")) $("sheet").close(""); });
+
+// ---- the FM-1 over USB-MIDI (device.js): its files read into the library, a project put into a slot, a slot emptied
+const HAS_MIDI = midiSupported();
+const D = { dev: null, info: null, files: null, busy: false, status: { text: () => "", err: false } };
+const setDev = (text, err = false) => { D.status = { text, err }; say($("devstatus"), text(), err); };
+const prog = (d, t) => { const p = $("devprog"); p.hidden = false; p.max = t || 1; p.value = d; };
+const slotFile = (k) => (D.files || []).find((f) => f.file === k) || null;
+// one transfer at a time, the buttons off meanwhile; what goes wrong is said under the list
+async function devRun(fn) {
+  if (!D.dev || D.busy) return false;
+  let ok = true;
+  D.busy = true;
+  renderDevice();
+  try { await D.dev.alone(fn); } catch (err) { ok = false; setDev(() => errText(err), true); }
+  D.busy = false;
+  $("devprog").hidden = true;
+  renderDevice();
+  return ok;
+}
+async function devConnect() {
+  if (D.dev) return true;
+  $("devconnect").disabled = true;
+  setDev(() => W.devConnecting);
+  let dev = null;
+  try {
+    dev = await connect();
+    D.info = await dev.info();
+    D.dev = dev;
+    dev.onclose = () => {
+      if (D.dev !== dev) return;
+      Object.assign(D, { dev: null, info: null, files: null, busy: false });
+      $("devprog").hidden = true;
+      setDev(() => W.devGone, true);
+      renderDevice();
+    };
+    if (D.info.get) {
+      D.files = await dev.list();
+      setDev(() => W.devRead(D.files.filter((f) => f.file > 0).length));
+    } else setDev(() => W.devOld, true);
+  } catch (err) {
+    if (dev && D.dev !== dev) dev.close();
+    setDev(() => errText(err), true);
+  }
+  $("devconnect").disabled = false;
+  renderDevice();
+  return !!D.dev;
+}
+// the listed files (all, or one) read and taken into the library, as the drive's would be
+const devGet = (files) => devRun(async () => {
+  setDev(() => W.devReading);
+  const got = await D.dev.read(files, prog);
+  const said = await takeData(got);
+  setDev(said.text, said.err);
+});
+const devPut = (slot, rec) => devRun(async () => {
+  setDev(() => W.devWriting(titleOf(rec), SLOTS[slot]));
+  await D.dev.write(slot, rec.bytes, prog);
+  D.files = await D.dev.list();
+  setDev(() => W.putDone(titleOf(rec), SLOTS[slot]));
+});
+const devErase = (slot) => devRun(async () => {
+  await D.dev.erase(slot);
+  D.files = await D.dev.list();
+  setDev(() => W.eraseDone(SLOTS[slot]));
+});
+// a project of the library to a slot the user picks (what lies there is named; a full slot asks first)
+async function sendTo(rec, slot = null) {
+  if (!D.dev && !(await devConnect())) { showView("device"); return; }
+  if (!D.info.put || !D.files) { showView("device"); return; }
+  if (slot == null) {
+    const v = await choose(W.chooseSlot, W.chooseSlotText(titleOf(rec)), [0, 1, 2, 3].map((k) => {
+      const f = slotFile(k + 1);
+      return { value: k, big: SLOTS[k], label: f ? f.name || W.unnamed : W.slotEmpty, small: f ? W.replaces : "" };
+    }));
+    if (v == null) return;
+    slot = +v;
+  }
+  showView("device");
+  await devPut(slot, rec);
+}
+async function putInto(slot) {
+  if (!recs.length) { setDev(() => W.noProjects, true); return; }
+  const v = await choose(W.chooseProj(SLOTS[slot]), slotFile(slot + 1) ? W.replacesText(slotFile(slot + 1).name || W.unnamed) : "",
+    recs.map((r, i) => ({ value: i, label: titleOf(r), small: `${W.slot(r)} · ${r.info.bpm} BPM · ${fmtDate(r.added)}` })));
+  if (v != null) await devPut(slot, recs[+v]);
+}
+function renderDevice() {
+  const on = !!D.dev, can = on && D.info && D.info.get && !!D.files;
+  $("dev-midi").hidden = !HAS_MIDI;
+  $("dev-nomidi").hidden = HAS_MIDI;
+  $("dev-off").hidden = on;
+  $("dev-on").hidden = !can;
+  $("fromdev").hidden = !HAS_MIDI;
+  $("fromdev").disabled = D.busy;
+  $("devpill").hidden = !HAS_MIDI;
+  $("devpill").classList.toggle("on", on);
+  $("devpilltext").textContent = on ? W.pillOn : W.pillOff;
+  $("devfw").textContent = on && D.info ? D.info.version : "";
+  $("devall").disabled = $("devrefresh").disabled = D.busy;
+  if (!can) { $("slots").replaceChildren(); return; }
+  const btn = (text, cls, fn) => { const x = el("button", { className: cls, textContent: text, disabled: D.busy }); x.addEventListener("click", fn); return x; };
+  $("slots").replaceChildren(...[0, 1, 2, 3, 4].map((k) => {
+    const f = slotFile(k), s = k - 1;
+    const btns = [
+      ...(f ? [btn(W.get, "ghost", () => devGet([f]))] : []),
+      ...(k && D.info.put ? [btn(f ? W.swap : W.put, "ghost", () => putInto(s))] : []),
+      ...(k && f && D.info.put ? [btn(W.clear, "danger", () => { if (confirm(W.eraseAsk(SLOTS[s], f.name || W.unnamed))) devErase(s); })] : []),
+    ];
+    const row = el("div", { className: "slot" + (f ? "" : " none") },
+      el("div", { className: "letter", textContent: k ? SLOTS[s] : "•" }),
+      el("div", {}, el("p", { className: "sname", textContent: f ? f.name || (k ? W.unnamed : W.now) : W.slotEmpty }),
+         el("p", { className: "meta", textContent: f ? `${k ? W.slotN(SLOTS[s]) : W.now} · ${fmtSize(f.size)}` : k ? W.slotN(SLOTS[s]) : W.now })),
+      ...(btns.length ? [el("div", { className: "sbtns" }, ...btns)] : []));
+    row.dataset.file = String(k);
+    return row;
+  }));
+}
+$("devconnect").addEventListener("click", devConnect);
+$("devall").addEventListener("click", () => devGet(D.files));
+$("devrefresh").addEventListener("click", () => devRun(async () => { D.files = await D.dev.list(); setDev(() => W.devRead(D.files.filter((f) => f.file > 0).length)); }));
+$("fromdev").addEventListener("click", async () => {
+  showView("device");
+  if (await devConnect() && D.files) devGet(D.files);
+});
+$("pick2").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("file").click(); } });
+
+// ---- the language: the words above, the parts of the page marked data-l by the style sheet (html lang)
+function setLang(l) {
+  lang = l;
+  W = WORDS[l];
+  document.documentElement.lang = l;
+  document.title = W.title;
+  for (const b of document.querySelectorAll(".lang-sw button")) b.setAttribute("aria-pressed", String(b.dataset.lang === l));
+  say($("status"), status.text(), status.err);
+  say($("devstatus"), D.status.text(), D.status.err);
+  render();
+  renderDevice();
+  if (P.rec) showPlayer();
+}
+for (const b of document.querySelectorAll(".lang-sw button")) b.addEventListener("click", () => {
+  if (b.dataset.lang === lang) return;
+  setLang(b.dataset.lang);
+  try { localStorage.setItem("mvop1-manual-lang", lang); } catch { /* storage off: the choice lasts the visit */ }
+});
+setLang(lang);
+showView(location.hash.slice(1));
+job({ job: "levels" }, (d) => { DB = d.db; return true; }).done.then(render, () => {});
+
+try {
+  store = openStore();
+  recs = await store.all();
+  render();
+  // records taken in before the page read their scenes or levels: looked at again (the firmware, in a worker)
+  const old = recs.filter((r) => r.info.sceneMask == null || !r.info.levels);
+  for (const r of old) {
+    try { r.info = { ...r.info, ...(await look(r.bytes)) }; await store.put(r); } catch { /* left as it was */ }
+  }
+  if (old.length) render();
+} catch (err) {
+  setStatus(() => errText(err), true);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

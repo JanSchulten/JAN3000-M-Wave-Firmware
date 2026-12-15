@@ -155,7 +155,14 @@ canvas { display: block; width: 100%; height: 56px; margin: 10px 0; cursor: poin
 .pmode input { width: 76px; }
 footer { margin-top: 40px; padding-top: 16px; border-top: 1px solid var(--rule); font: 500 10.5px/1.7 var(--f-mono);
          letter-spacing: 0.03em; color: var(--mute); max-width: 80ch; }
-.top { display: flex; align-items: center; gap: 10px; }
+.top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.site-sw { display: inline-flex; border: 1px solid var(--rule-2); border-radius: 8px; overflow: hidden; flex: none; }
+.site-sw a { font: 600 11px/1 var(--f-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--mute);
+             text-decoration: none; padding: 10px 11px; }
+.site-sw a + a { border-left: 1px solid var(--rule-2); }
+.site-sw a[aria-current="page"] { background: var(--ink); color: var(--paper); }
+.title { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.title h1 { min-width: 0; }
 .top .eyebrow { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 a.card { display: block; background: var(--sheet); border: 1px solid var(--rule); border-radius: 12px; padding: 14px 15px 16px;
          margin: 0 0 12px; text-decoration: none; }
@@ -235,13 +242,13 @@ dialog .opt small { display: block; font: 500 10.5px/1.5 var(--f-mono); letter-s
 <body>
 <header class="app">
   <div class="top">
-    <p class="eyebrow">JAN3000 @JAN@</p>
-    <button type="button" id="devpill"><i></i><span id="devpilltext"></span></button>
+    <div class="site-sw" role="group" aria-label="Guide / Library"><a href="@GUIDE@"><span data-l="en">Guide</span><span data-l="de">Anleitung</span></a><a href="#projects" aria-current="page"><span data-l="en">Library</span><span data-l="de">Bibliothek</span></a></div>
     <div class="lang-sw" role="group" aria-label="Language / Sprache">
       <button type="button" data-lang="en" aria-pressed="true">EN</button><button type="button" data-lang="de" aria-pressed="false">DE</button>
     </div>
   </div>
-  <h1><span data-l="en">Library</span><span data-l="de">Bibliothek</span></h1>
+  <div class="title"><h1><span data-l="en">Library</span><span data-l="de">Bibliothek</span></h1>
+    <button type="button" id="devpill"><i></i><span id="devpilltext"></span></button></div>
 </header>
 
 <nav class="tabs" aria-label="Views / Ansichten">
@@ -349,7 +356,7 @@ dialog .opt small { display: block; font: 500 10.5px/1.5 var(--f-mono); letter-s
   <div class="view" id="view-info" role="tabpanel" aria-labelledby="tab-info" hidden>
     <section id="fw">
       <h2>Firmware</h2>
-      <a class="card" href="manual/"><b><span data-l="en">User guide</span><span data-l="de">Anleitung</span></b>
+      <a class="card" href="@GUIDE@"><b><span data-l="en">User guide</span><span data-l="de">Anleitung</span></b>
         <span data-l="en">Every function, the installation and the way back to the factory firmware, in English and German.</span>
         <span data-l="de">Alle Funktionen, Installation und der Weg zurück zur Werks-Firmware, auf Deutsch und Englisch.</span></a>
       <a class="card" href="https://github.com/JanSchulten/JAN3000-M-Wave-Firmware/releases/download/v0.3-alpha/JAN3000-v0.3-alpha-Installer.zip"><b><span data-l="en">Installer ZIP</span><span data-l="de">Installer-ZIP</span></b>

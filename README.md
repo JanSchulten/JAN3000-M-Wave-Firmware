@@ -26,6 +26,10 @@ Roland J-6 and Ableton Move.
 📖 **[User manual (English and German)](https://jan3000-manual.vercel.app/)**: every feature and control
 explained. The same manual is in this repository at [`web/manual/manual.html`](web/manual/manual.html).
 
+🎛 **[Library](https://jan3000-manual.vercel.app/library/)**: your projects on a phone or computer: kept in the
+browser, played and rendered to WAV there, and over USB (Chrome or Edge) got from the FM-1 and sent back to a slot.
+The guide and the library each have a switch to the other at the top.
+
 ## Features
 
 - **Song / Scene Mode:** 16 scenes per project, switched while playing (at the end of the pattern or at the next

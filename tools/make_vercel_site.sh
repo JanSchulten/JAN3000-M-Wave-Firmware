@@ -9,6 +9,7 @@
 #                     felucca_bounce.wasm. Made with
 #                     WITH_LIBRARY=1 (it needs Emscripten); without it the six files that are there stay as they are
 #                     (/library/, its first address, goes to / : vercel.json)
+#   site/manual/library/  the library once more, for a project that serves site/manual alone (its guide link: ../)
 #   site/manual/      the user guide on its own (web/manual/manual.html as index.html; written as a page body, as a
 #                     claude.ai Artifact takes it: here it gets the document around it)
 # and with WITH_EXTRAS=1 (in the backlog for the alpha, docs/BACKLOG.md; the front page does not link them):
@@ -58,4 +59,10 @@ mkdir -p site/manual
     cat web/manual/manual.html
     printf '\n</html>\n'
 } > site/manual/index.html
+# the library again inside the guide (site/manual/library/): a Vercel project that serves site/manual alone (the
+# guide's address, jan3000-manual.vercel.app) has it at /library/, where the guide's switch and links point
+mkdir -p site/manual/library
+for f in $FRONT; do cp "site/$f" "site/manual/library/$f"; done
+sed -e 's#href="manual/"#href="../"#g' site/index.html > site/manual/library/index.html
+grep -q 'href="../"' site/manual/library/index.html || { echo "site: the library inside the guide does not link it"; exit 1; }
 echo "site: $(find site -type f | wc -l | tr -d ' ') files, $(du -sk site | cut -f1) KiB (JAN3000 $JAN, Felucca $VERSION)"

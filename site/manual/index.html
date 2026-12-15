@@ -108,6 +108,12 @@ kbd.knob::before { content: ""; display: inline-block; width: 0.85em; height: 0.
                   border: 0; padding: 7px 9px; cursor: pointer; }
 .lang-sw button + button { border-left: 1px solid var(--rule-2); }
 .lang-sw button[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+.site-sw { display: inline-flex; border: 1px solid var(--rule-2); border-radius: 8px; overflow: hidden; flex: none; }
+.site-sw a { font: 600 11px/1 var(--f-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--mute);
+             text-decoration: none; padding: 8px 10px; }
+.site-sw a + a { border-left: 1px solid var(--rule-2); }
+.site-sw a[aria-current="page"] { background: var(--ink); color: var(--paper); }
+.rail .site-sw { margin: 14px 8px 0; align-self: flex-start; }
 .brand-mark { font: 800 24px/1 var(--f-dot); letter-spacing: 0; white-space: nowrap; }
 .brand { min-width: 0; }
 .brand-sub { font: 500 11px/1.4 var(--f-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--mute); }
@@ -308,6 +314,9 @@ figcaption { font-size: 14px; line-height: 1.5; color: var(--mute); max-width: 7
 @media (max-width: 640px) {
   .tb-ch { display: none; }
   .topbar .lang-sw { margin-left: auto; }
+  .topbar { gap: 6px; padding-left: max(10px, env(safe-area-inset-left, 0px)); padding-right: max(10px, env(safe-area-inset-right, 0px)); }
+  .topbar #toc-open { padding: 8px 8px; font-size: 12px; }
+  .topbar .site-sw a { padding: 8px 5px; letter-spacing: 0.03em; }
   body { font-size: 16px; }
   .ch-num { font-size: 68px; }
   .ch-head { column-gap: 16px; }
@@ -323,7 +332,7 @@ figcaption { font-size: 14px; line-height: 1.5; color: var(--mute); max-width: 7
 
 <div class="topbar" id="topbar">
   <button type="button" id="toc-open" aria-controls="rail" aria-expanded="false" data-en="CONTENTS" data-de="INHALT">CONTENTS</button>
-  <span class="tb-title">JAN3000</span>
+  <div class="site-sw" role="group" aria-label="Guide / Library"><a href="#top" aria-current="page" data-en="Guide" data-de="Anleitung">Guide</a><a href="https://jan3000-manual.vercel.app/library/" data-en="Library" data-de="Bibliothek">Library</a></div>
   <span class="tb-ch" id="tb-ch"></span>
   <div class="lang-sw" role="group" aria-label="Language / Sprache">
     <button type="button" data-lang="en" aria-pressed="true">EN</button><button type="button" data-lang="de" aria-pressed="false">DE</button>
@@ -337,6 +346,7 @@ figcaption { font-size: 14px; line-height: 1.5; color: var(--mute); max-width: 7
       <button type="button" data-lang="en" aria-pressed="true">EN</button><button type="button" data-lang="de" aria-pressed="false">DE</button>
     </div>
   </div>
+  <div class="site-sw" role="group" aria-label="Guide / Library"><a href="#top" aria-current="page" data-en="Guide" data-de="Anleitung">Guide</a><a href="https://jan3000-manual.vercel.app/library/" data-en="Library" data-de="Bibliothek">Library</a></div>
   <label class="search" for="q"><span data-en="Search" data-de="Suchen">Search</span>
     <input id="q" type="search" placeholder="e.g. CLOUD, scene, MIDI" data-en-ph="e.g. CLOUD, scene, MIDI" data-de-ph="z. B. CLOUD, Szene, MIDI" autocomplete="off"></label>
   <div class="hits" id="hits" aria-live="polite"></div>
@@ -1447,6 +1457,18 @@ figcaption { font-size: 14px; line-height: 1.5; color: var(--mute); max-width: 7
   </section>
 
 
+
+  <section class="sub" id="sv-library">
+    <h3>The library: projects on your phone or computer</h3>
+    <div class="prose"><p>The <a href="https://jan3000-manual.vercel.app/library/">library</a> is a web page that keeps your projects outside the FM-1: it lists them, plays them (the firmware itself runs in the browser), renders them to WAV and hands them out again as files or one ZIP. Everything stays in the browser of the device you use; nothing is uploaded. The switch at the top of this guide and of the library goes from one to the other.</p></div>
+    <ol class="steps">
+      <li><span><b>Over USB (Chrome or Edge, on Android or a computer):</b> plug the FM-1 in, open the library's FM-1 view and tap Connect the FM-1; allow MIDI when the browser asks.</span></li>
+      <li><span>The view shows the music as it is right now and the project slots A to D. <b>Get</b> copies one into the library.</span></li>
+      <li><span><b>Put a project here</b> or <b>Replace</b> writes a project of the library into a slot (the FM-1 must be stopped), <b>Empty</b> clears a slot. On the FM-1, load it from that slot: <kbd>SAVE</kbd>, the slot's key, <kbd>OCT−</kbd>.</span></li>
+    </ol>
+    <div class="prose"><p><b>iPhone, iPad and Safari</b> have no Web MIDI. There projects come in as files: MENU &gt; SYSTEM &gt; USB DISK turns the FM-1 into a read-only USB drive named FM-1 for as long as that screen is up, with CURRENT.FM1 (the music as it is right now) and PROJ_A.FM1 to PROJ_D.FM1 (the slots in use). Choose them in the library (on a phone: in the Files app). Sending a project back to the FM-1 needs the USB way above.</p></div>
+    <p class="note"><span class="tag">Before you replace</span>Putting a project into a slot overwrites what was there, and Empty cannot be undone. Get your slots into the library first. A slot written this way holds the project, its extras and its scenes; the FM-1's settings, the sample USR1 and FM6's voice bank are not touched.</p>
+  </section>
 
   <section class="sub" id="sv-auto">
     <h3>Autosave</h3>
@@ -2788,6 +2810,18 @@ figcaption { font-size: 14px; line-height: 1.5; color: var(--mute); max-width: 7
   </section>
 
 
+
+  <section class="sub" id="de-sp-library">
+    <h3>Die Bibliothek: Projekte auf Handy oder Rechner</h3>
+    <div class="prose"><p>Die <a href="https://jan3000-manual.vercel.app/library/">Bibliothek</a> ist eine Webseite, die deine Projekte außerhalb des FM-1 aufbewahrt: Sie listet sie, spielt sie ab (die Firmware selbst läuft im Browser), rechnet sie als WAV heraus und gibt sie als Dateien oder ein ZIP wieder her. Alles bleibt im Browser des Geräts, das du benutzt; nichts wird hochgeladen. Der Umschalter oben in dieser Anleitung und in der Bibliothek führt von der einen zur anderen.</p></div>
+    <ol class="steps">
+      <li><span><b>Über USB (Chrome oder Edge, auf Android oder am Rechner):</b> das FM-1 anstecken, in der Bibliothek die Ansicht FM-1 öffnen und „FM-1 verbinden“ antippen; MIDI erlauben, wenn der Browser fragt.</span></li>
+      <li><span>Die Ansicht zeigt die Musik von gerade eben und die Projektplätze A bis D. <b>Holen</b> kopiert einen davon in die Bibliothek.</span></li>
+      <li><span><b>Projekt hierher laden</b> oder <b>Ersetzen</b> schreibt ein Projekt der Bibliothek auf einen Platz (das FM-1 muss gestoppt sein), <b>Leeren</b> räumt einen Platz. Am FM-1 von diesem Platz laden: <kbd>SAVE</kbd>, die Taste des Platzes, <kbd>OCT−</kbd>.</span></li>
+    </ol>
+    <div class="prose"><p><b>iPhone, iPad und Safari</b> haben kein Web MIDI. Dort kommen Projekte als Dateien herein: MENU &gt; SYSTEM &gt; USB DISK macht das FM-1 zu einem schreibgeschützten USB-Laufwerk namens FM-1, solange dieser Bildschirm offen ist, mit CURRENT.FM1 (die Musik von gerade eben) und PROJ_A.FM1 bis PROJ_D.FM1 (die belegten Plätze). Wähle sie in der Bibliothek aus (am Handy: in der Dateien-App). Ein Projekt zurück aufs FM-1 zu senden braucht den USB-Weg oben.</p></div>
+    <p class="note"><span class="tag">Vor dem Ersetzen</span>Ein Projekt auf einen Platz zu laden überschreibt, was dort lag, und Leeren lässt sich nicht rückgängig machen. Hol deine Plätze vorher in die Bibliothek. Ein so geschriebener Platz enthält das Projekt, seine Extras und seine Szenen; die Einstellungen des FM-1, das Sample USR1 und die Stimmenbank von FM6 bleiben unberührt.</p>
+  </section>
 
   <section class="sub" id="de-sp-auto">
     <h3>Automatische Sicherung</h3>
