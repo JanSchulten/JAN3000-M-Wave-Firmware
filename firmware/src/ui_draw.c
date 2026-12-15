@@ -1424,9 +1424,6 @@ static void confirm_text(char *a, char *b)
         str_cpy(a, "LOAD USER U01?", 24); up_slot_label(a + 10, k); str_cpy(a + str_len(a), "?", 2);
         up_name(k, b);
         break;
-    case CF_DEL_ROW:
-        str_cpy(a, "DELETE SECTION?", 24);
-        break;
     case CF_FXT_LANE:                                /* FX TRACKS 2 (fxtrack.c) */
         str_cpy(a, "CLEAR FX1?", 24);
         a[8] = (char)('1' + k % FXT_N);
@@ -1435,9 +1432,6 @@ static void confirm_text(char *a, char *b)
         break;
     case CF_FXT_ALL:
         str_cpy(a, "CLEAR BOTH FX TRACKS?", 24);
-        break;
-    case CF_CLEAR_SONG:
-        str_cpy(a, "CLEAR SONG ORDER?", 24);
         break;
     case CF_CLEAR_SSONG:
         str_cpy(a, "CLEAR THE SCENE SONG?", 24);

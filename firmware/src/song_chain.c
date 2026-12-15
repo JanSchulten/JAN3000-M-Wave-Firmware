@@ -15,10 +15,11 @@
  * released (seq_release, as at every section) and its automation goes back to the sound's own values (motion_restore);
  * no step, automation or lock of any slot plays there. Live keys and the arp still play it (the sound stays). */
 /* M-Vave-OP1, the OP-Z's pattern chains: a song may LOOP (CHAIN_LOOP: from its first section again at its end, not
- * STOP) and changes while it plays. The UI edits chain_config as always and hands a copy over (chain_live: chain_next,
- * chain.req); the ISR takes it where a section ends: an edit (CHN_EDIT) goes on from the section after the one that
- * played, as edited; a new chain (CHN_NEW, typed with REC on SONG) starts from its first section at the end of the loop
- * playing now (its repeats not waited for), as the OP-Z's next pattern. All four slots are copied before PLAY
+ * STOP) and could change while it plays: a copy handed over (chain_next, chain.req) the ISR takes where a section ends:
+ * an edit (CHN_EDIT) goes on from the section after the one that played, as edited; a new chain (CHN_NEW) starts from
+ * its first section at the end of the loop playing now (its repeats not waited for), as the OP-Z's next pattern. (Since
+ * SEQ > PATTERN became the scenes' patterns, docs/PATTERN_PLAN.md, nothing hands one over: the editor sets chain_config
+ * stopped only; the ISR's side stays, tests/songchain_test.c drives it.) All four slots are copied before PLAY
  * (chain_prepare): a slot a live edit brings in plays at once (one not saved: silent). The FX TRACKS of a section are
  * those saved with the slot its clock track plays (fxtrack.c fxt_src; a section of all four on one slot, as the chains
  * typed: that pattern's), from their step 1 with it */
@@ -33,7 +34,7 @@ typedef struct {
     uint8_t key_own;                         /* .. 1: it has one (0: it takes the KEY playing; scene.c) */
 } chain_pattern_t;
 static chain_config_t chain_config;
-static chain_config_t chain_next;            /* main (M-Vave-OP1): the chain the playing song takes next (chain_live) */
+static chain_config_t chain_next;            /* main (M-Vave-OP1): the chain the playing song takes next (chain.req) */
 static struct {
     chain_pattern_t source[4];
     chain_config_t config;

@@ -460,7 +460,8 @@ static void scene_key(uint32_t p)
         str_cpy(b + str_len(b), " PLAYS", sizeof b - str_len(b));
     else if (r == SQ_CANCEL)
         str_cpy(b + str_len(b), " STAYS", sizeof b - str_len(b));
-    ui_message(r == SQ_FULL ? "SCENE MEMORY FULL" : r == SQ_SONG ? "STOP THE SONG FIRST" : r == SQ_BAD ? "SCENE DAMAGED" : b);
+    ui_message(r == SQ_FULL ? "SCENE MEMORY FULL" : r == SQ_SONG ? "STOP THE SONG FIRST" : r == SQ_BAD ? "SCENE DAMAGED" :
+               r == SQ_AUTO ? "AUTOMATION FULL" : b);
     ui.force = 1;
 }
 /* SEQ + PRESETS on a kit track (DRUM, VDRUM): the lane the lane tools work on (as the grid's KNOB 2) */
@@ -499,7 +500,7 @@ static void scene_copy_key(void)
         ui_say("COPIED TO SCENE ", n);
     else
         ui_message(r == SC_EMPTY ? "NOTHING TO COPY" : r == SC_NONE ? "NO FREE SCENE" :
-                   r == SC_FULL ? "SCENE MEMORY FULL" : "STOP THE SONG FIRST");
+                   r == SC_FULL ? "SCENE MEMORY FULL" : r == SC_AUTO ? "AUTOMATION FULL" : "STOP THE SONG FIRST");
     ui.force = 1;
 }
 
@@ -520,7 +521,8 @@ static void scene_clear_key(void)
     if (r == SC_OK)
         ui_message(b);
     else
-        ui_message(r == SC_EMPTY ? "NOTHING TO CLEAR" : r == SC_SONG ? "STOP THE SONG FIRST" : "SCENE DAMAGED");
+        ui_message(r == SC_EMPTY ? "NOTHING TO CLEAR" : r == SC_SONG ? "STOP THE SONG FIRST" : r == SC_FULL ?
+                   "SCENE MEMORY FULL" : r == SC_AUTO ? "AUTOMATION FULL" : "SCENE DAMAGED");
     ui.force = 1;
 }
 

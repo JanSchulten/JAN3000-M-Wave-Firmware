@@ -32,7 +32,6 @@ static void up_ui_named(uint32_t op, uint32_t k, const char *name, uint32_t cat)
 static uint32_t up_cat(uint32_t k);
 static int project_save_as(uint32_t slot, const char *name);
 static int project_name(uint32_t slot, char *b);
-static int project_info(uint32_t slot, char *b, uint16_t *len48, uint32_t *den, uint8_t *n);
 static int project_rename(uint32_t slot, const char *name);
 static int project_erase(uint32_t slot);
 static void project_cur_name(char *b);
@@ -210,12 +209,9 @@ static struct {
     uint8_t confirm_trk;         /* the track it clears, the slot it overwrites */
     uint8_t uslot;               /* SAVE > USER: the selected user preset slot */
     uint8_t ppick;               /* SAVE > PHRASES: the pattern picked (pat_count list index) */
-    uint8_t song_row;            /* SONG: the section selected, count selects + ADD */
     uint8_t ssg_row;             /* M-Vave-OP1, SEQ held > SONG: the cell selected, ssong.count selects + ADD */
     uint8_t seq_lv;              /* .. SEQ held: 0 SCENES, 1 SONG (SELECT turns them; kept between holds) */
-    uint8_t song_trk;            /* SONG: the lane (track) selected, 0..NTRK-1 */
     uint8_t fxt_sel, fxt_cur;    /* FX TRACKS (M-Vave-OP1, fxtrack.c): the lane selected (FX1, FX2), its step KNOB 3 sets */
-    uint8_t song_rec, song_new;  /* SONG (M-Vave-OP1): REC types a chain with A..D (on); the next key starts a new one */
     uint16_t ev_row;             /* SEQ > AUTOMATION (ui_events.c ev_*): the row selected (0 PLAY / CLEAR, 1 QUANTIZE, the
                                   * last + ADD; 1.2: up to EV_ROWS, past 255) */
     uint8_t ev_step, ev_id;      /* .. + ADD: the step and the parameter (or EV_CHANCE, EV_RATCH, EV_NUDGE, EV_VEL) it
@@ -254,7 +250,7 @@ static struct {
 } ui;
 
 enum { CF_NONE, CF_CLEAR_SEQ, CF_CLEAR_TRK, CF_OVR_PROJ, CF_OVR_USER, CF_LOAD_PAT,
-       CF_DEL_ROW, CF_CLEAR_SONG, CF_INIT_SOUND, CF_CLEAR_MOTION, CF_ERASE_USER,
+       CF_INIT_SOUND, CF_CLEAR_MOTION, CF_ERASE_USER,
        CF_FXT_LANE, CF_FXT_ALL, CF_NEW_PROJ, CF_LOAD_PROJ, CF_ERASE_PROJ, CF_LOAD_USER,
        CF_CLEAR_SSONG };   /* ui.confirm: TOOLS' clears;
                                    * SAVE over a used slot; a pattern over the user's steps;
@@ -520,32 +516,6 @@ static int transport_busy(void)
     fm1_irq_on();
     return busy;
 }
-/* M-Vave-OP1: the song playing takes chain_config as edited (CHN_EDIT) or as a new chain (CHN_NEW) where its section ends
- * (song_chain.c chain_next_row); stopped there is nothing to hand over (PLAY copies it). A new chain waiting stays one */
-static void chain_live(uint32_t kind)
-{
-    if (!chain_busy() || !chain_valid(&chain_config))
-        return;
-    fm1_irq_off();                               /* (the ISR never sees half a chain) */
-    if (chain.req > kind)
-        kind = chain.req;
-    chain_next = chain_config;
-    chain.req = (uint8_t)kind;
-    fm1_irq_on();
-}
-static void chain_play_ui(void)
-{
-    uint32_t rc = chain_prepare();
-    if (!rc) {
-        ui.force = 1;
-    } else if (rc >= 3u) {
-        char b[8] = "A EMPTY";
-        b[0] = (char)('A' + rc - 3u);
-        ui_say("PATTERN ", b);
-    } else {
-        ui_message(rc == 1u ? "ADD A SECTION" : "STOP FIRST");
-    }
-}
 
 
 /* parameter locks: a page whose KNOB 1..4 can lock (a track's sound: one of its parameters can be motion; not MOD's
@@ -579,13 +549,12 @@ static void page_entered(void)
         page_ops(pg)->enter();
     if (!ui.home && lock_page_ok(ui.page))
         ui.plk_src = (uint8_t)(ui.page + 1u);
-    song.seq_mode = !ui.home && pg->fam == FAM_SEQ && !(page_ops(pg)->flags & PG_CHAIN_KEYS);   /* (M-Vave-OP1: SEQ >
-                                                  * PATTERN, the song of slots, has no step cursor: the footer's step
-                                                  * markers show the playhead there, as on GLO > SONG before) */
+    song.seq_mode = !ui.home && pg->fam == FAM_SEQ && !(page_ops(pg)->flags & PG_PAT_KEYS);   /* (M-Vave-OP1: SEQ >
+                                                  * PATTERN has no step cursor: the footer's step markers show the
+                                                  * playhead there) */
     ui.entry_open = 0;
     ui.hot_t = 0;                                /* clear the previous page's emphasis */
     ui.act = 0u;     /* the save screen is ready for OCT+ */
-    ui.song_rec = 0;                             /* (SONG's chain typing ends with the page) */
     help_start();
     ui.force = 1;
 }
@@ -648,12 +617,11 @@ static int detail_on(void)
 {
     return !ui.home && !ui.menu && !ui.confirm && cur_page()->scope == SC_STEP && str_eq(cur_page()->title, "DETAIL");
 }
-/* SEQ > PATTERN (1.2 up to now: GLO > SONG): the white keys A B C D (A3 B3 C4 D4, white places 2..5: seq.c song_key)
- * set the selected cell's slot; they do not sound there, the other keys play as anywhere (seq.c keyboard_block:
- * song.grid 3) */
-static int song_keys_on(void)
+/* M-Vave-OP1, SEQ > PATTERN shown: the white keys pick the selected track's pattern (ui_pages.c pat_keys), no key sounds
+ * (seq.c keyboard_block: song.grid 3) */
+static int pat_keys_on(void)
 {
-    return !ui.home && !ui.menu && !ui.confirm && !ui.layer && (page_ops(cur_page())->flags & PG_CHAIN_KEYS);   /* (SONG) */
+    return !ui.home && !ui.menu && !ui.confirm && !ui.layer && (page_ops(cur_page())->flags & PG_PAT_KEYS);   /* (PATTERN) */
 }
 /* M-Vave-OP1, GLO > KEY shown: the keys are roots (key.c), silent (seq.c keyboard_block: song.grid 4) */
 static int key_keys_on(void)
@@ -830,7 +798,6 @@ static void go_home(void)
     ui.entry_open = 0;
     ui.hot_t = 0;
     song.seq_mode = 0;
-    ui.song_rec = 0;
     ui.force = 1;
     help_start();
 }
@@ -946,15 +913,14 @@ static struct {
     uint32_t sig[10];
     uint8_t open, dirty, wrote;
 } undo_group __attribute__((section(".pool")));
-/* One recording can arm several instrument tracks, KEY, FX lanes or the song. Keep those domains together;
+/* One recording can arm several instrument tracks, KEY and FX lanes. Keep those domains together;
  * the shared motion pool is rebuilt before swapping anything, so a capacity refusal cannot partly undo a take. */
 static struct {
     step_t step[NTRK][NSTEP];
     motion_store_t mo[NTRK];
     fxt_lane_t fx[FXT_N];
     uint8_t key[sizeof keyt], own;
-    chain_config_t chain;
-    uint8_t tracks, lanes, keys, song, active, last;
+    uint8_t tracks, lanes, keys, active, last;
     uint32_t sig;
 } rec_undo __attribute__((section(".pool")));
 static int param_kept(uint32_t i);
@@ -971,18 +937,17 @@ static uint32_t record_sig(void)
     for (k = 0; k < FXT_N; k++)
         if ((rec_undo.lanes >> k) & 1u) h = fnv(h, &fxt_lane[k], sizeof fxt_lane[k]);
     if (rec_undo.keys) h = fnv(h, (const void *)&keyt, sizeof keyt) ^ key_own;
-    if (rec_undo.song) h = fnv(h, &chain_config, sizeof chain_config);
     return h;
 }
 static void record_mark_edit(void)
 {
     if (rec_undo.active) { rec_undo.last = 0; rec_undo.sig = record_sig(); }
 }
-static void record_begin(uint32_t tracks, uint32_t lanes, uint32_t keys, uint32_t chainrec)
+static void record_begin(uint32_t tracks, uint32_t lanes, uint32_t keys)
 {
     uint32_t k;
     if (!rec_undo.active) {
-        rec_undo.tracks = rec_undo.lanes = rec_undo.keys = rec_undo.song = 0;
+        rec_undo.tracks = rec_undo.lanes = rec_undo.keys = 0;
         rec_undo.active = 1;
     }
     fm1_irq_off();
@@ -997,10 +962,9 @@ static void record_begin(uint32_t tracks, uint32_t lanes, uint32_t keys, uint32_
         memcpy(rec_undo.key, (const void *)&keyt, sizeof keyt);
         rec_undo.own = key_own;
     }
-    if (chainrec && !rec_undo.song) rec_undo.chain = chain_config;
     fm1_irq_on();
     rec_undo.tracks |= (uint8_t)tracks; rec_undo.lanes |= (uint8_t)lanes;
-    rec_undo.keys |= (uint8_t)keys; rec_undo.song |= (uint8_t)chainrec;
+    rec_undo.keys |= (uint8_t)keys;
     rec_undo.sig = record_sig(); rec_undo.last = 1;
     undo.trk = (uint8_t)(song.sel + 1u); undo.what = UNDO_RECORD; undo.keep = undo.undone = 0;
     if (undo_group.open) undo_group.prior = undo;
@@ -1016,7 +980,7 @@ static void record_finish(uint32_t stop)
 {
     if (!rec_undo.active) return;
     record_poll();
-    if (stop) { song.rec = 0; fxt.arm = 0; key_arm = 0; ui.song_rec = 0; }
+    if (stop) { song.rec = 0; fxt.arm = 0; key_arm = 0; }
     if (rec_undo.last) {
         undo.trk = (uint8_t)(song.sel + 1u); undo.what = UNDO_RECORD; undo.keep = undo.undone = 0;
     }
@@ -1057,11 +1021,6 @@ static int record_swap(void)
     }
     fm1_irq_on();
     for (k = 0; k < NTRK; k++) if ((mask >> k) & 1u) motion_rebase(&trk[k]);
-    if (rec_undo.song) {
-        undo_bytes(&chain_config, &rec_undo.chain, sizeof chain_config);
-        if (ui.song_row > chain_config.count) ui.song_row = chain_config.count;
-        chain_live(CHN_EDIT);
-    }
     undo.undone ^= 1u; undo.keep = 0; ui.force = 1;
     ui_message("UNDO/REDO RECORDING");
     return 1;

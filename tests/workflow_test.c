@@ -114,11 +114,11 @@ static void wf_clear_routes(void)
     ok = ui.confirm == CF_FXT_LANE;
     press(B_OCTUP);
     wf_check("FX TRACKS: EDIT confirms clearing only the selected lane", ok && !fxt_used(0) && fxt_used(1));
-    go_page(GR_SONG);
-    chain_config.count = 1; chain_config.row[0] = chain_row_of(0, 1); ui.song_row = 0;
-    tap_key(1); ok = ui.confirm == CF_DEL_ROW; press(B_OCTDN);
-    tap_key(3); ok &= ui.confirm == CF_CLEAR_SONG; press(B_OCTDN);
-    wf_check("SONG owns section delete (F#3) and song clear (G#3), both with confirmation", ok);
+    go_page(GR_SONG);                                   /* (M-Vave-OP1: SEQ > PATTERN, the scene's patterns) */
+    chain_config.count = 1; chain_config.row[0] = chain_row_of(0, 1);
+    tap_key(1); ok = !ui.confirm;
+    tap_key(3); ok &= !ui.confirm && chain_config.count == 1u;
+    wf_check("PATTERN: F#3 and G#3 no longer delete the song of slots (no dialog)", ok);
 }
 
 static void wf_navigation(void)
@@ -337,12 +337,6 @@ static void wf_record_domains(void)
     hold(B_SAVE); ok &= !memcmp(key_before, (const void *)&keyt, sizeof keyt) && !key_own;
     hold(B_SAVE); ok &= memcmp(key_before, (const void *)&keyt, sizeof keyt) != 0 && key_own;
     wf_check("KEY recording: roots, ON and scene ownership undo and redo together", ok);
-    ui_power_on(); frames(400); go_page(GR_SONG); chain_defaults(&chain_config);
-    press(B_REC); frames(400); slot_key(4); slot_key(6);
-    ok = chain_config.count == 2;
-    hold(B_SAVE); ok &= !chain_config.count;
-    hold(B_SAVE); ok &= chain_config.count == 2;
-    wf_check("SONG REC chain entry is one take for SAVE undo and redo", ok);
 }
 
 static void wf_layer_settings(void)
@@ -391,7 +385,7 @@ static void wf_capture(const char *dir)
     go_page(GR_USER); ui.uslot = 31; up_store(31, "TEST SOUND"); ui.msg_t = 0; frame(); screen_save(dir, "user-bank2");
     go_page(GR_SLOTS); ui.msg_t = 0; frame(); screen_save(dir, "project");
     go_page(GR_FXT); ui.fxt_sel = 0; fxt_lane[0].step[0] = 1; confirm_open(CF_FXT_LANE, 0); frame(); screen_save(dir, "fx-clear");
-    ui.confirm = 0; go_page(GR_SONG); confirm_open(CF_CLEAR_SONG, 0); frame(); screen_save(dir, "song-clear");
+    ui.confirm = 0; go_page(GR_SONG); ui.msg_t = 0; frame(); screen_save(dir, "pattern");
 }
 
 int main(int argc, char **argv)

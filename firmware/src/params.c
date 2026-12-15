@@ -548,13 +548,13 @@ typedef struct page_ops {
     const char *edit_word;                         /* .. its word there (0: "NAME") */
     int (*rec)(uint32_t bit);                      /* REC tapped for track bit (ui_input.c rec_tap): 1 the arming
                                                     * changed, 0 not (said why), -1 not the page's: the track's */
-    void (*play)(void);                            /* PLAY tapped, stopped (ui_input.c) */
 } page_ops_t;
 enum {
     PG_LIST = 1,                 /* MENU > LARGE keeps the cards and the panel as on a list page (ui.c large_kind) */
     PG_K1 = 2,                   /* the PRESETS knob turns KNOB 1 (ui_input.c presets_turn) */
     PG_ACT_FIXED = 4,            /* the action is the page's, no knob picks one: OCT- goes back (ui_input.c, ui_draw.c) */
-    PG_CHAIN_KEYS = 8,           /* the keys type a song chain (ui.c song_keys_on) */
+    PG_PAT_KEYS = 8,             /* the white keys pick the selected track's pattern, none sounds (ui.c pat_keys_on: SEQ >
+                                  * PATTERN; M-Vave-OP1 1.2 .. this: the song chain's A..D) */
     PG_NO_MOM = 16,              /* its knobs are its own: no MOMENTARY on them (ui_input.c mom_turn) */
     PG_SLOTS = 32,               /* the keys pick a slot, OCT+ saves, OCT- loads; no knob action, the PRESETS knob nothing
                                   * (ui.c slots_keys_on, ui_input.c slots_keys, slots_oct) */
@@ -563,7 +563,7 @@ enum {
     PG_ROOT_KEYS = 256,          /* the keys play the roots of a key run, REC arms its recording (ui.c key_keys_on: KEY) */
     PG_LANE_REC = 512            /* REC arms the selected FX lane, its LED says so (ui.c fxt_page: FX TRACKS) */
 };
-static const page_ops_t EQ_OPS, DYN_OPS, SONG_OPS, PATS_OPS, EVENTS_OPS, BROWSE_OPS, SLOTS_OPS, USER_OPS, KEY_OPS, FXT_OPS,
+static const page_ops_t EQ_OPS, DYN_OPS, PATN_OPS, PATS_OPS, EVENTS_OPS, BROWSE_OPS, SLOTS_OPS, USER_OPS, KEY_OPS, FXT_OPS,
                         ARPH_OPS;
                                  /* (ui_pages.c) */
 static const page_ops_t *page_ops(const page_t *pg)
@@ -704,11 +704,11 @@ static const page_t PAGES[] = {
                                                              * (ui.c detail_on, ui_input.c sd_turn) */
     {"AUTOMATION", FAM_SEQ, SC_TRACK, GR_EVENTS, {0xFF, 0xFF, 0xFF, 0xFF}, &EVENTS_OPS},  /* the locks, events, CHANCE and RATCH as a
                                                                              * list, PLAY and CLEAR (ui_events.c) */
-    /* M-Vave-OP1: the song of project slots A..D (ui_pages.c SONG_OPS), SEQ's last page: up to 1.1.5 SEQ's, from 1.2
-     * GLO's SONG, now back under SEQ as PATTERN. Only where it is shown moved: the chain (chain_config), its editor
-     * command (ED_SONG) and its keys, PLAY and REC are the same. After the step pages, so SEQ and its layer (ui_layer.c
-     * page_first) still open on STEP; not a step page (ui.c page_entered: song.seq_mode stays 0) */
-    {"PATTERN", FAM_SEQ, SC_GLOBAL, GR_SONG, {0xFF, 0xFF, 0xFF, 0xFF}, &SONG_OPS},
+    /* M-Vave-OP1: SEQ's last page, the patterns the scene playing's tracks play (ui_pages.c PATN_OPS, scene.c scb.off,
+     * docs/PATTERN_PLAN.md). Up to now the song of project slots A..D (from 1.2 GLO's SONG): stored chains still load and
+     * save, the editor (ED_SONG) still edits and plays them, the device's own page no longer does. After the step pages, so SEQ and
+     * its layer (ui_layer.c page_first) still open on STEP; not a step page (ui.c page_entered: song.seq_mode stays 0) */
+    {"PATTERN", FAM_SEQ, SC_GLOBAL, GR_SONG, {0xFF, 0xFF, 0xFF, 0xFF}, &PATN_OPS},
     /* HOME's pages (1.2): HOME tapped on HOME the MIXER (up to 1.1.5 GLO's; LEVEL PAN REV MUTE), again CLOCK (up to 1.1.5
      * GLO > GLOBAL; its TUNE is MENU > AUDIO's now), again HOME (ui.c home_tap). M-Vave-OP1: EQ and MASTER after CLOCK */
     {"MIXER", FAM_TRK, SC_TRK, GR_TRK, {0, 1, 2, 3}, 0},

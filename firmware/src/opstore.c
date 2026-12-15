@@ -510,14 +510,25 @@ typedef struct {
     uint16_t len[SCN_N];
     uint16_t used, rsv2;
 } scb_hdr_t;
+/* M-Vave-OP1, SEQ > PATTERN: version 2 (size 84) goes on with the table of the patterns the scenes play (scene.c
+ * scb.off), a nibble each, scene s's track k at s * NTRK + k, the low nibble first: (pattern - s) % 16, 0 its own.
+ * Written only while a scene plays a pattern not its own (else version 1, byte for byte as before), its bytes then
+ * SCN_CAP2 at most; firmware before refuses it (its version), as it refuses a bank it cannot read */
+typedef struct {
+    scb_hdr_t h;
+    uint8_t map[SCN_MAPB];
+} scb_hdr2_t;
 _Static_assert(sizeof(scb_hdr_t) == 52u && sizeof(scb_hdr_t) + SCN_CAP <= SCB_ROOM && SCB_BASE(SCB_SETS, 0) <= 0xC8000u,
                "scene bank layout: five sets of two 8 KiB copies in USR2");
+_Static_assert(sizeof(scb_hdr2_t) == 84u && sizeof(scb_hdr2_t) + SCN_CAP2 <= SCB_ROOM, "scene bank layout, version 2");
 #if FELUCCA_FLASH
 _Static_assert(SCB_ROOM == 2u * ST_SECTOR - ST_PAYLOAD_OFF, "a scene bank's copy: two sectors, the commit page first");
 #endif
-static void scb_hdr_make(scb_hdr_t *h, uint32_t proj)
+static void scb_hdr_make(scb_hdr2_t *x, uint32_t proj)   /* (its bytes: x->h.size) */
 {
-    memset(h, 0, sizeof *h);
+    scb_hdr_t *h = &x->h;
+    uint32_t i;
+    memset(x, 0, sizeof *x);
     h->magic = SCB_MAGIC;
     h->size = sizeof *h;
     h->ver = 1;
@@ -525,24 +536,35 @@ static void scb_hdr_make(scb_hdr_t *h, uint32_t proj)
     h->cur = scn.cur;
     memcpy(h->len, scb.len, sizeof h->len);
     h->used = scb.used;
+    if (!scn_refs())
+        return;
+    h->size = sizeof *x;
+    h->ver = 2;
+    for (i = 0; i < SCN_MAPB; i++)
+        x->map[i] = (uint8_t)((((const uint8_t *)scb.off)[2u * i] & 15u) | (((const uint8_t *)scb.off)[2u * i + 1u] & 15u) << 4);
 }
-/* a header read back: the bank it describes is one scene.c can take (scene_bank_check looks at the bytes) */
+/* a header read back (version 2: its table too, the caller read size bytes): the bank it describes is one scene.c can
+ * take (scene_bank_check looks at the bytes) */
 static int scb_hdr_ok(const scb_hdr_t *h, uint32_t proj)
 {
     uint32_t k, sum = 0;
-    if (h->magic != SCB_MAGIC || h->size != sizeof *h || h->ver != 1u || h->proj != proj || !proj || h->cur >= SCN_N ||
-        h->used > SCN_CAP)
+    if (h->magic != SCB_MAGIC || h->size != (h->ver == 2u ? sizeof(scb_hdr2_t) : sizeof *h) || (h->ver != 1u &&
+        h->ver != 2u) || h->proj != proj || !proj || h->cur >= SCN_N || h->used > (h->ver == 2u ? SCN_CAP2 : SCN_CAP))
         return 0;
     for (k = 0; k < SCN_N; k++)
         sum += h->len[k];
     return sum == h->used;
 }
-/* the bank read back from h's bytes (src: the bytes after the header); 0 not taken (the bank emptied) */
-static int scb_take(const scb_hdr_t *h)
+/* the bank read back from x's bytes (src: the bytes after the header); 0 not taken (the bank emptied) */
+static int scb_take(const scb_hdr2_t *x)
 {
+    const scb_hdr_t *h = &x->h;
+    uint32_t i;
     memcpy(scb.len, h->len, sizeof scb.len);
     scb.used = h->used;
     scb.gen++;
+    for (i = 0; i < SCN_N * NTRK; i++)          /* (version 1: each scene on its own patterns) */
+        ((uint8_t *)scb.off)[i] = h->ver == 2u ? (uint8_t)((x->map[i / 2u] >> (i % 2u * 4u)) & 15u) : 0u;
     if (!scene_bank_check(h->cur)) {
         scene_reset();
         return 0;
@@ -593,11 +615,11 @@ static int scb_newest(uint32_t s, st_hdr_t *out, uint32_t *seq)
 }
 /* the payload (n bytes of the header h, then from) into copy c of set s, page by page from RAM, and its commit record
  * last (rsv[0]: proj). 0 written and read back */
-static int scb_prog(uint32_t s, uint32_t c, uint32_t seq, const scb_hdr_t *hd, const uint8_t *from, uint32_t n,
+static int scb_prog(uint32_t s, uint32_t c, uint32_t seq, const scb_hdr2_t *hd, const uint8_t *from, uint32_t n,
                     uint32_t proj)
 {
     uint8_t pg[256];
-    uint32_t base = SCB_BASE(s, c), len = (uint32_t)sizeof *hd + n, off, i, crc = 0xFFFFFFFFu;
+    uint32_t base = SCB_BASE(s, c), hs = hd->h.size, len = hs + n, off, i, crc = 0xFFFFFFFFu;
     st_hdr_t h, chk;
     int rc = st_erase(base);
     if (!rc)
@@ -605,7 +627,7 @@ static int scb_prog(uint32_t s, uint32_t c, uint32_t seq, const scb_hdr_t *hd, c
     for (off = 0; off < len && !rc; off += sizeof pg) {
         uint32_t m = len - off < sizeof pg ? len - off : sizeof pg;
         for (i = 0; i < m; i++)
-            pg[i] = off + i < sizeof *hd ? ((const uint8_t *)hd)[off + i] : from[off + i - sizeof *hd];
+            pg[i] = off + i < hs ? ((const uint8_t *)hd)[off + i] : from[off + i - hs];
         crc = st_crc32_add(crc, pg, m);
         rc = st_prog(base + ST_PAYLOAD_OFF + off, pg, m);
     }
@@ -629,7 +651,7 @@ static int scb_prog(uint32_t s, uint32_t c, uint32_t seq, const scb_hdr_t *hd, c
 static int scb_write(uint32_t s, uint32_t proj)
 {
     st_hdr_t h;
-    scb_hdr_t hd;
+    scb_hdr2_t hd;
     uint32_t seq;
     int c;
     if (!flash_ok)
@@ -642,16 +664,18 @@ static int scb_write(uint32_t s, uint32_t proj)
 static int scb_load(uint32_t s, uint32_t proj)
 {
     st_hdr_t h;
-    scb_hdr_t hd;
+    scb_hdr2_t hd;
     uint32_t seq;
     int c = scb_newest(s, &h, &seq);
     scene_reset();
-    if (c < 0 || h.rsv[0] != proj || h.len < sizeof hd)
+    if (c < 0 || h.rsv[0] != proj || h.len < sizeof hd.h)
         return 0;
-    st_read(SCB_BASE(s, (uint32_t)c) + ST_PAYLOAD_OFF, &hd, sizeof hd);
-    if (!scb_hdr_ok(&hd, proj) || h.len != sizeof hd + hd.used)
+    st_read(SCB_BASE(s, (uint32_t)c) + ST_PAYLOAD_OFF, &hd.h, sizeof hd.h);
+    if (!scb_hdr_ok(&hd.h, proj) || h.len != hd.h.size + hd.h.used)
         return 0;
-    st_read(SCB_BASE(s, (uint32_t)c) + ST_PAYLOAD_OFF + sizeof hd, scb.data, hd.used);
+    if (hd.h.size > sizeof hd.h)                 /* (version 2: the table) */
+        st_read(SCB_BASE(s, (uint32_t)c) + ST_PAYLOAD_OFF + sizeof hd.h, hd.map, sizeof hd.map);
+    st_read(SCB_BASE(s, (uint32_t)c) + ST_PAYLOAD_OFF + hd.h.size, scb.data, hd.h.used);
     return scb_take(&hd);
 }
 /* set s's newest copy, if it is project was's, copied to the other copy as project id's (a rename: the bank in RAM may
@@ -691,7 +715,7 @@ static int scb_retag(uint32_t s, uint32_t was, uint32_t id)
 }
 #else
 static struct {                                  /* (host builds without the flash: the sets in RAM) */
-    scb_hdr_t h;
+    scb_hdr2_t h;
     uint8_t data[SCN_CAP];
 } scb_ram[SCB_SETS];
 static int scb_write(uint32_t s, uint32_t proj)
@@ -703,15 +727,15 @@ static int scb_write(uint32_t s, uint32_t proj)
 static int scb_load(uint32_t s, uint32_t proj)
 {
     scene_reset();
-    if (!scb_hdr_ok(&scb_ram[s].h, proj))
+    if (!scb_hdr_ok(&scb_ram[s].h.h, proj))
         return 0;
-    memcpy(scb.data, scb_ram[s].data, scb_ram[s].h.used);
+    memcpy(scb.data, scb_ram[s].data, scb_ram[s].h.h.used);
     return scb_take(&scb_ram[s].h);
 }
 static int scb_retag(uint32_t s, uint32_t was, uint32_t id)
 {
-    if (scb_ram[s].h.magic == SCB_MAGIC && scb_ram[s].h.proj == was && id)
-        scb_ram[s].h.proj = id;
+    if (scb_ram[s].h.h.magic == SCB_MAGIC && scb_ram[s].h.h.proj == was && id)
+        scb_ram[s].h.h.proj = id;
     return 0;
 }
 #endif

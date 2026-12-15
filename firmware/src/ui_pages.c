@@ -3,7 +3,7 @@
 /* M-Vave-OP1: the pages' own code (params.c page_ops_t), one section a page: what the shared functions did for it in
  * a test of its GR_* each (tools/ui_pages.py lists the tests still left). Included last by the UI (ui_layer.c), so
  * every function a page needs is there; PAGES points at the ops declared in params.c. The code is the pages' as it
- * was in ui.c, ui_input.c, ui_draw.c and ui_graph.c; the panels' drawing (graph_song, graph_pats, graph_events) and
+ * was in ui.c, ui_input.c, ui_draw.c and ui_graph.c; the panels' drawing (graph_pats, graph_events) and
  * AUTOMATION's rows (ui_events.c) stay where they are. */
 
 /* ------------------------------------------------------------- HOME > EQ --- */
@@ -15,122 +15,127 @@ static const page_ops_t EQ_OPS = {.flags = PG_LIST, .desc = eq_page_desc, .draw 
 static const page_ops_t DYN_OPS = {.flags = PG_LIST, .desc = dyn_page_desc, .draw = graph_dyn, .sig = dyn_sig};
 
 /* ---------------------------------------------------------- SEQ > PATTERN --- */
-/* (M-Vave-OP1: the song of project slots; GLO > SONG up to now, the page as it was) */
-/* the knobs: KNOB 1 SECTION, 2 TRACK, 3 PAT (A..D, -), 4 REPS */
-static void song_knob(uint32_t slot, int32_t steps)
+/* M-Vave-OP1 (docs/PATTERN_PLAN.md, the K.O. II's patterns): the scene playing's four tracks, each on one of its 16
+ * patterns (pattern n: what scene n holds on that track; scene.c scb.off). KNOB 1..4 turn T1..T4's pattern and select
+ * that track; the white keys F3..G5 put the selected track on pattern 1..16 (silent here, as the black keys, which do
+ * nothing: seq.c keyboard_block, song.grid 3). A change is at once, playing too: the track plays on from the step it is
+ * at (scene.c scene_pat_set); it clears the undo (the records were of the pattern left: scene_switched_ui). The cards:
+ * each track's pattern, dim when it is empty; the panel: the 4 x 16 patterns. Up to now the song of project slots A..D
+ * (song_chain.c: stored chains still load and save, the editor still edits and plays them; this page no longer does) */
+/* track k on pattern p: "T1 PATTERN 3", or why not; a scene waiting that no longer fits (its pick dropped): said after */
+static void patn_set(uint32_t k, uint32_t p)
 {
-    chain_row_t *r;
-    if (slot == 0u) {
-        ui.song_row = (uint8_t)clamp((int32_t)ui.song_row + steps, 0,
-            chain_config.count < CHAIN_ROWS ? chain_config.count : CHAIN_ROWS - 1u);
-        return;
+    char b[24];
+    uint32_t r = scene_pat_set(k, p);
+    if (scn.moved)
+        scene_switched_ui();
+    if (r == PS_OK || r == PS_PICK_FULL || r == PS_PICK_AUTO) {
+        str_cpy(b, "T1 PATTERN ", sizeof b);
+        b[1] = (char)('1' + k % NTRK);
+        fmt_int(b + str_len(b), (int32_t)p % SCN_N + 1);
+        ui_message(b);
+        if (r != PS_OK)
+            str_cpy(ui.msg2, r == PS_PICK_FULL ? "NEXT: MEMORY FULL" : "NEXT: AUTOMATION FULL", sizeof ui.msg2);
+    } else if (r != PS_SAME) {
+        ui_message(r == PS_FULL ? "SCENE MEMORY FULL" : r == PS_AUTO ? "AUTOMATION FULL" :
+                   r == PS_SONG ? "STOP THE SONG FIRST" : "SCENE DAMAGED");
     }
-    if (slot == 1u) {
-        ui.song_trk = (uint8_t)clamp((int32_t)ui.song_trk + steps, 0, NTRK - 1);
-        return;
-    }
-    if (ui.song_row >= chain_config.count && slot == 3u) {   /* + ADD, KNOB 4 (M-Vave-OP1): the song's END, */
-        if (steps > 0)                           /* LOOP (right) or STOP (left) */
-            chain_config.rsv[0] |= CHAIN_LOOP;
-        else
-            chain_config.rsv[0] &= (uint8_t)~CHAIN_LOOP;
-        ui_message(chain_config.rsv[0] & CHAIN_LOOP ? "END: LOOP" : "END: STOP");
-        chain_live(CHN_EDIT);
-        return;
-    }
-    if (ui.song_row >= chain_config.count) {     /* + ADD: a turn adds the section (KNOB 3: only that) */
-        song_add();
-        chain_live(CHN_EDIT);
-        if (slot == 2u) return;
-    }
-    r = &chain_config.row[ui.song_row];
-    if (slot == 2u)
-        r->slot[ui.song_trk % NTRK] = (uint8_t)clamp((int32_t)r->slot[ui.song_trk % NTRK] + steps, 0, CHAIN_SILENT);
-    else
-        r->repeat = (uint8_t)clamp((int32_t)r->repeat + steps, 1, 16);
-    chain_live(CHN_EDIT);                         /* (playing: where its section ends) */
+    ui.force = 1;
 }
-/* the cards: SECTION, TRACK, its PAT (A..D, -), REPS (the section's) */
-static void song_cards(void)
+/* KNOB 1..4: T1..T4's pattern, the patterns between played (the knob's steps of a pass at once: one change) */
+static void patn_knob(uint32_t slot, int32_t steps)
 {
-    char val[12];
-    uint32_t row = ui.song_row < CHAIN_ROWS ? ui.song_row : CHAIN_ROWS - 1u, k = ui.song_trk % NTRK, slot;
-    int used = row < chain_config.count;
-    fmt_int(val, (int32_t)row + 1);
-    draw_column(0, "SEC", val, "", VAL(0u), -1, ICON_X_SONG);
-    val[0] = 'T';
-    val[1] = (char)('1' + k);
-    val[2] = 0;
-    draw_column(1, "TRACK", val, "", VAL(1u), -1, trk_icon(k, 1));
-    slot = used ? chain_config.row[row].slot[k] : CHAIN_SILENT;
-    if (used) { val[0] = slot < 4u ? (char)('A' + slot) : '-'; val[1] = 0; }
-    else str_cpy(val, "--", sizeof val);
-    draw_column(2, "PAT", val, "", used ? VAL(2u) : T_DIM, -1, ICON_X_PATTERN);
-    if (!used) {                                 /* + ADD (M-Vave-OP1): the song's END, LOOP or STOP */
-        draw_column(3, "END", chain_config.rsv[0] & CHAIN_LOOP ? "LOOP" : "STOP", "", VAL(3u), -1, ICON_LOOP);
-        return;
-    }
-    fmt_int(val, chain_config.row[row].repeat);
-    draw_column(3, "REPS", val, "", VAL(3u), -1, ICON_AUTO);
+    uint32_t k = slot % NTRK, p = pat_of(scn.cur, k);
+    track_select(k);
+    patn_set(k, (uint32_t)clamp((int32_t)p + steps, 0, (int32_t)SCN_N - 1));
 }
-static void song_panel(const track_t *t, uint16_t c)
+/* the white keys (song.grid 3: ui_input.c): pattern 1..16 of the selected track */
+static void pat_keys(uint32_t notes)
 {
+    uint32_t k;
+    for (k = 0; k < 27u; k++)
+        if (((notes >> k) & 1u) && !key_black(k) && key_place(k) < SCN_N)
+            patn_set(song.sel % NTRK, key_place(k));
+}
+static uint32_t pat_leds(void)                    /* .. the key of the selected track's pattern lit */
+{
+    uint32_t k, p = pat_of(scn.cur, song.sel % NTRK);
+    for (k = 0; k < 27u; k++)
+        if (!key_black(k) && key_place(k) == p)
+            return 1u << k;
+    return 0;
+}
+static void patn_cards(void)
+{
+    char val[4], lab[3] = "T1";
+    uint32_t k, p;
+    for (k = 0; k < NTRK; k++) {
+        p = pat_of(scn.cur, k);
+        fmt_int(val, (int32_t)p + 1);
+        lab[1] = (char)('1' + k);
+        draw_column(k, lab, val, "", pat_used(k, p) ? VAL(k) : T_DIM, (int32_t)(p * 1000u / (SCN_N - 1u)),
+                    trk_icon(k, 1));
+    }
+}
+/* the panel: SCENE n (a pick waiting: the scene next) and the track the keys set, the patterns' numbers (the scene's
+ * own: bright), a row a track (T1 at the top, the selected one's label bright): the pattern it plays in the theme (the
+ * selected track's in the accent), one that holds something half the theme, an empty one RAISE */
+#define PN_X0 26                                  /* the cells: 16 of 12 px, 13 apart, right of the T1..T4 labels */
+#define PN_Y0 38                                  /* .. rows 25 apart, 21 tall */
+static void patn_panel(const track_t *t, uint16_t c)
+{
+    char b[16];
+    uint32_t k, p, cur = scn.cur, sel = song.sel % NTRK;
+    uint16_t used = ux_mix(T_THEME, T_RAISE, 40);
     (void)t;
     (void)c;
     cv_oy = 0;
-    graph_song();
-}
-static uint32_t song_sig(uint32_t h)
-{
-    uint32_t i;
-    h ^= ui.song_row * 40503u + chain_config.count * 7919u + ui.song_trk * 3571u + chain_config.rsv[0] * 611953u;
-    h = fnv(h, chain_config.row, sizeof chain_config.row);
-    h ^= chain.running ? (chain.row + 1u) * 104729u + chain.remaining * 1299709u : 0u;
-    for (i = 0; i < 4u; i++) h ^= (uint32_t)graph_project_used(i) << (24u + i);
-    h += graph_pname_sig;
-    {                                            /* the timeline: its view (following, ui_graph.c song_follow), the playhead */
-        song_lay_t L;
-        song_layout(&L);
-        h = (h ^ (uint32_t)song_follow(&L)) * 16777619u;
-        h = (h ^ (uint32_t)(song_playx(&L) + 1)) * 16777619u;
-        h ^= (ui_prefs & PREF_LARGE) ? 0x2545F491u : 0u;
+    str_cpy(b, "SCENE ", sizeof b);
+    fmt_int(b + 6, (int32_t)cur + 1);
+    cv_text(6, 4, &AF_S, b, T_TEXT);
+    str_cpy(b, scn.req == SCN_END ? "NEXT " : "KEYS T", sizeof b);
+    if (scn.req == SCN_END)
+        fmt_int(b + 5, (int32_t)scn.next + 1);
+    else
+        fmt_int(b + 6, (int32_t)sel + 1);
+    cv_text_r(234, 4, &AF_S, b, T_MID, T_SURF);
+    for (p = 0; p < SCN_N; p++) {
+        fmt_int(b, (int32_t)p + 1);
+        cv_text_in(PN_X0 + (int32_t)p * 13, 24, 12, &AF_X, b, p == cur ? T_TEXT : T_DIM, T_SURF);
     }
-    return h;
+    for (k = 0; k < NTRK; k++) {
+        int32_t y = PN_Y0 + (int32_t)k * 25;
+        uint32_t on = pat_of(cur, k);
+        b[0] = 'T';
+        b[1] = (char)('1' + k);
+        b[2] = 0;
+        cv_text(6, y + 3, &AF_S, b, k == sel ? T_TEXT : T_MID);
+        for (p = 0; p < SCN_N; p++)
+            cv_rrect(PN_X0 + (int32_t)p * 13, y, 12, 21, 2,
+                     p == on ? (k == sel ? T_ACCENT : T_THEME) : pat_used(k, p) ? used : T_RAISE, T_SURF);
+    }
 }
-/* the action, KNOB 1's column: PLAY / STOP (also the PLAY button) */
-static const char *song_act_name(uint32_t c)
+/* the scene, its table, the patterns that hold something (the tracks' too: recording changes them), the track selected */
+static uint32_t patn_sig(uint32_t h)
 {
-    (void)c;
-    return song.playing || chain_busy() ? "STOP" : "PLAY";
+    uint32_t k, p, m = 0;
+    for (k = 0; k < NTRK; k++)
+        for (p = 0; p < SCN_N; p++)
+            m = (m ^ (uint32_t)pat_used(k, p)) * 16777619u + p;
+    h = fnv(h, scb.off[scn.cur], NTRK);
+    h = (h ^ (scn.cur | (uint32_t)song.sel << 4 | (uint32_t)(scn.req == SCN_END) << 8 | (uint32_t)scn.next << 9)) *
+        16777619u;
+    return (h ^ m ^ scb.gen) * 16777619u;
 }
-static int song_act_ready(uint32_t c)
+static void patn_title(char *ti)                  /* the scene whose patterns they are ("PATTERN S3") */
 {
-    (void)c;
-    return song.playing || chain_busy() || chain_config.count;
+    str_cpy(ti + str_len(ti), " S", 4);
+    fmt_int(ti + str_len(ti), (int32_t)scn.cur + 1);
 }
-static void song_act_do(uint32_t c)
-{
-    (void)c;
-    if (song.playing || chain_busy() || seq_counting()) transport_req = 2;
-    else chain_play_ui();
-}
-static uint32_t song_icon(void) { return ICON_X_SONG; }   /* the disc */
-/* REC: the keys type a chain (song_chain_key), the first key a new one; not the pattern's (a track recording: its) */
-static int song_rec(uint32_t bit)
-{
-    if (song.rec & bit)
-        return -1;                                /* (the track recording: its REC, the shared code's) */
-    if (!ui.song_rec) record_begin(0, 0, 0, 1);
-    ui.song_rec ^= 1u;                            /* (song_chain_key), the first key a new one; not the pattern's */
-    ui.song_new = ui.song_rec;
-    ui.force = 1;
-    ui_message(ui.song_rec ? "NEW CHAIN: TAP A-D" : "CHAIN DONE");
-    return 1;
-}
-static const page_ops_t SONG_OPS = {.flags = PG_LIST | PG_K1 | PG_CHAIN_KEYS, .acts = 1u, .act_col = 1u, .hot = 15u,
-                                    .knob = song_knob, .cards = song_cards, .draw = song_panel, .sig = song_sig,
-                                    .act_name = song_act_name, .act_ready = song_act_ready, .act_do = song_act_do,
-                                    .icon = song_icon, .rec = song_rec, .play = chain_play_ui};
+static uint32_t patn_icon(void) { return ICON_X_PATTERN; }
+static const page_ops_t PATN_OPS = {.flags = PG_LIST | PG_NO_MOM | PG_PAT_KEYS, .hot = 15u, .knob = patn_knob,
+                                    .cards = patn_cards, .draw = patn_panel, .sig = patn_sig, .icon = patn_icon,
+                                    .title_add = patn_title};
 
 /* ---------------------------------------------------------- SAVE > PHRASES --- */
 /* the pattern loader: KNOB 1 the pattern; LOAD, KNOB 2's column, the page's own (no knob picks it) */
@@ -464,7 +469,7 @@ static int key_rec(uint32_t bit)
     (void)bit;
     if (ui.menu || ui.confirm || ui.layer)
         return -1;
-    if (!key_arm) record_begin(0, 0, 1, 0);
+    if (!key_arm) record_begin(0, 0, 1);
     key_arm ^= 1u;                                /* armed only: PLAY starts it (the count-in first, if set) */
     ui.force = 1;
     ui_message(!key_arm ? "KEY REC OFF" : song.playing || seq_counting() ? "KEY REC: PLAY THE ROOTS"
@@ -562,7 +567,7 @@ static int fxt_rec(uint32_t bit)
         ui_message("STOP TO RECORD");
         return 0;
     }
-    if (!(fxt.arm & lb)) record_begin(0, lb, 0, 0);
+    if (!(fxt.arm & lb)) record_begin(0, lb, 0);
     fxt.arm ^= lb;                                /* (M-Vave-OP1: armed only, PLAY starts it) */
     ui.force = 1;
     ui_message(fxt.arm & lb ? (ui.fxt_sel ? "FX2 ARMED: HOLD [FX]" : "FX1 ARMED: HOLD [FX]")

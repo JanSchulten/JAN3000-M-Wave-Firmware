@@ -171,6 +171,13 @@
 #                   SEQ layer (white keys scenes, OCT+ / OCT- next / before, black keys the tools, EDIT put back, PRESETS
 #                   the lane, LEDs, no song), the KO-II flow (a punch-in held while SEQ picks); screens into
 #                   build/scene_shots.
+# PATTERN (tests/pattern_test.c, M-Vave-OP1): SEQ > PATTERN, each track's 16 patterns, a scene on patterns of other
+#                   scenes (scene.c scb.off, scene_pat_set): a reference (an edit heard in both scenes), a change at once
+#                   playing (the track on from its step, the rest untouched), AUTOMATION FULL and the bank full refused
+#                   (nothing changed), the bank version 1 without references and 2 with (the table; damaged refused), a
+#                   scene waiting queued again, copy and clear (only its own), 4000 random steps against a model and 6000
+#                   playing (picks waiting for the bar while the music grows), the page; screens into
+#                   build/pattern_shots.
 # ONE SWING (tests/swingfold_test.c, M-Vave-OP1 Phase 2): the global SWG retired; a project's goes into each track's
 #                   own as it loads (at most 100), into its stored scenes and, in a song, each slot's own; CLOCK no SWG.
 # ARP > J-6 (tests/j6phrase_test.c, M-Vave-OP1): the Roland J-6's 108 phrases instead of the arp (j6phrase.c,
@@ -202,10 +209,11 @@
 #                   with no live part, RAMP UP from standing to in time, GLITCH's slices (from the next 1/16, their
 #                   sources, no click); each let go: bit for bit; MAP B (FX + ALGORITHM), its key map apart from MAP A's,
 #                   kept with the settings; screens into build/punch_shots, WAV demos into build/punch_demo.
-# SONG CHAIN (tests/songchain_test.c, M-Vave-OP1): SEQ > PATTERN (was GLO > SONG) as the OP-Z's pattern chains: REC +
-#                   A..D types a chain (a new one, repeats, sections), LOOP / STOP (+ ADD's KNOB 4, kept with the
-#                   project), a new chain at the end of the loop playing, sections added and cells edited while it
-#                   plays, a slot not saved silent, STOP.
+# SONG CHAIN (tests/songchain_test.c, M-Vave-OP1): the stored song of slots A..D as the OP-Z's pattern chains (its
+#                   page is SEQ > PATTERN's scenes' patterns now; the editor still plays it): LOOP / STOP (kept with the
+#                   project), a new chain handed over at the end of the loop playing, sections added and cells edited
+#                   while it plays, a slot not saved silent, STOP, the sections' FX TRACKS; on SEQ > PATTERN PLAY and
+#                   REC are the transport's and the track's.
 # FX TRACKS (tests/fxtrack_test.c, M-Vave-OP1): two lanes of punch-in effects (fxtrack.c): an effect from its step over its
 #                   TIEs, LEN and two lengths, step for step with a 1/16 track, a REPEAT on its step, mutes, STOP / PLAY;
 #                   recording only armed and playing, early / late presses, TIEs, overdub, a punch inside a take, FX LATCH,
@@ -539,6 +547,9 @@ if [ -f build/gen/felucca_tables.h ]; then
     mkdir -p build/scene_shots
     $CC -O1 $HW -Ibuild/gen -Ifirmware/src -o "$OUT/scene_test" tests/scene_test.c -lm
     run "SCENES: 16 a project, packed (round trip, damage), picked at the pattern's end, memory, kept, SEQ + OCT+ held copy, SEQ + OCT- held clear, the SEQ layer, KO-II" "$OUT/scene_test" build/scene_shots
+    mkdir -p build/pattern_shots
+    $CC -O1 $HW -Ibuild/gen -Ifirmware/src -o "$OUT/pattern_test" tests/pattern_test.c -lm
+    run "SEQ > PATTERN: a scene's tracks on other scenes' patterns (references, at once playing, full, bank version 2, copy, clear, fuzz), the page" "$OUT/pattern_test" build/pattern_shots
     mkdir -p build/eq_shots
     $CC -O1 $HW -Ibuild/gen -Ifirmware/src -o "$OUT/eq_test" tests/eq_test.c -lm
     run "HOME > EQ: four bands a track (each TYPE's response against the cookbook), the glide, the page, kept with the project" "$OUT/eq_test" build/eq_shots
@@ -552,7 +563,7 @@ if [ -f build/gen/felucca_tables.h ]; then
     $CC -O1 $HW -Ibuild/gen -Ifirmware/src -o "$OUT/cset_test" tests/cset_test.c -lm
     run "SCL > CHORD's sets (after the J-6's): the data, the chords, the key input, MIDI IN, the page, STEP entry, recording, kept" "$OUT/cset_test" build/cset_shots
     $CC -O1 $HW -Ibuild/gen -Ifirmware/src -o "$OUT/songchain_test" tests/songchain_test.c -lm
-    run "SONG as OP-Z pattern chains: typed with REC + A..D, LOOP / STOP, new chains and edits while it plays" "$OUT/songchain_test"
+    run "SONG as OP-Z pattern chains: LOOP / STOP, new chains and edits while it plays, PATTERN's PLAY / REC" "$OUT/songchain_test"
     $CC -O1 $HW -Ibuild/gen -Ifirmware/src -o "$OUT/fxtrack_test" tests/fxtrack_test.c -lm
     run "FX TRACKS: lanes of punch-in effects (play, LEN, no drift, REPEAT on its step), recording (early / late, TIEs, overdub, punch, LATCH, mutes), pages" "$OUT/fxtrack_test"
     mkdir -p build/ssong_shots

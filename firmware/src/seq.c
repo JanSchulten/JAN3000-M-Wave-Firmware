@@ -112,14 +112,6 @@ static uint8_t kit_key(const track_t *t, uint32_t k)
     kit_ev.n++;
     return kit_notes(t->eng_req)[l];
 }
-/* SEQ > PATTERN (song.grid 3): key k's slot, the white keys A3 B3 C4 D4 (white places 2..5: keys 4 6 7 9 from F)
- * A..D; -1 = a key that plays. A table, not key_place (a loop); the audio ISR's key loop reads SONG_KEYS, the same keys */
-#define SONG_KEYS (1u << 4 | 1u << 6 | 1u << 7 | 1u << 9)
-static int32_t song_key(uint32_t k)
-{
-    static const int8_t S[10] = {-1, -1, -1, -1, 0, -1, 1, 2, -1, 3};
-    return k < 10u ? S[k] : -1;
-}
 
 static uint32_t scale_mask(const track_t *t)
 {
@@ -864,8 +856,8 @@ static void keyboard_block(void)
     }
     lay = (fm1_in.buttons & kb_mask) || kb_lock;  /* (#83: kb_lock, a layer locked open with no button held) */
     fxl = (fm1_in.buttons & perf_mask) || (kb_lock & 2u);
-    mute = song.grid == 2u || song.grid == 4u || song.grid == 5u ? ~0u : song.grid == 3u ? SONG_KEYS : 0u;   /* the keys that never sound
-                                                                                         * here (4: GLO > KEY's roots) */
+    mute = song.grid >= 2u ? ~0u : 0u;           /* the keys that never sound here (2 NAME, 3 SEQ > PATTERN's patterns, 4 GLO >
+                                                  * KEY's roots, 5 SAVE > PROJECT's slots: ui_name.c keys_mode) */
     for (k = 0; k < 27u; k++) {
         if (!((ch >> k) & 1u))
             continue;
@@ -882,7 +874,7 @@ static void keyboard_block(void)
                     perf_key_press(k, 1);
                 continue;
             }
-            if ((mute >> k) & 1u)                 /* NAME (ui_name.c): every key types, none sounds; SONG: A..D */
+            if ((mute >> k) & 1u)                 /* NAME (ui_name.c): every key types, none sounds; PATTERN: patterns */
                 kb_note[k] = KB_SILENT;
             else if (song.grid == 1u)             /* the DRUM grid: a lane key plays its lane, the rest are the UI's */
                 kb_note[k] = grid_key_note(&trk[kb_trk[k]], k);

@@ -969,61 +969,14 @@ static int project_save_as(uint32_t slot, const char *name)
 static int project_save(uint32_t slot) { return project_save_as(slot, 0); }
 static void project_cur_name(char *b) { str_cpy(b, proj_name, PROJ_NAME_LEN + 1u); }   /* b: 13 bytes */
 
-/* slot's name -> b (PROJ_NAME_LEN + 1 bytes); 0 = an empty slot (b ""). Uses proj_scratch */
-static int project_name(uint32_t slot, char *b) { return project_info(slot, b, 0, 0, 0); }
-/* .. and, len48 not 0, the length of each track's pattern as SONG plays it (song_chain.c chain_tick: the clock track's
- * LEN steps of its DIV, clamped as chain_prepare does) in 1/48 quarter notes (a 4/4 bar: 192; 0 = an empty slot):
- * len48[0..NTRK-1] */
-static uint32_t len48_of(int32_t len, int32_t div)
+/* slot's name -> b (PROJ_NAME_LEN + 1 bytes); 0 = an empty slot (b ""). Uses proj_scratch. (Up to M-Vave-OP1's
+ * patterns per scene also each track's length and picture there, for the song of slots' timeline, project_info) */
+static int project_name(uint32_t slot, char *b)
 {
-    uint32_t n = (uint32_t)clamp(len, TP[P_SLEN].min, TP[P_SLEN].max), d = (uint32_t)clamp(div, TP[P_SDIV].min, TP[P_SDIV].max);
-    return n * (d < 6u ? 48u / DIV_DEN[d] : d < 10u ? 48u << (d - 5u) : 48u / DIV_DEN[d % 6u]);   /* (fx.c div_samples) */
-}
-/* SONG's picture of a pattern (ui_graph.c graph_song): its LEN steps in n = min(LEN, 16) cells (a cell: steps
- * c * LEN / n .. (c + 1) * LEN / n - 1), 2 bits a cell, cell c at bits 2c: a step weighs 0 (rest, empty, CHANCE 0),
- * 1 (a tie), 2 (a note or hit), 3 (accented); a cell's level is its steps' mean, rounded up (0..3) */
-static uint32_t proj_density(const proj_trk_t *t, uint8_t *n)
-{
-    uint32_t len = (uint32_t)clamp(t->p[P_SLEN], 1, NSTEP), nc = len < 16u ? len : 16u, c, i, d = 0;
-    for (c = 0; c < nc; c++) {
-        uint32_t i0 = c * len / nc, i1 = (c + 1u) * len / nc, w = 0;
-        for (i = i0; i < i1; i++) {
-            const step_t *s = &t->step[i];
-            if (s->time == ST_TIE)
-                w += 1u;
-            else if (s->time == ST_NOTE && (s->n || s->hit) && step_chance(s))
-                w += (s->flags & SF_ACCENT) || s->acc ? 3u : 2u;
-        }
-        w = (w + (i1 - i0) - 1u) / (i1 - i0);
-        d |= (w < 3u ? w : 3u) << (2u * c);
-    }
-    *n = (uint8_t)nc;
-    return d;
-}
-/* .. and, den not 0, each track's picture (proj_density: den[k], its cells n[k]; 0 for an empty slot) */
-static int project_info(uint32_t slot, char *b, uint16_t *len48, uint32_t *den, uint8_t *n)
-{
-    uint32_t k;
     b[0] = 0;
-    if (len48)
-        memset(len48, 0, NTRK * sizeof *len48);
-    if (den) {
-        memset(den, 0, NTRK * sizeof *den);
-        memset(n, 0, NTRK);
-    }
     if (!proj_import(&proj_scratch, &proj_slot[slot & 3u], sizeof(project_store_t)))
         return 0;
-    if (len48 || den) {                                 /* (M-Vave-OP1: its steps 65..128 and a LEN past 64) */
-        uint32_t id = xtra_proj_id(slot);
-        const xtra_hi_t *hi = xtra_hi_of(slot, id);
-        for (k = 0; k < NTRK; k++)
-            xtra_hi_steps(proj_scratch.t[k].step, &proj_scratch.t[k].p[P_SLEN], k, hi);
-    }
     proj_name_get(b, (const uint8_t *)proj_scratch.name);
-    for (k = 0; len48 && k < NTRK; k++)
-        len48[k] = (uint16_t)len48_of(proj_scratch.t[k].p[P_SLEN], proj_scratch.t[k].p[P_SDIV]);
-    for (k = 0; den && k < NTRK; k++)
-        den[k] = proj_density(&proj_scratch.t[k], &n[k]);
     return 1;
 }
 
@@ -1145,7 +1098,6 @@ static int project_restore_runtime(const project_t *input)
         motion = p->motion;
         memset(motion_active, 0, sizeof motion_active);
         motion_base_valid = 0;
-        ui.song_row = 0;
         scn_swing_fold = (uint8_t)gsw;                  /* (.. and the stored scenes': scene_loaded) */
         for (i = 0; i < G_COUNT; i++)
             if (i != G_SLOT && i != G_LOAD && i != G_SAVE)
@@ -1516,6 +1468,7 @@ static uint32_t autosave_sig(void)
     {                                               /* the scenes: the bank's bytes and the one playing, so a pick and */
         uint8_t c = scn.cur;                        /* back again writes nothing) */
         h = as_mix(h, scb.len, sizeof scb.len);
+        h = as_mix(h, scb.off, sizeof scb.off);     /* (M-Vave-OP1: the patterns the scenes play, SEQ > PATTERN) */
         h = as_mix(h, scb.data, scb.used <= SCN_CAP ? scb.used : SCN_CAP);
         h = as_mix(h, &c, 1);
     }

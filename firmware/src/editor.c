@@ -877,7 +877,7 @@ static void ed_handle(const uint8_t *f, uint32_t n)   /* f: the bytes between F0
                 }
                 if (!chain_valid(&c)) rc = 1;
                 else if (chain_busy()) rc = 2;
-                else { chain_config = c; ui.song_row = 0; ui.force = 1; }
+                else { chain_config = c; ui.force = 1; }
             }
         } else if (op == 2u) rc = chain_prepare();
         else if (op == 3u) transport_req = 2;
