@@ -19,7 +19,7 @@ JAN3000 is meant to be a groovebox you play from shortcuts and muscle memory: qu
 seconds, deep enough to follow it all the way into the engine, and made for playing around live, where new ideas
 come from. Every frequent move is a held button plus a key or a knob, the same on every page, so the hands learn it
 and the eyes stay free. The workflow builds on five instruments: the OP-1 and OP-Z by Teenage Engineering, the
-Roland J-6 and Ableton Move.
+Roland J-6, Sonicware Synths and Ableton Move.
 
 ## Manual
 
